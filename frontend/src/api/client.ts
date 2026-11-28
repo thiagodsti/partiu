@@ -486,6 +486,8 @@ export const segmentsApi = {
 export interface StayPlaceInput {
   name: string;
   address?: string | null;
+  /** The address in the local script, for a taxi driver ("" clears it). */
+  local_address?: string | null;
   lat?: number | null;
   lon?: number | null;
   country_code?: string | null;

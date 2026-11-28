@@ -87,12 +87,18 @@ class StayService:
         # merged onto the stored stay first — otherwise a PATCH moving only the
         # check-out would null every untouched field, and would validate the new
         # check-out against nothing instead of against the stored check-in.
+        place = data.get("place")
+        if place is not None and "local_address" not in place:
+            # A client that does not know the field must not erase it; an
+            # empty string is how the form clears it.
+            place = {**place, "local_address": existing.place.local_address}
         merged: dict = {
             "kind": data.get("kind") or existing.kind,
-            "place": data.get("place")
+            "place": place
             or {
                 "name": existing.place.name,
                 "address": existing.place.address,
+                "local_address": existing.place.local_address,
                 "lat": existing.place.lat,
                 "lon": existing.place.lon,
                 "country_code": existing.place.country_code,
@@ -148,6 +154,7 @@ class StayService:
             "kind": kind,
             "name": name,
             "address": _clean(place.get("address")),
+            "local_address": _clean(place.get("local_address")),
             "lat": lat,
             "lon": lon,
             "timezone": tz,

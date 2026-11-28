@@ -153,6 +153,49 @@ class TestUpdateStay:
         assert r.status_code == 404
 
 
+class TestLocalAddress:
+    CN = "成都市青羊区小通巷1号"
+
+    def _create(self, client, trip_id):
+        place = {
+            "name": "IntercityHotel",
+            "address": "No. 1 Xiaotong Lane, Chengdu",
+            "local_address": self.CN,
+        }
+        r = client.post(f"/api/trips/{trip_id}/stays", json=stay_payload(place=place))
+        assert r.status_code == 201, r.text
+        return r.json()["id"]
+
+    def test_the_local_address_is_kept_beside_the_address(self, auth_client):
+        trip_id = _trip(auth_client)
+        self._create(auth_client, trip_id)
+        place = auth_client.get(f"/api/trips/{trip_id}/stays").json()[0]["place"]
+        assert place["local_address"] == self.CN
+        assert place["address"] == "No. 1 Xiaotong Lane, Chengdu"
+
+    def test_an_edit_that_does_not_send_it_keeps_it(self, auth_client):
+        trip_id = _trip(auth_client)
+        stay_id = self._create(auth_client, trip_id)
+        auth_client.patch(
+            f"/api/trips/{trip_id}/stays/{stay_id}",
+            json={"place": {"name": "IntercityHotel Chengdu", "address": "No. 1 Xiaotong Lane"}},
+        )
+        place = auth_client.get(f"/api/trips/{trip_id}/stays").json()[0]["place"]
+        assert place["name"] == "IntercityHotel Chengdu" and place["local_address"] == self.CN
+
+    def test_an_empty_one_clears_it(self, auth_client):
+        trip_id = _trip(auth_client)
+        stay_id = self._create(auth_client, trip_id)
+        auth_client.patch(
+            f"/api/trips/{trip_id}/stays/{stay_id}",
+            json={"place": {"name": "IntercityHotel", "local_address": ""}},
+        )
+        assert (
+            auth_client.get(f"/api/trips/{trip_id}/stays").json()[0]["place"]["local_address"]
+            is None
+        )
+
+
 class TestDeleteStay:
     def test_delete_removes_it_and_shrinks_the_span(self, auth_client):
         trip_id = _trip(auth_client)

@@ -1,0 +1,507 @@
+<script lang="ts">
+  /**
+   * Today on a trip: the screen to open on the street.
+   *
+   * What comes next (with a countdown), the day in time order, where you sleep
+   * tonight (with directions), and a glance at tomorrow. Read-only on purpose:
+   * the planner and the trip page are where a day is edited; this is the one
+   * that has to read at a glance on a phone. Built from what the trip page
+   * already loads, through lib/today.ts — no endpoint of its own.
+   *
+   * `?date=YYYY-MM-DD` shows another day of the trip, for checking ahead.
+   */
+  import { onDestroy } from 'svelte';
+  import { querystring } from 'svelte-spa-router';
+  import { tripsApi, segmentsApi, staysApi, carRentalsApi, plannerApi, dayNotesApi } from '../api/client';
+  import type { Trip, TripSegment, TripStay, TripCarRental, PlanItem, PlanStop } from '../api/types';
+  import { parseDayNote } from '../lib/dayNotes';
+  import { t, locale } from '../lib/i18n';
+  import {
+    dateKeyIn,
+    mapLinks,
+    eventsOn,
+    nextEvent,
+    stayForNight,
+    untilParts,
+    zoneOfDay,
+    type TodayEvent,
+  } from '../lib/today';
+  import TopNav from '../components/TopNav.svelte';
+  import LoadingScreen from '../components/LoadingScreen.svelte';
+  import EmptyState from '../components/EmptyState.svelte';
+
+  interface Props {
+    params: { id: string };
+  }
+  const { params }: Props = $props();
+
+  let trip = $state<Trip | null>(null);
+  let segments = $state<TripSegment[]>([]);
+  let stays = $state<TripStay[]>([]);
+  let rentals = $state<TripCarRental[]>([]);
+  let items = $state<PlanItem[]>([]);
+  let stops = $state<PlanStop[]>([]);
+  let notes = $state<Record<string, string>>({});
+  let loading = $state(true);
+  let error = $state<string | null>(null);
+  let copied = $state(false);
+  /** The stay's address shown big, for a taxi driver to read. */
+  let driverCard = $state(false);
+
+  // The clock the countdown and "done" marks follow; a minute is precise enough.
+  let now = $state(new Date());
+  const tick = setInterval(() => (now = new Date()), 30_000);
+  onDestroy(() => clearInterval(tick));
+
+  async function load() {
+    loading = true;
+    error = null;
+    try {
+      const [tr, segs, sts, rts, plan, dn] = await Promise.all([
+        tripsApi.get(params.id),
+        segmentsApi.list(params.id).catch(() => [] as TripSegment[]),
+        staysApi.list(params.id).catch(() => [] as TripStay[]),
+        carRentalsApi.list(params.id).catch(() => [] as TripCarRental[]),
+        plannerApi.get(params.id).catch(() => null),
+        dayNotesApi.list(params.id).catch(() => []),
+      ]);
+      trip = tr;
+      segments = segs;
+      stays = sts;
+      rentals = rts;
+      items = plan?.items ?? [];
+      stops = plan?.stops ?? [];
+      notes = Object.fromEntries(dn.map((r) => [r.date, parseDayNote(r.content).note]));
+    } catch (err) {
+      error = (err as Error).message;
+    } finally {
+      loading = false;
+    }
+  }
+  load();
+
+  function addDays(iso: string, n: number): string {
+    const [y, m, d] = iso.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+  }
+
+  /** Today where the traveller is: the device's date, then read again in the
+   * zone of that night's stay (a phone on home time can be a day off). */
+  const asked = $derived(new URLSearchParams($querystring ?? '').get('date'));
+  const today = $derived.by(() => {
+    if (asked && /^\d{4}-\d{2}-\d{2}$/.test(asked)) return asked;
+    const local = dateKeyIn(now);
+    return dateKeyIn(now, zoneOfDay(stays, local));
+  });
+  const tomorrow = $derived(addDays(today, 1));
+
+  const inTrip = $derived(
+    !!trip?.start_date && !!trip?.end_date && trip.start_date <= today && today <= trip.end_date,
+  );
+  const dayNumber = $derived.by(() => {
+    if (!trip?.start_date) return 0;
+    return Math.round((Date.parse(today) - Date.parse(trip.start_date)) / 86_400_000) + 1;
+  });
+  const dayCount = $derived.by(() => {
+    if (!trip?.start_date || !trip?.end_date) return 0;
+    return Math.round((Date.parse(trip.end_date) - Date.parse(trip.start_date)) / 86_400_000) + 1;
+  });
+
+  /** The city of the day: the planner's stop slept in, else the stay's. */
+  const city = $derived.by(() => {
+    const stop =
+      stops.find((s) => s.start_date <= today && today < s.end_date) ??
+      stops.find((s) => s.start_date <= today && today <= s.end_date);
+    return stop?.name ?? null;
+  });
+
+  const data = $derived({
+    tripId: params.id,
+    flights: trip?.flights ?? [],
+    segments,
+    stays,
+    rentals,
+    items,
+  });
+  const todayEvents = $derived(eventsOn(today, data));
+  const tomorrowEvents = $derived(eventsOn(tomorrow, data));
+  /** Next across today and tomorrow, so the last evening still shows the
+   * morning's train. */
+  const next = $derived(nextEvent([...todayEvents, ...tomorrowEvents], now));
+  const tonight = $derived(stayForNight(stays, today));
+
+  function isPast(e: TodayEvent): boolean {
+    return !!e.at && e.at.getTime() < now.getTime();
+  }
+
+  function countdown(e: TodayEvent): string {
+    if (!e.at) return '';
+    const { h, m } = untilParts(e.at, now);
+    if (h === 0 && m === 0) return $t('today.now');
+    if (h === 0) return $t('today.in_m', { values: { m } });
+    if (h >= 24) return $t('today.tomorrow');
+    return $t('today.in_h_m', { values: { h, m } });
+  }
+
+  function longDate(iso: string): string {
+    const [y, m, d] = iso.split('-').map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString($locale ?? 'en', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+    });
+  }
+
+  function focusNode(node: HTMLElement) {
+    node.focus();
+  }
+
+  async function copyAddress(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+      setTimeout(() => (copied = false), 2000);
+    } catch {
+      copied = false;
+    }
+  }
+</script>
+
+<TopNav title={$t('today.title')} backHref="#/trips/{params.id}" />
+
+<div class="main-content today-page">
+  {#if loading}
+    <LoadingScreen message={$t('today.loading')} />
+  {:else if error || !trip}
+    <EmptyState icon="⚠️" title={$t('today.error')} description={error ?? ''} />
+  {:else}
+    <header class="today-head">
+      <p class="today-trip">{trip.name}</p>
+      <h1>{longDate(today)}</h1>
+      <p class="today-sub">
+        {#if inTrip}{$t('today.day_of', { values: { n: dayNumber, total: dayCount } })}{/if}
+        {#if city}<span> · 📍 {city}</span>{/if}
+      </p>
+    </header>
+
+    {#if !inTrip}
+      <p class="today-outside">{$t('today.outside')}</p>
+    {/if}
+
+    {#if next}
+      <a class="today-next" href={next.href} class:linkless={!next.href} data-testid="today-next">
+        <span class="today-next-label">{$t('today.next')}</span>
+        <span class="today-next-when">{next.time ? `${countdown(next)} · ${next.time}` : countdown(next)}</span>
+        <span class="today-next-title">{next.title}</span>
+        {#if next.detail}<span class="today-next-detail">{next.detail}</span>{/if}
+      </a>
+    {/if}
+
+    <section class="today-section" aria-labelledby="today-plan">
+      <h2 id="today-plan">{$t('today.plan')}</h2>
+      {#if todayEvents.length}
+        <ol class="today-list" data-testid="today-events">
+          {#each todayEvents as e (e.key)}
+            <li class:past={isPast(e)} class:next={next?.key === e.key}>
+              <span class="today-time">{e.time ?? '—'}</span>
+              <span class="today-what">
+                {#if e.href}<a href={e.href}>{e.title}</a>{:else}{e.title}{/if}
+                {#if e.detail}<span class="today-detail">{e.detail}</span>{/if}
+              </span>
+            </li>
+          {/each}
+        </ol>
+      {:else}
+        <p class="today-empty">{$t('today.nothing')}</p>
+      {/if}
+      {#if notes[today]}
+        <p class="today-note">📝 {notes[today]}</p>
+      {/if}
+      <a class="today-edit" href="#/trips/{params.id}/plan">{$t('today.edit_in_planner')} →</a>
+    </section>
+
+    <section class="today-section" aria-labelledby="today-stay">
+      <h2 id="today-stay">{$t('today.tonight')}</h2>
+      {#if tonight}
+        {@const links = mapLinks(tonight)}
+        <div class="today-stay" data-testid="today-stay">
+          <p class="today-stay-name">🛏 {tonight.place.name}</p>
+          {#if tonight.place.local_address}
+            <p class="today-stay-local" lang="zh" data-testid="today-local-address">{tonight.place.local_address}</p>
+          {/if}
+          {#if tonight.place.address}<p class="today-stay-address">{tonight.place.address}</p>{/if}
+          <p class="today-stay-out">
+            {$t('today.checkout', { values: { date: longDate(tonight.check_out_date) } })}
+          </p>
+          <div class="today-stay-actions">
+            {#if tonight.place.local_address || tonight.place.address}
+              <button class="btn btn-primary btn-sm" type="button" data-testid="show-driver" onclick={() => (driverCard = true)}>
+                🚕 {$t('today.show_driver')}
+              </button>
+            {/if}
+            {#each links as l, i (l.app)}
+              <a
+                class="btn btn-sm"
+                class:btn-primary={i === 0 && !(tonight.place.local_address || tonight.place.address)}
+                class:btn-secondary={i > 0 || !!(tonight.place.local_address || tonight.place.address)}
+                href={l.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="map-{l.app}"
+              >🧭 {$t(`today.map_${l.app}`)}</a>
+            {/each}
+            {#if tonight.place.address}
+              <button class="btn btn-secondary btn-sm" type="button" onclick={() => copyAddress(tonight.place.local_address || tonight.place.address || '')}>
+                {copied ? `✓ ${$t('today.copied')}` : `📋 ${$t('today.copy_address')}`}
+              </button>
+            {/if}
+          </div>
+        </div>
+        {#if driverCard}
+          <!-- Turned towards the driver: the address in their language as big
+               as it fits, the property's name under it. A tap anywhere closes. -->
+          <div
+            class="driver-card"
+            role="dialog"
+            aria-modal="true"
+            aria-label={$t('today.show_driver')}
+            tabindex="-1"
+            data-testid="driver-card"
+            onclick={() => (driverCard = false)}
+            onkeydown={(e) => { if (e.key === 'Escape') driverCard = false; }}
+            use:focusNode
+          >
+            <p class="driver-hint">{$t('today.driver_hint')}</p>
+            <p class="driver-address" lang={tonight.place.local_address ? 'zh' : undefined}>
+              {tonight.place.local_address || tonight.place.address}
+            </p>
+            <p class="driver-name">{tonight.place.name}</p>
+            {#if tonight.place.local_address && tonight.place.address}
+              <p class="driver-latin">{tonight.place.address}</p>
+            {/if}
+            <span class="driver-close" aria-hidden="true">✕</span>
+          </div>
+        {/if}
+      {:else if inTrip && today !== trip.end_date}
+        <p class="today-empty">{$t('today.no_stay')}</p>
+      {:else}
+        <p class="today-empty">{$t('today.last_night')}</p>
+      {/if}
+    </section>
+
+    {#if trip.end_date && tomorrow <= trip.end_date}
+      <section class="today-section" aria-labelledby="today-tomorrow">
+        <h2 id="today-tomorrow">{$t('today.tomorrow_title', { values: { date: longDate(tomorrow) } })}</h2>
+        {#if tomorrowEvents.length}
+          <ol class="today-list compact">
+            {#each tomorrowEvents as e (e.key)}
+              <li>
+                <span class="today-time">{e.time ?? '—'}</span>
+                <span class="today-what">{e.title}</span>
+              </li>
+            {/each}
+          </ol>
+        {:else}
+          <p class="today-empty">{$t('today.nothing')}</p>
+        {/if}
+      </section>
+    {/if}
+  {/if}
+</div>
+
+<style>
+  .today-page {
+    max-width: 640px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-md);
+  }
+  .today-head h1 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 1.8rem;
+    text-transform: capitalize;
+  }
+  .today-trip,
+  .today-sub {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 0.9rem;
+  }
+  .today-outside {
+    margin: 0;
+    padding: var(--space-sm) var(--space-md);
+    border: 1px dashed var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+  }
+  /* The one thing to read from across the room: the accent is worn by what is
+   * happening now, as the trip list does for an ongoing trip. */
+  .today-next {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: var(--space-md);
+    border-radius: var(--radius-lg);
+    background: var(--accent);
+    color: var(--accent-on);
+    text-decoration: none;
+  }
+  .today-next:hover {
+    text-decoration: none;
+  }
+  .today-next.linkless {
+    cursor: default;
+  }
+  .today-next-label {
+    font-size: 0.8rem;
+    opacity: 0.85;
+  }
+  .today-next-when {
+    font-family: var(--font-display);
+    font-size: 1.6rem;
+    font-weight: 700;
+  }
+  .today-next-title {
+    font-size: 1.05rem;
+    font-weight: 600;
+  }
+  .today-next-detail {
+    font-size: 0.85rem;
+    opacity: 0.9;
+  }
+  .today-section {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: var(--space-md);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+  }
+  .today-section h2 {
+    margin: 0;
+    font-size: 1rem;
+  }
+  .today-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .today-list li {
+    display: flex;
+    gap: var(--space-sm);
+    padding: 8px 0;
+    border-top: 1px solid var(--border-light, var(--border));
+  }
+  .today-list li:first-child {
+    border-top: none;
+  }
+  .today-list li.past {
+    opacity: 0.5;
+  }
+  .today-list li.next .today-time {
+    color: var(--accent-text);
+    font-weight: 700;
+  }
+  .today-list.compact li {
+    padding: 4px 0;
+    font-size: 0.85rem;
+  }
+  .today-time {
+    flex: none;
+    width: 3.2rem;
+    font-family: var(--font-mono);
+    color: var(--text-secondary);
+  }
+  .today-what {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .today-detail {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+  }
+  .today-empty,
+  .today-note {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+  }
+  .today-note {
+    white-space: pre-wrap;
+  }
+  .today-edit {
+    font-size: 0.85rem;
+    color: var(--accent-text);
+    align-self: flex-start;
+  }
+  .today-stay p {
+    margin: 0;
+  }
+  .today-stay-name {
+    font-weight: 600;
+  }
+  .today-stay-address,
+  .today-stay-out {
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+  }
+  .today-stay-local {
+    font-size: 1.15rem;
+    font-weight: 600;
+  }
+  /* Full screen, plain and high-contrast in either theme: read across a car. */
+  .driver-card {
+    position: fixed;
+    inset: 0;
+    z-index: 700;
+    background: #fff;
+    color: #111;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 16px;
+    padding: 32px 24px;
+    text-align: center;
+  }
+  .driver-card p {
+    margin: 0;
+  }
+  .driver-hint {
+    font-size: 0.85rem;
+    color: #555;
+  }
+  .driver-address {
+    font-size: clamp(2rem, 9vw, 3.5rem);
+    font-weight: 700;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+  .driver-name {
+    font-size: 1.3rem;
+    font-weight: 600;
+  }
+  .driver-latin {
+    font-size: 0.95rem;
+    color: #444;
+  }
+  .driver-close {
+    position: absolute;
+    top: 16px;
+    right: 20px;
+    font-size: 1.4rem;
+    color: #555;
+  }
+  .today-stay-actions {
+    display: flex;
+    gap: var(--space-sm);
+    flex-wrap: wrap;
+    margin-top: var(--space-sm);
+  }
+</style>

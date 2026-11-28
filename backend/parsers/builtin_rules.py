@@ -11,7 +11,9 @@ from dataclasses import dataclass, field
 # Increment this version whenever rules, extractors, or PDF logic are added or modified.
 # When a sync detects a version mismatch, it performs a full rescan
 # instead of an incremental one (deduplication prevents duplicate flights).
-PARSER_VERSION = "36"  # imported stays placed on the map: Trip.com local street, checked geocoding, backfill on rescan
+PARSER_VERSION = (
+    "37"  # stays keep their local-script address (Trip.com, China) for the Today screen
+)
 # Every one of these is a mail that already matched its rule and was marked
 # processed after yielding nothing, so only the full rescan a bump triggers
 # walks back over them. ("33" added the cancellation extractors, for the same

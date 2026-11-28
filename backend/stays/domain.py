@@ -35,6 +35,9 @@ class StayPlace:
     # Feeds the visited-countries statistic; None means "unknown", which is
     # counted as nothing rather than guessed at.
     country_code: str | None
+    # The address in the local script (Chinese for a China property), for a
+    # taxi driver; ``address`` stays the one the traveller reads.
+    local_address: str | None = None
 
 
 @dataclass

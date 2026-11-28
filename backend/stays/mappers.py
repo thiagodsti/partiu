@@ -18,6 +18,7 @@ def row_to_stay(row: sqlite3.Row) -> Stay:
             lon=row["lon"],
             timezone=row["timezone"],
             country_code=row["country"],
+            local_address=row["local_address"],
         ),
         check_in_datetime=row["check_in_datetime"],
         check_in_date=row["check_in_date"],
@@ -44,6 +45,7 @@ def place_to_dto(place: StayPlace) -> StayPlaceDTO:
         lon=place.lon,
         timezone=place.timezone,
         country_code=place.country_code,
+        local_address=place.local_address,
     )
 
 
