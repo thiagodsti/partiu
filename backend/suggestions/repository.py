@@ -73,12 +73,14 @@ class SuggestionsRepository:
             ).fetchone()
         return dict(row) if row else None
 
-    def known_titles(self, trip_id: str) -> list[str]:
+    def known_titles(self, trip_id: str, limit: int | None = _MAX_KNOWN_TITLES) -> list[str]:
+        """The plan's item titles: capped for what is sent to the model, all of
+        them (``limit=None``) for rejecting a suggestion already planned."""
         with db_conn() as conn:
             rows = conn.execute(
                 """SELECT title FROM trip_plan_items WHERE trip_id = ?
                    ORDER BY sort_order LIMIT ?""",
-                (trip_id, _MAX_KNOWN_TITLES),
+                (trip_id, -1 if limit is None else limit),
             ).fetchall()
         return [r["title"] for r in rows]
 

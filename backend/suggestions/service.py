@@ -256,7 +256,8 @@ class SuggestionsService:
         # Every title on the plan and in the panel, not the capped list the
         # model was sent: a place it repeats anyway must still be dropped.
         known = {
-            _clip(t, 120).casefold() for t in [*self._repository.known_titles(trip_id), *exclude]
+            _clip(t, 120).casefold()
+            for t in [*self._repository.known_titles(trip_id, limit=None), *exclude]
         }
         cards = []
         for s in proposed:
