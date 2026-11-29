@@ -22,6 +22,7 @@
     '/': TripsListPage,
     '/trips': TripsListPage,
     '/trips/new': wrap({ asyncComponent: () => import('./pages/AddTripPage.svelte') }),
+    '/trips/new/ai': wrap({ asyncComponent: () => import('./pages/PlanTripAiPage.svelte') }),
     '/trips/:id/edit': wrap({ asyncComponent: () => import('./pages/EditTripPage.svelte') }),
     '/trips/:id/plan': wrap({ asyncComponent: () => import('./pages/TripPlanPage.svelte') }),
     '/trips/:id/today': wrap({ asyncComponent: () => import('./pages/TodayPage.svelte') }),

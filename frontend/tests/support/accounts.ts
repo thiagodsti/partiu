@@ -27,6 +27,7 @@ export const ACCOUNTS = {
   blockedRegular: { username: 'e2e_blocked_regular', password: 'E2eBlockedRegular1!' },
   budgetOwner: { username: 'e2e_budget_owner', password: 'E2eBudgetOwner1!' },
   budgetPartner: { username: 'e2e_budget_partner', password: 'E2eBudgetPartner1!' },
+  aiTripUser: { username: 'e2e_ai_trip_user', password: 'E2eAiTripUser1!' },
   liveOwner: { username: 'e2e_live_owner', password: 'E2eLiveOwner1!' },
   livePartner: { username: 'e2e_live_partner', password: 'E2eLivePartner1!' },
   liveStranger: { username: 'e2e_live_stranger', password: 'E2eLiveStranger1!' },

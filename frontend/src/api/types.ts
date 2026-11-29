@@ -729,3 +729,67 @@ export interface ArrangeResponse {
   items: ArrangedItem[];
   tip: string | null;
 }
+
+// ---- A whole trip proposed by the AI ----
+
+export type TripPace = 'relaxed' | 'normal' | 'packed';
+
+export type TripRegion =
+  | 'europe'
+  | 'africa'
+  | 'north_america'
+  | 'central_america_caribbean'
+  | 'south_america'
+  | 'asia'
+  | 'oceania';
+
+export interface TripDraftRequest {
+  /** What kind of trip ("beach and warm weather"); with no `where` the AI
+   * chooses the destination. */
+  wish: string | null;
+  where: string | null;
+  leaving_from: string | null;
+  /** Continents to choose in when `where` is empty. */
+  regions: TripRegion[];
+  start_date: string;
+  nights: number;
+  pace: TripPace;
+  interests: SuggestInterest[];
+}
+
+export interface DestinationOption {
+  where: string;
+  /** The city that stands for it on a map. */
+  city: string;
+  country_code: string | null;
+  why: string;
+  /** Its pin, found on the server's own Photon; null otherwise. */
+  lat: number | null;
+  lon: number | null;
+}
+
+export interface DraftIdea {
+  title: string;
+  why: string;
+  category: string;
+  best_time: 'morning' | 'afternoon' | 'evening' | 'any';
+  /** Day of the stop, from 1 (the arrival day). */
+  day: number;
+}
+
+export interface DraftStop {
+  city: string;
+  country_code: string | null;
+  nights: number;
+  why: string;
+  ideas: DraftIdea[];
+  /** Found on the map when proposed (the server's own Photon only). */
+  lat?: number | null;
+  lon?: number | null;
+}
+
+export interface TripDraft {
+  name: string;
+  summary: string;
+  stops: DraftStop[];
+}

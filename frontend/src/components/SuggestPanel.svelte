@@ -1,4 +1,5 @@
 <script lang="ts" module>
+  import { INTERESTS } from '../lib/interests';
   import type { SuggestInterest, Suggestion } from '../api/types';
 
   /** What the panel last showed for one stop or day, kept for the rest of the
@@ -51,15 +52,6 @@
   }
   const { tripId, target, onAdd, onclose, existing = [] }: Props = $props();
 
-  const INTERESTS: { key: SuggestInterest; icon: string }[] = [
-    { key: 'sights', icon: '📸' },
-    { key: 'food', icon: '🍽' },
-    { key: 'museums', icon: '🏛' },
-    { key: 'nature', icon: '🌳' },
-    { key: 'nightlife', icon: '🌙' },
-    { key: 'kids', icon: '👶' },
-    { key: 'budget', icon: '💸' },
-  ];
   const TIME_ICON: Record<Suggestion['best_time'], string> = {
     morning: '🌅',
     afternoon: '☀️',

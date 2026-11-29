@@ -2,14 +2,16 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import AddTripPage from './AddTripPage.svelte';
 
-const { mockPush, mockCreate } = vi.hoisted(() => ({
+const { mockPush, mockCreate, mockStatus } = vi.hoisted(() => ({
   mockPush: vi.fn(),
   mockCreate: vi.fn(),
+  mockStatus: vi.fn(),
 }));
 
 vi.mock('svelte-spa-router', () => ({ push: mockPush }));
 vi.mock('../api/client', () => ({
   tripsApi: { create: mockCreate },
+  suggestionsApi: { status: mockStatus },
   airportsApi: { search: vi.fn().mockResolvedValue([]) },
   citiesApi: { search: vi.fn().mockResolvedValue([]) },
   stationsApi: { search: vi.fn().mockResolvedValue([]) },
@@ -29,6 +31,17 @@ function getNameInput(container: HTMLElement) {
 describe('AddTripPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockStatus.mockResolvedValue({ available: false, use_history: false, daily_limit: 40, used_today: 0 });
+  });
+
+  it('offers planning with AI only where the server has it', async () => {
+    const off = render(AddTripPage);
+    await Promise.resolve();
+    expect(off.queryByTestId('plan-with-ai')).toBeNull();
+    off.unmount();
+    mockStatus.mockResolvedValue({ available: true, use_history: false, daily_limit: 40, used_today: 0 });
+    const on = render(AddTripPage);
+    await waitFor(() => expect(on.getByTestId('plan-with-ai')).toHaveAttribute('href', '#/trips/new/ai'));
   });
 
   it('renders form with required name field', () => {

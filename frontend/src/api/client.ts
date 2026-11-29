@@ -54,6 +54,12 @@ import type {
   IntegrationStatus,
   PlaceResult,
   SuggestionsStatus,
+  SuggestInterest,
+  DestinationOption,
+  TripDraft,
+  TripDraftRequest,
+  TripPace,
+  TripRegion,
   SuggestRequest,
   LocatedPlace,
   DayBusy,
@@ -422,6 +428,30 @@ export const suggestionsApi = {
   /** A proposed order and start times for a day's items. Writes nothing. */
   arrange: (tripId: string, data: { date: string; busy: DayBusy[] }) =>
     post<ArrangeResponse>(`/api/trips/${tripId}/plan/arrange`, data),
+  /** Destinations that fit a wish, for a traveller who named none. */
+  destinations: (data: {
+    wish: string;
+    leaving_from: string | null;
+    start_date: string;
+    nights: number;
+    pace: TripPace;
+    interests: SuggestInterest[];
+    exclude: string[];
+    regions: TripRegion[];
+  }) => post<{ options: DestinationOption[] }>('/api/suggestions/trip-draft/destinations', data),
+  /** A whole trip proposed from a description. Writes nothing. */
+  tripDraft: (data: TripDraftRequest) => post<TripDraft>('/api/suggestions/trip-draft', data),
+  /** The draft on screen revised as asked. Writes nothing. */
+  refineDraft: (data: {
+    draft: TripDraft;
+    change: string;
+    start_date: string;
+    pace: TripPace;
+    interests: SuggestInterest[];
+  }) => post<TripDraft>('/api/suggestions/trip-draft/refine', data),
+  /** The edited draft written as a trip, with its stops and ideas. */
+  createFromDraft: (draft: TripDraft & { start_date: string }) =>
+    post<{ trip_id: string }>('/api/suggestions/trip-draft/create', draft),
 };
 
 export const dayNotesApi = {
