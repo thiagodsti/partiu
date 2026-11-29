@@ -194,6 +194,83 @@ class TestForwardedCandidates:
         )
         assert candidate_subjects(msg) == ["Fwd", "Your booking is confirmed"]
 
+    def test_a_subject_wrapped_inside_the_header_block_is_whole(self):
+        from backend.parsers.engine import candidate_subjects
+
+        msg = _email(
+            sender="traveller@example.com",
+            subject="Fwd:",
+            body=(
+                "---------- Forwarded message ---------\n"
+                "From: Booking.com <no-reply@cars.booking.com>\n"
+                "Subject: Thanks! Your car rental with Budget at Lisbon\n"
+                "Airport is confirmed\n"
+                "To: <traveller@example.com>\n\n"
+                "Thanks for booking with us.\n"
+            ),
+        )
+        assert candidate_subjects(msg) == [
+            "Fwd:",
+            "Thanks! Your car rental with Budget at Lisbon",
+            "Thanks! Your car rental with Budget at Lisbon Airport is confirmed",
+        ]
+
+    def test_a_colon_inside_a_wrapped_subject_is_not_a_header(self):
+        from backend.parsers.engine import candidate_subjects
+
+        msg = _email(
+            sender="traveller@example.com",
+            subject="Fwd:",
+            body=(
+                "---------- Forwarded message ---------\n"
+                "Subject:\n"
+                "Confirmation: Your booking is confirmed\n"
+                "To: traveller@example.com\n"
+            ),
+        )
+        assert candidate_subjects(msg) == ["Fwd:", "Confirmation: Your booking is confirmed"]
+
+    def test_body_text_before_a_header_keeps_the_one_line_subject(self):
+        from backend.parsers.engine import candidate_subjects
+
+        msg = _email(
+            sender="traveller@example.com",
+            subject="Fwd",
+            body=(
+                "---------- Forwarded message ---------\n"
+                "Subject: Your booking is confirmed\n"
+                "Thanks for booking with us.\n"
+                "Date: 16 May 2024\n"
+            ),
+        )
+        # Both readings, on purpose: the lines cannot tell body text from a
+        # wrapped subject here, so the one-line subject must never be lost.
+        assert candidate_subjects(msg) == [
+            "Fwd",
+            "Your booking is confirmed",
+            "Your booking is confirmed Thanks for booking with us.",
+        ]
+
+    def test_an_unlisted_header_closes_a_subject(self):
+        """Reply-To between Subject and To is a header, not more subject."""
+        from backend.parsers.engine import candidate_subjects
+
+        msg = _email(
+            sender="traveller@example.com",
+            subject="Fwd:",
+            body=(
+                "---------- Forwarded message ---------\n"
+                "From: Booking.com <no-reply@cars.booking.com>\n"
+                "Subject: Thanks! Your car rental with Budget is confirmed\n"
+                "Reply-To: cancel@cars.booking.com\n"
+                "To: <traveller@example.com>\n"
+            ),
+        )
+        assert candidate_subjects(msg) == [
+            "Fwd:",
+            "Thanks! Your car rental with Budget is confirmed",
+        ]
+
 
 # ---------------------------------------------------------------------------
 # Subject-keyword coverage

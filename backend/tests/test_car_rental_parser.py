@@ -398,6 +398,15 @@ class TestBookingCom:
         email = _Email("no-reply@cars.booking.com", subject=self.BUDGET.subject, html_body=html)
         assert extract_car_rentals(email) == []
 
+    def test_a_missing_pickup_place_is_not_the_next_label(self):
+        html = self.BUDGET.html_body.replace(
+            "<div>Saturday, 19 December 2026 11:30</div>\n<div>Malaga Airport</div>\n<div>Malaga, Spain, 29004</div>",
+            "<div>Saturday, 19 December 2026 11:30</div>",
+        )
+        assert "Malaga, Spain, 29004</div>\n<div>Drop-off" not in html
+        email = _Email("no-reply@cars.booking.com", subject=self.BUDGET.subject, html_body=html)
+        assert extract_car_rentals(email) == []
+
     def test_any_real_supplier_name_is_kept(self):
         html = self.BUDGET.html_body.replace(
             "<div>Budget</div>", "<div>Goldcar Rent-a-Car 24/7</div>"

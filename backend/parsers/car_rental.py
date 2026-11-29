@@ -254,6 +254,11 @@ def _looks_like_supplier(value: str) -> bool:
     return not re.fullmatch(r"[+()\d\s./-]+", value)
 
 
+def _is_place(value: str) -> bool:
+    value = (value or "").strip()
+    return bool(value) and value.casefold() not in _BOOKING_SECTION_LABELS
+
+
 def _extract_booking_com(lines: list[str]) -> dict | None:
     """Read the HTML rendering Booking.com uses for a broker car confirmation.
 
@@ -276,7 +281,10 @@ def _extract_booking_com(lines: list[str]) -> dict | None:
         _booking_datetime(pickup_at_when),
         _booking_datetime(dropoff_at_when),
     )
-    if not pickup_datetime or not dropoff_datetime or not pickup_place or not dropoff_place:
+    if not pickup_datetime or not dropoff_datetime:
+        return None
+    if not _is_place(pickup_place) or not _is_place(dropoff_place):
+        # A missing place leaves the next section's label in its line.
         return None
 
     vendor = _booking_label_value(lines, "Rental company")

@@ -215,7 +215,8 @@ _forwarded_subject_re = re.compile(
 # few following lines, stopping at the next header or the forward separator.
 _FORWARDED_OTHER_HEADER_RE = re.compile(
     rf"^[ \t>]*(?:{_FORWARDED_FROM_LABELS}|{_FORWARDED_SUBJECT_LABELS}|"
-    r"Date|Datum|Data|To|Para|An|Cc|Cco|Bcc|Sent|Enviado):",
+    r"Date|Datum|Data|To|Para|An|Cc|Cco|Bcc|Sent|Enviado|"
+    r"Reply-To|Responder a|Responder para|Antwort an|Svara till|R[ée]pondre [àa]):",
     re.IGNORECASE,
 )
 _FORWARDED_ADDRESS_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -238,22 +239,32 @@ def _forwarded_header_values(
         if match is None:
             continue
         inline = match.group(1).strip()
-        if inline and not (needs_address and not _FORWARDED_ADDRESS_RE.search(inline)):
-            values.append(inline)
-            continue
-        # Only a header whose value starts on the next line needs gathering.
-        # Appending to a complete one-line value would pull the first lines of
-        # the message body into a subject whenever the next header is absent.
+        # The lines below, up to the next header, the separator or a blank line.
         parts: list[str] = []
+        ended_at_header = False
         for follow in lines[index + 1 : index + 1 + _FORWARDED_VALUE_LINES]:
             stripped = follow.strip().lstrip(">").strip()
             if not stripped or stripped.startswith("---"):
                 break
             if _FORWARDED_OTHER_HEADER_RE.match(follow):
+                ended_at_header = True
                 break
             parts.append(stripped)
-        if inline or parts:
-            values.append(" ".join([inline, *parts]).strip())
+        if not inline or (needs_address and not _FORWARDED_ADDRESS_RE.search(inline)):
+            # The value starts below the label (or the inline part is a bare
+            # display name): the lines below are the value.
+            if inline or parts:
+                values.append(" ".join([inline, *parts]).strip())
+        elif parts and ended_at_header:
+            # A value wrapped inside the header block ("Subject: Your car rental
+            # at Lisbon" / "Airport is confirmed" / "To: …"). Only when another
+            # header closes it: otherwise the next lines are the message body.
+            # The one-line reading stays a candidate too: what sits between a
+            # subject and the next header is not always more subject.
+            values.append(inline)
+            values.append(" ".join([inline, *parts]))
+        else:
+            values.append(inline)
     return values
 
 
