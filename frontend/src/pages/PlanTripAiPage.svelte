@@ -74,15 +74,17 @@
     asking = true;
     error = null;
     try {
+      // The date asked with, not whatever the field holds once the answer is in.
+      const askedStart = startDate;
       draft = await suggestionsApi.tripDraft({
         where: where.trim(),
-        start_date: startDate,
+        start_date: askedStart,
         nights,
         pace,
         interests: [...picked],
         wish: wish.trim() || null,
       });
-      draftStart = startDate;
+      draftStart = askedStart;
       dropped = new Set();
       if (!draft.stops.length) error = $t('ai_trip.empty');
       // The proposal used one of today's requests: show the count as it is now.
