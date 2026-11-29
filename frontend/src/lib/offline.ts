@@ -293,6 +293,41 @@ export function tripOfPath(path: string): string | null {
   return m && m[1] !== 'invitations' ? m[1] : null;
 }
 
+interface ManifestChunk {
+  file: string;
+  css?: string[];
+  assets?: string[];
+}
+
+let warmed = false;
+
+/** Fetch every file of this build once, so the service worker keeps it:
+ * pages load their code on first visit, and a page never opened online — the
+ * planner, the Today screen — would otherwise be blank offline (its code
+ * answered by the app shell). Read from the build's own manifest, so a page
+ * added later is covered without a list to keep. Only once a service worker
+ * controls the page: without one nothing would be kept. */
+export async function warmAppFiles(): Promise<void> {
+  if (warmed || typeof navigator === 'undefined' || !navigator.serviceWorker?.controller) return;
+  warmed = true;
+  try {
+    const res = await fetch('/asset-manifest.json', { credentials: 'same-origin' });
+    if (!res.ok) return;
+    const manifest = (await res.json()) as Record<string, ManifestChunk>;
+    const files = new Set<string>();
+    for (const chunk of Object.values(manifest)) {
+      files.add(chunk.file);
+      for (const f of [...(chunk.css ?? []), ...(chunk.assets ?? [])]) files.add(f);
+    }
+    const list = [...files].map((f) => `/${f}`);
+    for (let i = 0; i < list.length; i += 4) {
+      await Promise.all(list.slice(i, i + 4).map((f) => fetch(f).catch(() => null)));
+    }
+  } catch {
+    warmed = false; // try again next time
+  }
+}
+
 let started = false;
 
 /** Start keeping the offline copy fresh; call once when signed in. */
@@ -301,6 +336,9 @@ export function startOfflineSync(): void {
   started = true;
   // Ask the browser not to evict the copy under storage pressure (iOS does).
   navigator.storage?.persist?.().catch(() => {});
+  void warmAppFiles();
+  // A first visit installs the worker only now; warm once it takes control.
+  navigator.serviceWorker?.addEventListener?.('controllerchange', () => void warmAppFiles());
   void syncAll(true);
   window.addEventListener('online', () => void syncAll(true));
   document.addEventListener('visibilitychange', () => {

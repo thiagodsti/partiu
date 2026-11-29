@@ -28,6 +28,16 @@ async function goOnline(context: BrowserContext) {
   await context.setOffline(false);
 }
 
+async function allAppFilesCached(page: Page): Promise<boolean> {
+  return page.evaluate(async () => {
+    const manifest = (await (await fetch('/asset-manifest.json')).json()) as Record<string, { file: string }>;
+    for (const chunk of Object.values(manifest)) {
+      if (!(await caches.match(`/${chunk.file}`))) return false;
+    }
+    return true;
+  });
+}
+
 async function offlineCopyHas(page: Page, path: string): Promise<boolean> {
   return page.evaluate(async (p) => {
     const cache = await caches.open('partiu-api-offline');
@@ -58,6 +68,8 @@ test('a downloaded trip opens offline and an edit made there is sent when back o
     );
     await expect.poll(() => offlineCopyHas(page, `/api/trips/${tripId}/plan`), { timeout: 20_000 }).toBe(true);
     await expect.poll(() => offlineCopyHas(page, '/api/auth/me'), { timeout: 20_000 }).toBe(true);
+    // Every file of the build is kept, pages never opened included.
+    await expect.poll(() => allAppFilesCached(page), { timeout: 30_000 }).toBe(true);
 
     // Offline. Playwright's offline mode does not reach a service worker
     // (its fetches went through to the server), so every request the browser
@@ -65,6 +77,14 @@ test('a downloaded trip opens offline and an edit made there is sent when back o
     await goOffline(context);
     await page.reload();
     await expect(page.getByTestId('offline-banner')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.dc-title').first()).toHaveValue('Belém Tower', { timeout: 15_000 });
+
+    // Pages never opened online still load: their code was kept too.
+    await page.goto(`/#/trips/${tripId}/plan`);
+    await expect(page.getByText('Belém Tower').first()).toBeVisible({ timeout: 15_000 });
+    await page.goto(`/#/trips/${tripId}/today?date=2027-05-20`);
+    await expect(page.getByText('Belém Tower').first()).toBeVisible({ timeout: 15_000 });
+    await page.goto(`/#/trips/${tripId}`);
     await expect(page.locator('.dc-title').first()).toHaveValue('Belém Tower', { timeout: 15_000 });
 
     // An edit made offline waits, and says so; the server has not seen it.

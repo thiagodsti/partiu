@@ -37,7 +37,7 @@ const PLANNER_PATH = /^\/api\/trips\/[^/]+(\/|$)/;
 
 const LIVE_PATH = /^\/api\/trips\/[^/]+\/live$/;
 const API_CACHE_MAX = 150;   // max cached GET /api/* responses
-const STATIC_CACHE_MAX = 80; // max cached static assets
+const STATIC_CACHE_MAX = 200; // max cached static assets (the whole build is ~50 files, all kept for offline use)
 
 const trimInProgress = new Set();
 
