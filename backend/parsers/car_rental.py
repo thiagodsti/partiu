@@ -251,6 +251,9 @@ def _looks_like_supplier(value: str) -> bool:
         return False
     if "@" in value or value.casefold() in _BOOKING_SECTION_LABELS:
         return False
+    if re.match(r"\d+[A-Za-z]?\s", value):
+        # "1 Example Street": a house number first is an address line.
+        return False
     return not re.fullmatch(r"[+()\d\s./-]+", value)
 
 

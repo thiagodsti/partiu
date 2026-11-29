@@ -407,6 +407,11 @@ class TestBookingCom:
         email = _Email("no-reply@cars.booking.com", subject=self.BUDGET.subject, html_body=html)
         assert extract_car_rentals(email) == []
 
+    def test_an_address_under_the_label_is_not_a_supplier(self):
+        html = self.BUDGET.html_body.replace("<div>Budget</div>", "<div>1 Example Street</div>")
+        email = _Email("no-reply@cars.booking.com", subject=self.BUDGET.subject, html_body=html)
+        assert extract_car_rentals(email) == []
+
     def test_any_real_supplier_name_is_kept(self):
         html = self.BUDGET.html_body.replace(
             "<div>Budget</div>", "<div>Goldcar Rent-a-Car 24/7</div>"

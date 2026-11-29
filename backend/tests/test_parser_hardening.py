@@ -271,6 +271,42 @@ class TestForwardedCandidates:
             "Thanks! Your car rental with Budget is confirmed",
         ]
 
+    def test_a_folded_subject_ending_the_block_is_read_whole(self):
+        from backend.parsers.engine import candidate_subjects
+
+        msg = _email(
+            sender="traveller@example.com",
+            subject="Fwd:",
+            body=(
+                "---------- Forwarded message ---------\n"
+                "Subject: Thanks! Your car rental with Budget at Lisbon\n"
+                " Airport is confirmed\n"
+                "\n"
+                "Thanks for booking with us.\n"
+            ),
+        )
+        assert candidate_subjects(msg) == [
+            "Fwd:",
+            "Thanks! Your car rental with Budget at Lisbon Airport is confirmed",
+        ]
+
+    def test_a_quoted_printable_part_gives_the_decoded_name_first(self):
+        from backend.parsers.booking_com import _property_name_from
+        from backend.parsers.engine import candidate_subjects
+
+        msg = _email(sender="traveller@example.com", subject="Fwd", body="<p>See below</p>")
+        msg.raw_eml = (
+            b"From: traveller@example.com\r\n"
+            b"Subject: Fwd\r\n"
+            b"MIME-Version: 1.0\r\n"
+            b'Content-Type: text/plain; charset="utf-8"\r\n'
+            b"Content-Transfer-Encoding: quoted-printable\r\n\r\n"
+            b"---------- Forwarded message ---------\r\n"
+            b"From: noreply@booking.com\r\n"
+            b"Subject: Thanks! Your booking is confirmed at Caf=C3=A9 Hotel\r\n"
+        )
+        assert _property_name_from(candidate_subjects(msg), []) == "Caf\u00e9 Hotel"
+
 
 # ---------------------------------------------------------------------------
 # Subject-keyword coverage

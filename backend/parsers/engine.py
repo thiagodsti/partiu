@@ -242,19 +242,25 @@ def _forwarded_header_values(
         # The lines below, up to the next header, the separator or a blank line.
         parts: list[str] = []
         ended_at_header = False
+        # An indented line is a header fold (RFC 5322): certainly more value.
+        folded = True
         for follow in lines[index + 1 : index + 1 + _FORWARDED_VALUE_LINES]:
-            stripped = follow.strip().lstrip(">").strip()
+            unquoted = follow.lstrip(">")
+            stripped = unquoted.strip()
             if not stripped or stripped.startswith("---"):
                 break
             if _FORWARDED_OTHER_HEADER_RE.match(follow):
                 ended_at_header = True
                 break
+            folded = folded and unquoted[:1] in (" ", "\t")
             parts.append(stripped)
         if not inline or (needs_address and not _FORWARDED_ADDRESS_RE.search(inline)):
             # The value starts below the label (or the inline part is a bare
             # display name): the lines below are the value.
             if inline or parts:
                 values.append(" ".join([inline, *parts]).strip())
+        elif parts and folded:
+            values.append(" ".join([inline, *parts]))
         elif parts and ended_at_header:
             # A value wrapped inside the header block ("Subject: Your car rental
             # at Lisbon" / "Airport is confirmed" / "To: …"). Only when another
@@ -291,12 +297,14 @@ def _forwarded_sources(email_msg) -> list[str]:
     """
     sources = [getattr(email_msg, "body", "") or ""]
     raw = getattr(email_msg, "raw_eml", None)
+    # Decoded parts before the undecoded copy, whose quoted-printable text
+    # ("Caf=C3=A9") would otherwise be the first candidate read.
     if isinstance(raw, bytes):
-        sources.append(raw.decode("utf-8", errors="replace"))
         sources.extend(_decoded_text_parts(raw))
+        sources.append(raw.decode("utf-8", errors="replace"))
     elif raw:
-        sources.append(str(raw))
         sources.extend(_decoded_text_parts(str(raw).encode("utf-8", errors="replace")))
+        sources.append(str(raw))
     return sources
 
 
