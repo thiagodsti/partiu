@@ -26,7 +26,9 @@ async function createTrip(page: Page, name: string): Promise<string> {
 
 async function openTrip(page: Page, tripId: string) {
   await page.goto(`${BASE_URL}/#/trips/${tripId}`);
-  await page.waitForLoadState('networkidle');
+  // Not networkidle: the trip page keeps a live stream open, so the network
+  // is never idle. Wait for the page itself.
+  await page.locator('.trip-section').first().waitFor({ timeout: 15000 });
 }
 
 test('a guest added to a trip becomes pickable in that trip\'s expense form', async ({ page }) => {

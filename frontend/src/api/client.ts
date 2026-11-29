@@ -430,6 +430,26 @@ export const dayNotesApi = {
     _request<{ ok: boolean }>('PATCH', `/api/trips/${tripId}/day-notes/${date}`, { content }),
 };
 
+export type PresencePage = 'trip' | 'plan' | 'today';
+
+export interface TripViewer {
+  user_id: number;
+  username: string;
+  page: PresencePage;
+}
+
+/** Events on a trip's live stream (backend/presence/dto.py). */
+export type LiveEvent =
+  | { type: 'hello'; viewers: TripViewer[]; revision: number; changed: boolean; changed_by: string | null }
+  | { type: 'presence'; viewers: TripViewer[] }
+  | { type: 'change'; revision: number; by: string | null; mine: boolean };
+
+export function liveUrl(tripId: string, page: PresencePage, lastEventId: string | null): string {
+  const q = new URLSearchParams({ page });
+  if (lastEventId) q.set('last_event_id', lastEventId);
+  return `${BASE}/api/trips/${tripId}/live?${q}`;
+}
+
 export interface ExpenseWriteData {
   description: string;
   amount: number;

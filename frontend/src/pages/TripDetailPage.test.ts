@@ -16,6 +16,7 @@ const { mockGet, mockSettingsGet, mockRefreshImage, mockCheckImmichAlbum, mockDo
 }));
 
 vi.mock('../api/client', () => ({
+  liveUrl: vi.fn(() => '/live'),
   tripsApi: {
     get: mockGet,
     refreshImage: mockRefreshImage,

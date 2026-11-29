@@ -128,7 +128,7 @@
   <div class="app-shell" class:with-nav={showNav}>
     <OfflineBanner />
     <AnnouncementBanner />
-    <svelte:boundary>
+    <svelte:boundary onerror={(error) => console.error("Page failed to render:", error)}>
       <div class="app-content">
         <Router {routes} on:routeEvent={routeNotFound} />
       </div>

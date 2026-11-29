@@ -1,5 +1,10 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
+  import type { TripViewer } from "../api/client";
+  import { watchTrip } from "../lib/presence";
+  import { toasts } from "../lib/toastStore";
+  import PresenceBadges from "../components/PresenceBadges.svelte";
+  import ChangedBanner from "../components/ChangedBanner.svelte";
   import { location } from "svelte-spa-router";
   import {
     tripsApi,
@@ -67,6 +72,7 @@
         settingsApi.get().catch(() => null),
       ]);
       trip = t;
+      savedNote = t.note || null;
       immichConfigured = !!(s?.immich_url && s?.immich_api_key_set);
       immichBaseUrl = s?.immich_url?.replace(/\/$/, "") ?? "";
       defaultCurrency = s?.default_currency ?? "EUR";
@@ -88,6 +94,20 @@
   }
 
   load();
+
+  // Who else is on this trip, and whether they changed it. This page's
+  // sections load apart, so a change is offered as a refresh, not pulled in.
+  let viewers = $state<TripViewer[]>([]);
+  let changedBy = $state<{ by: string | null } | null>(null);
+  $effect(() => {
+    const id = params.id;
+    return untrack(() =>
+      watchTrip(id, "trip", {
+        onViewers: (v) => (viewers = v),
+        onChange: (by) => (changedBy = { by }),
+      }),
+    );
+  });
 
   const fromHistory = $derived($location.startsWith("/history"));
   const backUrl = $derived(fromHistory ? "#/history" : "#/trips");
@@ -178,15 +198,78 @@
   let noteSaving = $state(false);
   let noteSaved = $state(false);
   let noteTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The note as last saved; null until known (then nothing is pending). */
+  let savedNote: string | null | undefined = undefined;
+  /** Every note save, in order; its tail settles once all are done. */
+  let noteQueue: Promise<unknown> = Promise.resolve();
+  let noteUncertain = false;
+  let leftPage = false;
+  onDestroy(() => (leftPage = true));
+
+  /** Someone else changed the trip: save the note until what is on screen is
+   * what is stored — it may still be typed in meanwhile — then reload. A
+   * failed save keeps the page, so the draft is not lost. */
+  async function refreshForChange() {
+    try {
+      for (;;) {
+        if (noteTimer) clearTimeout(noteTimer);
+        noteTimer = null;
+        // Everything already queued (typing can add more meanwhile).
+        let tail: Promise<unknown>;
+        do {
+          tail = noteQueue;
+          // A failed save is not the end: what is on screen is compared and
+          // sent again below.
+          await tail.catch(() => {});
+        } while (tail !== noteQueue);
+        if (leftPage || !trip || savedNote === undefined) break;
+        if (!noteUncertain && (trip.note || null) === savedNote) break;
+        // Through the same queue as the autosave, so nothing overtakes it.
+        await enqueueNoteSave(trip.note || null);
+      }
+    } catch {
+      if (!leftPage) toasts.show($t("presence.save_first"), "error");
+      return;
+    }
+    // Gone to another page meanwhile: reloading would reset that one instead.
+    if (!leftPage) window.location.reload();
+  }
+
+  /** Saves run one after another, so an older one can never land after a
+   * newer one, and Refresh can wait for the whole queue. */
+  function enqueueNoteSave(value: string | null): Promise<unknown> {
+    const tripId = trip!.id;
+    const saving = noteQueue
+      .catch(() => {})
+      .then(() => tripsApi.setNote(tripId, value))
+      .then(
+        () => {
+          savedNote = value;
+          noteUncertain = false;
+        },
+        (err) => {
+          // A failed request may still have been stored: what the server
+          // holds is unknown until a save succeeds again.
+          noteUncertain = true;
+          throw err;
+        },
+      );
+    noteQueue = saving;
+    return saving;
+  }
 
   function scheduleNoteSave(value: string) {
     if (!trip) return;
     trip = { ...trip, note: value };
     if (noteTimer) clearTimeout(noteTimer);
     noteTimer = setTimeout(async () => {
+      noteTimer = null;
       noteSaving = true;
-      await tripsApi.setNote(trip!.id, value || null);
-      noteSaving = false;
+      try {
+        await enqueueNoteSave(value || null);
+      } finally {
+        noteSaving = false;
+      }
       noteSaved = true;
       setTimeout(() => {
         noteSaved = false;
@@ -579,9 +662,14 @@
 <TopNav
   title={loading ? $t("trip.loading") : (trip?.name ?? "Error")}
   backHref={backUrl}
-/>
+>
+  {#snippet actions()}<PresenceBadges {viewers} />{/snippet}
+</TopNav>
 
 <div class="main-content trip-page">
+  {#if changedBy}
+    <ChangedBanner by={changedBy.by} onrefresh={refreshForChange} />
+  {/if}
   {#if loading}
     <LoadingScreen message={$t("trip.loading")} />
   {:else if error}

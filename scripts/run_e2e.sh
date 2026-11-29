@@ -73,7 +73,7 @@ except OSError as e:
     sys.exit(f"run_e2e: port {sys.argv[1]} is in use ({e}); stop whatever holds it first.")
 s.listen(128)
 os.set_inheritable(s.fileno(), True)
-os.execvp("uv", ["uv", "run", "uvicorn", "backend.main:app", "--fd", str(s.fileno())])
+os.execvp("uv", ["uv", "run", "uvicorn", "backend.main:app", "--fd", str(s.fileno()), "--timeout-graceful-shutdown", "3"])
 PY
 SERVER_PID=$!
 

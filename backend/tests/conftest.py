@@ -100,6 +100,8 @@ def api_app(test_db):
     from backend.notifications import routes as notifications_routes
     from backend.packing import routes as packing_routes
     from backend.planner import routes as planner_routes
+    from backend.presence import routes as presence_routes
+    from backend.presence.middleware import RevisionMiddleware
     from backend.segments import routes as segments_routes
     from backend.settings import routes as settings_routes
     from backend.stats import routes as stats_routes
@@ -140,6 +142,8 @@ def api_app(test_db):
     app.include_router(stats_routes.router)
     app.include_router(api_keys_routes.router)
     app.include_router(email_review_routes.router)
+    app.include_router(presence_routes.router)
+    app.add_middleware(RevisionMiddleware)  # type: ignore[arg-type]
     return app
 
 

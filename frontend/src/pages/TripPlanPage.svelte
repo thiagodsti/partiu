@@ -34,7 +34,11 @@
     ArrangeResponse,
     DayBusy,
   } from '../api/types';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
+  import type { TripViewer } from '../api/client';
+  import { watchTrip } from '../lib/presence';
+  import PresenceBadges from '../components/PresenceBadges.svelte';
+  import ChangedBanner from '../components/ChangedBanner.svelte';
   import PlaceInput from '../components/PlaceInput.svelte';
   import SuggestPanel from '../components/SuggestPanel.svelte';
   import TripStays from '../components/TripStays.svelte';
@@ -60,11 +64,18 @@
    * Note saves pass false — they are retried from `unsavedNotes` instead. */
   function track<T>(p: Promise<T>, sticky = true): Promise<T> {
     pendingSaves.add(p);
+    writesStarted++;
     p.catch(() => {
       if (sticky) writeFailed = true;
-    }).finally(() => pendingSaves.delete(p));
+    }).finally(() => {
+      pendingSaves.delete(p);
+      // A change from someone else held back by this save: pull it in now.
+      if (!pendingSaves.size) retryHeldChange();
+    });
     return p;
   }
+  /** Counts saves started here, so a re-read that a save overtook is dropped. */
+  let writesStarted = 0;
   /** plannerApi with every call tracked. */
   const api = Object.fromEntries(
     Object.entries(plannerApi).map(([k, fn]) => [
@@ -114,6 +125,8 @@
       error = (err as Error).message;
     } finally {
       loading = false;
+      // A re-read owed while this load was out (the stream opened meanwhile).
+      retryHeldChange();
     }
   }
   load();
@@ -1134,6 +1147,125 @@
     if (!date || date !== focusDay || item.lat == null) return 0;
     return itemsOn(date).indexOf(item) + 1;
   }
+
+  // ---- Live: who else is planning, and their changes ------------------------
+  //
+  // Another person's change is pulled in on its own when nothing here is in
+  // the middle of something; otherwise it waits behind a banner (and is
+  // pulled in as soon as the field being typed in is left), so a re-read
+  // never lands on a half-typed title or a save still on its way.
+  let viewers = $state<TripViewer[]>([]);
+  let changedBy = $state<{ by: string | null } | null>(null);
+  /** A re-read owed without anyone to name (the stream's first open), held
+   * silently until the page is idle. */
+  let catchUp = false;
+  let refreshSeq = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let unmounted = false;
+  $effect(() => () => {
+    unmounted = true;
+    if (retryTimer) clearTimeout(retryTimer);
+  });
+  let pageEl = $state<HTMLElement | null>(null);
+
+  function busy(): boolean {
+    if (loading || pendingSaves.size || editing || stayFormOpen || legFormOpen || arranged || dragId || suggestFor) return true;
+    const el = document.activeElement as HTMLElement | null;
+    return !!el && !!pageEl?.contains(el) && (el.matches('input, textarea, select') || el.isContentEditable);
+  }
+
+  /** Re-read what someone else may have changed, keeping any note typed here
+   * and not saved yet. */
+  async function refreshFromOthers() {
+    const writesBefore = writesStarted;
+    const seq = ++refreshSeq;
+    try {
+      const [tr, segs, sts, plan, dn, ppl] = await Promise.all([
+        tripsApi.get(params.id),
+        segmentsApi.list(params.id),
+        staysApi.list(params.id),
+        plannerApi.get(params.id),
+        dayNotesApi.list(params.id),
+        // A task can be assigned to a companion someone else just added.
+        expensesApi.participants(params.id),
+      ]);
+      // Something was saved or started being edited while this was read: the
+      // answer may predate it. Keep the banner and read again once idle.
+      // Left the planner, or a newer re-read was started meanwhile.
+      if (unmounted || seq !== refreshSeq) return;
+      if (writesStarted !== writesBefore || busy()) {
+        catchUp = true;
+        retryHeldChange();
+        return;
+      }
+      const dirty = new Set(unsavedNotes);
+      trip = tr;
+      people = ppl;
+      segments = segs;
+      stays = sts;
+      stops = plan.stops;
+      items = plan.items;
+      tasks = plan.tasks;
+      const parsed = dn.map((n) => [n.date, parseDayNote(n.content)] as const);
+      const fresh = Object.fromEntries(parsed.map(([d, c]) => [d, c.note]));
+      const merged: Record<string, string> = { ...fresh };
+      for (const d of dirty) merged[d] = notes[d] ?? '';
+      notes = merged;
+      savedNotes = { ...fresh };
+      legacyItems = Object.fromEntries(parsed.map(([d, c]) => [d, c.items]));
+      notesUnavailable = false;
+      changedBy = null;
+      catchUp = false;
+    } catch {
+      // Keep the banner (or the silent catch-up) and try again shortly: the
+      // server or the network may be back by then.
+      if (!unmounted && seq === refreshSeq) {
+        if (!changedBy) catchUp = true;
+        if (retryTimer) clearTimeout(retryTimer);
+        retryTimer = setTimeout(retryHeldChange, 10_000);
+      }
+    }
+  }
+
+  function othersChanged(by: string | null) {
+    if (busy()) changedBy = { by };
+    else refreshFromOthers();
+  }
+
+  /** Pull in a held-back change once nothing here is in progress; while
+   * something is, the save settling (`track`) or focus leaving calls again. */
+  function retryHeldChange() {
+    if (unmounted || (!changedBy && !catchUp)) return;
+    setTimeout(() => {
+      if (!unmounted && (changedBy || catchUp) && !busy()) refreshFromOthers();
+    }, 0);
+  }
+
+  // After focus has moved on, so activeElement is the new one.
+  const onFocusOut = retryHeldChange;
+
+  // A dialog, panel, drag or proposal that held a change back has closed:
+  // pull it in now.
+  $effect(() => {
+    const blocking = !!(editing || stayFormOpen || legFormOpen || arranged || dragId || suggestFor);
+    if (!blocking) untrack(retryHeldChange);
+  });
+
+  $effect(() => {
+    const id = params.id;
+    return untrack(() =>
+      watchTrip(id, 'plan', {
+        onViewers: (v) => (viewers = v),
+        onChange: othersChanged,
+        // Loaded before the stream opened: re-read once, in case of a write
+        // in between.
+        onOpen: () => {
+          catchUp = true;
+          retryHeldChange();
+        },
+      }),
+    );
+  });
 </script>
 
 <!-- Esc closes whichever dialog is open, wherever focus happens to be: the
@@ -1146,7 +1278,7 @@
   }}
 />
 
-<div class="planner-page">
+<div class="planner-page" bind:this={pageEl} onfocusout={onFocusOut}>
   {#if loading}
     <p class="muted">{$t('planner.loading')}</p>
   {:else if error}
@@ -1163,6 +1295,7 @@
         {:else}
           <span class="autosave">✓ {$t('organizer.autosaved')}</span>
         {/if}
+        <PresenceBadges {viewers} />
         <button class="btn btn-primary btn-sm" data-testid="save-and-back" onclick={saveAndBack}>{$t('organizer.save_and_back')}</button>
       </div>
       <div class="stats">
@@ -1182,6 +1315,10 @@
         </button>
       </div>
     </header>
+
+    {#if changedBy}
+      <ChangedBanner by={changedBy.by} onrefresh={refreshFromOthers} />
+    {/if}
 
     <!-- Route -->
     <section class="route" aria-label={$t('organizer.route')}>

@@ -1009,5 +1009,14 @@
   "today.gate": "Gate",
   "today.seat": "Seat",
   "today.partial": "Part of this trip didn't load, so this day may be missing things.",
-  "today.retry": "Try again"
+  "today.retry": "Try again",
+  "presence.here": "Also on this trip now",
+  "presence.viewing": "{name} is on the {page}",
+  "presence.page_trip": "trip page",
+  "presence.page_plan": "planner",
+  "presence.page_today": "Today screen",
+  "presence.changed_by": "{name} changed this trip.",
+  "presence.changed": "This trip was changed by someone else.",
+  "presence.refresh": "Refresh",
+  "presence.save_first": "Your note could not be saved, so the page was not reloaded. Try again."
 }
