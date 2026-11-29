@@ -209,18 +209,21 @@
    * what is stored — it may still be typed in meanwhile — then reload. A
    * failed save keeps the page, so the draft is not lost. */
   async function refreshForChange() {
-    if (noteTimer) clearTimeout(noteTimer);
-    noteTimer = null;
     try {
-      let tail: Promise<unknown>;
-      do {
-        tail = noteQueue;
-        await tail.catch(() => {});
-      } while (tail !== noteQueue);
-      while (!leftPage && trip && savedNote !== undefined && (trip.note || null) !== savedNote) {
-        const sending = trip.note || null;
-        await tripsApi.setNote(trip.id, sending);
-        savedNote = sending;
+      for (;;) {
+        if (noteTimer) clearTimeout(noteTimer);
+        noteTimer = null;
+        // Everything already queued (typing can add more meanwhile).
+        let tail: Promise<unknown>;
+        do {
+          tail = noteQueue;
+          // A failed save is not the end: what is on screen is compared and
+          // sent again below.
+          await tail.catch(() => {});
+        } while (tail !== noteQueue);
+        if (leftPage || !trip || savedNote === undefined || (trip.note || null) === savedNote) break;
+        // Through the same queue as the autosave, so nothing overtakes it.
+        await enqueueNoteSave(trip.note || null);
       }
     } catch {
       if (!leftPage) toasts.show($t("presence.save_first"), "error");
@@ -230,6 +233,20 @@
     if (!leftPage) window.location.reload();
   }
 
+  /** Saves run one after another, so an older one can never land after a
+   * newer one, and Refresh can wait for the whole queue. */
+  function enqueueNoteSave(value: string | null): Promise<unknown> {
+    const tripId = trip!.id;
+    const saving = noteQueue
+      .catch(() => {})
+      .then(() => tripsApi.setNote(tripId, value))
+      .then(() => {
+        savedNote = value;
+      });
+    noteQueue = saving;
+    return saving;
+  }
+
   function scheduleNoteSave(value: string) {
     if (!trip) return;
     trip = { ...trip, note: value };
@@ -237,13 +254,8 @@
     noteTimer = setTimeout(async () => {
       noteTimer = null;
       noteSaving = true;
-      // Saves run one after another, so an older one can never land after
-      // a newer one, and Refresh waits for the whole queue.
-      const saving = noteQueue.catch(() => {}).then(() => tripsApi.setNote(trip!.id, value || null));
-      noteQueue = saving;
       try {
-        await saving;
-        savedNote = value || null;
+        await enqueueNoteSave(value || null);
       } finally {
         noteSaving = false;
       }
