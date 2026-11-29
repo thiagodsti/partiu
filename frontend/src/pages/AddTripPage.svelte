@@ -1,6 +1,6 @@
 <script lang="ts">
   import { push } from 'svelte-spa-router';
-  import { tripsApi } from '../api/client';
+  import { suggestionsApi, tripsApi } from '../api/client';
   import TopNav from '../components/TopNav.svelte';
   import FormSection from '../components/FormSection.svelte';
   import PlaceInput from '../components/PlaceInput.svelte';
@@ -23,6 +23,13 @@
    * *and* Rio. The list starts with one empty row so the field is visible
    * without a click; blank rows are dropped on save. */
   let destinations = $state<PickedPlace[]>([emptyPlace()]);
+
+  /** "Plan it with AI" is offered only where an AI provider is set up. */
+  let aiAvailable = $state(false);
+  suggestionsApi
+    .status()
+    .then((s) => (aiAvailable = s.available))
+    .catch(() => (aiAvailable = false));
 
   let submitting = $state(false);
   let error = $state<string | null>(null);
@@ -60,6 +67,12 @@
 <TopNav title={$t('add_trip.title')} backHref="#/trips" />
 
 <div class="main-content">
+  {#if aiAvailable}
+    <a class="ai-plan-link" href="#/trips/new/ai" data-testid="plan-with-ai">
+      <strong>✨ {$t('ai_trip.entry')}</strong>
+      <span>{$t('ai_trip.entry_hint')}</span>
+    </a>
+  {/if}
   <form class="page-form" onsubmit={submit}>
 
     <FormSection title={$t('add_trip.section_info')}>
@@ -147,3 +160,22 @@
 
   </form>
 </div>
+
+<style>
+  .ai-plan-link {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-width: 760px;
+    padding: var(--space-md);
+    margin-bottom: var(--space-md);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md, 8px);
+    color: var(--text-primary);
+    text-decoration: none;
+  }
+  .ai-plan-link span {
+    color: var(--text-secondary);
+    font-size: 0.9rem;
+  }
+</style>

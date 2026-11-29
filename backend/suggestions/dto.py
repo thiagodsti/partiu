@@ -112,3 +112,52 @@ class ArrangeResponseDTO(BaseModel):
     day: str
     items: list[ArrangedItemDTO]
     tip: str | None = None
+
+
+# --- A whole trip proposed from a description (trip_draft.py) ---------------
+
+_DATE = r"^\d{4}-\d{2}-\d{2}$"
+Pace = Literal["relaxed", "normal", "packed"]
+Category = Literal["food", "museum", "nature", "nightlife", "kids", "sight", "shopping", "other"]
+BestTime = Literal["morning", "afternoon", "evening", "any"]
+
+
+class TripDraftRequestDTO(BaseModel):
+    where: str = Field(min_length=1, max_length=200)
+    start_date: str = Field(pattern=_DATE)
+    nights: int = Field(ge=1, le=60)
+    pace: Pace = "normal"
+    interests: list[Interest] = Field(default_factory=list, max_length=7)
+    wish: str | None = Field(default=None, max_length=300)
+
+
+class DraftIdeaDTO(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    why: str = Field(default="", max_length=300)
+    category: Category = "other"
+    best_time: BestTime = "any"
+    # Day of the stop, from 1 (the arrival day).
+    day: int = Field(default=1, ge=1, le=60)
+
+
+class DraftStopDTO(BaseModel):
+    city: str = Field(min_length=1, max_length=200)
+    country_code: str | None = Field(default=None, max_length=2)
+    nights: int = Field(ge=1, le=60)
+    why: str = Field(default="", max_length=300)
+    ideas: list[DraftIdeaDTO] = Field(default_factory=list, max_length=12)
+
+
+class TripDraftDTO(BaseModel):
+    name: str = Field(default="", max_length=120)
+    summary: str = Field(default="", max_length=600)
+    stops: list[DraftStopDTO] = Field(max_length=10)
+
+
+class TripDraftCreateDTO(TripDraftDTO):
+    start_date: str = Field(pattern=_DATE)
+    stops: list[DraftStopDTO] = Field(min_length=1, max_length=10)
+
+
+class TripDraftCreatedDTO(BaseModel):
+    trip_id: str

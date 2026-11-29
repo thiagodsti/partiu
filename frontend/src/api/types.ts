@@ -729,3 +729,39 @@ export interface ArrangeResponse {
   items: ArrangedItem[];
   tip: string | null;
 }
+
+// ---- A whole trip proposed by the AI ----
+
+export type TripPace = 'relaxed' | 'normal' | 'packed';
+
+export interface TripDraftRequest {
+  where: string;
+  start_date: string;
+  nights: number;
+  pace: TripPace;
+  interests: SuggestInterest[];
+  wish?: string | null;
+}
+
+export interface DraftIdea {
+  title: string;
+  why: string;
+  category: string;
+  best_time: 'morning' | 'afternoon' | 'evening' | 'any';
+  /** Day of the stop, from 1 (the arrival day). */
+  day: number;
+}
+
+export interface DraftStop {
+  city: string;
+  country_code: string | null;
+  nights: number;
+  why: string;
+  ideas: DraftIdea[];
+}
+
+export interface TripDraft {
+  name: string;
+  summary: string;
+  stops: DraftStop[];
+}

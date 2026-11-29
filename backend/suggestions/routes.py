@@ -5,6 +5,8 @@ PUT  /api/suggestions/prefs                  — {use_history}
 POST /api/trips/{trip_id}/plan/suggestions   — places for a stop or a day
 POST /api/trips/{trip_id}/plan/suggestions/locate — one picked place on the map
 POST /api/trips/{trip_id}/plan/arrange       — a proposed order and times for a day
+POST /api/suggestions/trip-draft             — a whole trip proposed from a description
+POST /api/suggestions/trip-draft/create      — the (edited) draft written as a trip
 
 Suggestions are never written to the plan here: the traveller adds the ones
 they want through the planner's own item API.
@@ -14,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from ..auth import get_current_user
 from ..integrations.ai.client import AiBadAnswerError, AiNotConfiguredError, AiUnreachableError
+from . import trip_draft
 from .dto import (
     ArrangedItemDTO,
     ArrangeRequestDTO,
@@ -26,6 +29,10 @@ from .dto import (
     SuggestionsStatusDTO,
     SuggestRequestDTO,
     SuggestResponseDTO,
+    TripDraftCreatedDTO,
+    TripDraftCreateDTO,
+    TripDraftDTO,
+    TripDraftRequestDTO,
 )
 from .service import (
     DailyLimitError,
@@ -131,3 +138,45 @@ def arrange(trip_id: str, body: ArrangeRequestDTO, user: dict = Depends(get_curr
         items=[ArrangedItemDTO(**i) for i in result["items"]],
         tip=result["tip"],
     )
+
+
+def _ai_errors(fn):
+    try:
+        return fn()
+    except SuggestionsUnavailableError:
+        raise HTTPException(status_code=404, detail="ai_not_configured")
+    except DailyLimitError:
+        raise HTTPException(status_code=429, detail="daily_limit")
+    except AiNotConfiguredError:
+        raise HTTPException(status_code=503, detail="ai_misconfigured")
+    except AiUnreachableError:
+        raise HTTPException(status_code=503, detail="ai_unreachable")
+    except AiBadAnswerError:
+        raise HTTPException(status_code=502, detail="ai_bad_answer")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/api/suggestions/trip-draft", response_model=TripDraftDTO)
+def propose_trip(body: TripDraftRequestDTO, user: dict = Depends(get_current_user)):
+    """A proposal only: nothing is written until the traveller creates it."""
+    draft = _ai_errors(
+        lambda: trip_draft.propose(
+            user["id"],
+            where=body.where,
+            start_date=body.start_date,
+            nights=body.nights,
+            pace=body.pace,
+            interests=list(body.interests),
+            wish=body.wish,
+        )
+    )
+    return TripDraftDTO(**draft)
+
+
+@router.post(
+    "/api/suggestions/trip-draft/create", status_code=201, response_model=TripDraftCreatedDTO
+)
+def create_trip_from_draft(body: TripDraftCreateDTO, user: dict = Depends(get_current_user)):
+    trip_id = _ai_errors(lambda: trip_draft.create(user["id"], body.model_dump()))
+    return TripDraftCreatedDTO(trip_id=trip_id)

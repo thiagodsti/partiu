@@ -19,3 +19,4 @@ def _no_wikipedia(monkeypatch):
             card["lon"] = article["lon"] if article else None
 
     monkeypatch.setattr("backend.suggestions.service.add_articles", fake)
+    monkeypatch.setattr("backend.suggestions.trip_draft.add_articles", fake)

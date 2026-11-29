@@ -55,6 +55,7 @@ Want to try it before self-hosting? A public demo is available at:
 ### Trip planner
 - A "Today" screen while a trip is on: what comes next with a countdown, the day in time order, tonight's stay with directions (Amap in China) and its address in the local language shown big for a taxi driver, and tomorrow at a glance
 - Plan together: everyone with the trip open sees the others' initials over the page, and one person's changes reach the other's planner without a reload
+- Plan a trip with AI from scratch: say where, when and what you like, edit the proposed route and daily ideas, then create it as an ordinary trip in the planner
 - A planner page per trip: a route of cities with dates, and a board with one column per day showing the city, transport, the night's stay (or a "no stay" warning), things to do and notes
 - Things to do have a status (idea → to book → booked → done), an optional time and a place, and can be dragged between days — on a phone too, by pressing and holding an item
 - Each day can bring in one of your unscheduled ideas from a list, so you don't have to scroll down to the ideas to plan a day
