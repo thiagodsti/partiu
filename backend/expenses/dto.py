@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ParticipantInputDTO(BaseModel):
@@ -36,6 +36,9 @@ class CreateExpenseDTO(BaseModel):
     currency: str
     paid_by: ParticipantInputDTO | None = None
     participants: list[ParticipantInputDTO] | None = None
+    # Set by the client on every create: a repeat (a retry after a lost
+    # response, an offline create sent twice) returns the first expense.
+    client_ref: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
 
 
 class UpdateExpenseDTO(BaseModel):

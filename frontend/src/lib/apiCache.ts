@@ -15,6 +15,7 @@
  * and works even when no service worker is controlling the page (a fresh
  * install, or a browser that never registered one).
  */
+import { resetOfflineSync } from './offline';
 import { clearOutbox } from './outbox';
 
 const API_CACHE_PREFIX = 'partiu-api-';
@@ -24,6 +25,7 @@ export async function purgeApiCache(): Promise<void> {
   // waiting to be sent go too — sent under the next person's session they
   // would land as theirs.
   clearOutbox();
+  resetOfflineSync();
   try {
     localStorage.removeItem('partiu.offline.syncedAt');
   } catch {

@@ -424,3 +424,37 @@ class TestParticipantsAndPaidBy:
         other = _make_user(api_app, "exp_other3")
         r2 = other.get(f"/api/trips/{trip_id}/expenses/balances")
         assert r2.status_code == 404
+
+
+class TestCreateIsIdempotent:
+    """A create sent twice with one client_ref is one expense: the page's
+    offline outbox retries a create whose response was lost."""
+
+    def test_a_repeat_returns_the_first_expense(self, auth_client):
+        trip_id = auth_client.post("/api/trips", json={"name": "Retry"}).json()["id"]
+        body = {"description": "Taxi", "amount": 12.0, "currency": "EUR", "client_ref": "abc-123"}
+        first = auth_client.post(f"/api/trips/{trip_id}/expenses", json=body)
+        again = auth_client.post(f"/api/trips/{trip_id}/expenses", json=body)
+        assert first.status_code == again.status_code == 201
+        assert first.json()["id"] == again.json()["id"]
+        assert len(auth_client.get(f"/api/trips/{trip_id}/expenses").json()) == 1
+
+    def test_without_a_client_ref_two_creates_are_two_expenses(self, auth_client):
+        trip_id = auth_client.post("/api/trips", json={"name": "Two"}).json()["id"]
+        body = {"description": "Taxi", "amount": 12.0, "currency": "EUR"}
+        auth_client.post(f"/api/trips/{trip_id}/expenses", json=body)
+        auth_client.post(f"/api/trips/{trip_id}/expenses", json=body)
+        assert len(auth_client.get(f"/api/trips/{trip_id}/expenses").json()) == 2
+
+    def test_the_same_ref_on_another_trip_is_another_expense(self, auth_client):
+        a = auth_client.post("/api/trips", json={"name": "A"}).json()["id"]
+        b = auth_client.post("/api/trips", json={"name": "B"}).json()["id"]
+        body = {"description": "Taxi", "amount": 12.0, "currency": "EUR", "client_ref": "same"}
+        ida = auth_client.post(f"/api/trips/{a}/expenses", json=body).json()["id"]
+        idb = auth_client.post(f"/api/trips/{b}/expenses", json=body).json()["id"]
+        assert ida != idb
+
+    def test_a_malformed_ref_is_refused(self, auth_client):
+        trip_id = auth_client.post("/api/trips", json={"name": "Bad"}).json()["id"]
+        body = {"description": "Taxi", "amount": 12.0, "currency": "EUR", "client_ref": "a b"}
+        assert auth_client.post(f"/api/trips/{trip_id}/expenses", json=body).status_code == 422

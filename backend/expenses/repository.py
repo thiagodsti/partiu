@@ -75,14 +75,15 @@ class ExpenseRepository:
         paid_by_user_id: int | None,
         paid_by_guest_id: int | None,
         participants: list[tuple[str, int]],
+        client_ref: str | None = None,
     ) -> None:
         now = now_iso()
         with db_write() as conn:
             conn.execute(
                 """INSERT INTO trip_expenses
                        (id, trip_id, description, amount, currency, created_by,
-                        paid_by_user_id, paid_by_guest_id, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        paid_by_user_id, paid_by_guest_id, created_at, updated_at, client_ref)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     expense_id,
                     trip_id,
@@ -94,9 +95,18 @@ class ExpenseRepository:
                     paid_by_guest_id,
                     now,
                     now,
+                    client_ref,
                 ),
             )
             self._insert_participants(conn, expense_id, participants)
+
+    def find_by_client_ref(self, trip_id: str, client_ref: str) -> str | None:
+        with db_conn() as conn:
+            row = conn.execute(
+                "SELECT id FROM trip_expenses WHERE trip_id = ? AND client_ref = ?",
+                (trip_id, client_ref),
+            ).fetchone()
+        return row["id"] if row else None
 
     @staticmethod
     def _insert_participants(

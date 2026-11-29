@@ -112,8 +112,13 @@ class ExpenseService:
         currency: str,
         paid_by: tuple[str, int] | None = None,
         participants: list[tuple[str, int]] | None = None,
+        client_ref: str | None = None,
     ) -> str:
         """Validate then create an expense, returning its id.
+
+        A ``client_ref`` already used on this trip returns that expense's id
+        and writes nothing: the create is a repeat (a retry after a lost
+        response, or an offline create sent again).
 
         Field validation runs before the trip-access check (matches the original
         route's behavior: bad input on someone else's trip returns 400, not 404).
@@ -126,6 +131,10 @@ class ExpenseService:
         clean_currency = self._validate_currency(currency)
 
         trip_participants = self.list_participants_for_trip(trip_id, user_id)
+        if client_ref:
+            existing = self._repository.find_by_client_ref(trip_id, client_ref)
+            if existing:
+                return existing
         valid_choices = self._acceptable_choices(trip_id, user_id, trip_participants)
         paid_by_type, paid_by_id = self._resolve_paid_by(paid_by, user_id, valid_choices)
         resolved_participants = self._resolve_participants(
@@ -147,6 +156,7 @@ class ExpenseService:
             paid_by_id if paid_by_type == "user" else None,
             paid_by_id if paid_by_type == "guest" else None,
             resolved_participants,
+            client_ref=client_ref,
         )
         return expense_id
 

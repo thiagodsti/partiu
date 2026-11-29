@@ -15,6 +15,9 @@ import { signInPage } from './support/session';
 
 const { username: USER, password: PASS } = ACCOUNTS.offlineUser;
 
+// The service worker is what answers offline: it must run here.
+test.use({ serviceWorkers: 'allow' });
+
 async function goOffline(context: BrowserContext) {
   await context.route('**/*', (route) => route.abort('internetdisconnected'));
   await context.setOffline(true); // so navigator.onLine says so too

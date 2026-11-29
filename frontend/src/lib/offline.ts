@@ -35,6 +35,30 @@ const MIN_FULL_SYNC_GAP_MS = 5 * 60_000;
 const PERIODIC_SYNC_MS = 15 * 60_000;
 const TRIP_SYNC_DELAY_MS = 2_000;
 
+/** What the outbox plugs in (it imports this module, not the reverse): a
+ * sync waits for queued edits to be sent first, and puts the ones still
+ * waiting back on a trip it has just re-downloaded — otherwise the server's
+ * copy, which does not have them yet, would erase them from the screen. */
+export const offlineHooks: {
+  beforeSync: () => Promise<void>;
+  afterTripStored: (tripId: string) => Promise<void>;
+} = {
+  beforeSync: async () => {},
+  afterTripStored: async () => {},
+};
+
+/** Bumped when the account changes: a sync already under way for the
+ * previous person stops writing. */
+let epoch = 0;
+
+/** Forget the previous account's sync (the caches themselves are cleared by
+ * apiCache.purgeApiCache). */
+export function resetOfflineSync(): void {
+  epoch++;
+  lastFull = 0;
+  offlineSyncedAt.set(null);
+}
+
 /** When the offline copy was last brought up to date (ISO), for the banner. */
 export const offlineSyncedAt = writable<string | null>(readSyncedAt());
 
@@ -140,6 +164,8 @@ export const APP_URLS = [
 interface Run {
   kept: Set<string>;
   incomplete: boolean;
+  /** The account epoch the run started in; a change stops its writes. */
+  epoch: number;
 }
 
 async function fetchForSync(path: string, run: Run): Promise<Response | null> {
@@ -166,6 +192,7 @@ async function storeAll(cache: Cache, paths: string[], run: Run): Promise<boolea
       const res = results[k];
       if (!res) continue;
       reached = true;
+      if (run.epoch !== epoch) return false;
       kept.add(batch[k]);
       try {
         await cache.put(batch[k], res);
@@ -177,9 +204,9 @@ async function storeAll(cache: Cache, paths: string[], run: Run): Promise<boolea
   return reached;
 }
 
-async function syncTripInto(cache: Cache, tripId: string, run: Run): Promise<void> {
+async function syncTripInto(cache: Cache, tripId: string, run: Run): Promise<boolean> {
   const tripRes = await fetchForSync(`/api/trips/${tripId}`, run);
-  if (!tripRes) return;
+  if (!tripRes || run.epoch !== epoch) return false;
   const trip = (await tripRes.clone().json()) as TripRefs;
   await cache.put(`/api/trips/${tripId}`, tripRes);
   run.kept.add(`/api/trips/${tripId}`);
@@ -191,6 +218,9 @@ async function syncTripInto(cache: Cache, tripId: string, run: Run): Promise<voi
   const passes = passesRes ? ((await passesRes.json()) as PassRef[]) : [];
   const urls = tripUrls(tripId, trip, docs, passes).filter((u) => u !== `/api/trips/${tripId}`);
   await storeAll(cache, urls, run);
+  if (run.epoch !== epoch) return false;
+  await offlineHooks.afterTripStored(tripId);
+  return true;
 }
 
 let running: Promise<void> | null = null;
@@ -203,13 +233,16 @@ export function syncAll(force = false): Promise<void> {
   if (!force && Date.now() - lastFull < MIN_FULL_SYNC_GAP_MS) return Promise.resolve();
   running = (async () => {
     try {
+      // Queued edits go first, so the copy downloaded next already has them.
+      await offlineHooks.beforeSync();
       const cache = await caches.open(OFFLINE_CACHE);
-      const run: Run = { kept: new Set(), incomplete: false };
+      const run: Run = { kept: new Set(), incomplete: false, epoch };
       if (!(await storeAll(cache, APP_URLS, run))) return; // offline or signed out
       const list = await readOffline<{ trips: { id: string }[] }>('/api/trips');
       for (const t of list?.trips ?? []) await syncTripInto(cache, t.id, run);
       // What is no longer anywhere (a deleted trip, a removed document) goes —
       // only after a run that reached everything.
+      if (run.epoch !== epoch) return;
       if (!run.incomplete) {
         for (const req of await cache.keys()) {
           const url = new URL(req.url);
@@ -241,8 +274,11 @@ export function scheduleTripSync(tripId: string): void {
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       try {
         const cache = await caches.open(OFFLINE_CACHE);
-        await syncTripInto(cache, tripId, { kept: new Set(), incomplete: false });
-        writeSyncedAt(new Date().toISOString());
+        const run: Run = { kept: new Set(), incomplete: false, epoch };
+        // "Updated at" moves only when the trip really came down.
+        if ((await syncTripInto(cache, tripId, run)) && !run.incomplete) {
+          writeSyncedAt(new Date().toISOString());
+        }
       } catch {
         // The next full sync tries again.
       }

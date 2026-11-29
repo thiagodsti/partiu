@@ -26,10 +26,12 @@ describe('the API client without a connection', () => {
     }));
     const r = await expensesApi.create('t1', { description: 'Taxi', amount: 12, currency: 'EUR' });
     expect(r).toEqual({ id: 'offline-1', ok: true });
+    // With the create's client_ref, so sending it twice is one expense.
     expect(enqueue).toHaveBeenCalledWith('POST', '/api/trips/t1/expenses', {
       description: 'Taxi',
       amount: 12,
       currency: 'EUR',
+      client_ref: expect.any(String),
     });
   });
 

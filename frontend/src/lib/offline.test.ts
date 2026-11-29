@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { installFakeCaches } from './test-support/fakeCaches';
-import { OFFLINE_CACHE, readOffline, syncAll, tripOfPath, tripUrls } from './offline';
+import { OFFLINE_CACHE, offlineHooks, readOffline, resetOfflineSync, syncAll, tripOfPath, tripUrls } from './offline';
 
 const json = (v: unknown, status = 200) =>
   new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } });
@@ -72,5 +72,38 @@ describe('offline copy', () => {
     vi.stubGlobal('fetch', vi.fn(async () => json({ detail: 'no' }, 401)));
     await syncAll(true);
     expect(fake.paths(OFFLINE_CACHE)).toEqual(['/api/trips/t1/plan']);
+  });
+
+  it('a sync sends the queue first and puts waiting edits back on each trip it stored', async () => {
+    const order: string[] = [];
+    offlineHooks.beforeSync = async () => void order.push('flush');
+    offlineHooks.afterTripStored = async (id) => void order.push(`reapply ${id}`);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: string) => {
+        if (path === '/api/trips') return json({ trips: [{ id: 't1' }] });
+        if (path === '/api/trips/t1') return json({ id: 't1', flights: [] });
+        return json([]);
+      }),
+    );
+    await syncAll(true);
+    expect(order).toEqual(['flush', 'reapply t1']);
+    offlineHooks.beforeSync = async () => {};
+    offlineHooks.afterTripStored = async () => {};
+  });
+
+  it("a sync for the previous account stops writing when the account changes", async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: string) => {
+        if (path === '/api/trips') {
+          resetOfflineSync(); // signed out while the sync was running
+          return json({ trips: [{ id: 't1' }] });
+        }
+        return json({ id: 't1', flights: [] });
+      }),
+    );
+    await syncAll(true);
+    expect(fake.paths(OFFLINE_CACHE)).not.toContain('/api/trips/t1');
   });
 });

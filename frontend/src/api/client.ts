@@ -70,6 +70,9 @@ import type {
 import { scheduleTripSync, tripOfPath } from '../lib/offline';
 import { enqueue, isQueueable } from '../lib/outbox';
 
+const newClientRef = () =>
+  typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
 const BASE = ''; // Same origin; Vite proxy handles /api in dev
 
 interface RequestOptions {
@@ -500,6 +503,8 @@ export function liveUrl(tripId: string, page: PresencePage, lastEventId: string 
 }
 
 export interface ExpenseWriteData {
+  /** Set once per create; see expensesApi.create. */
+  client_ref?: string;
   description: string;
   amount: number;
   currency: string;
@@ -509,8 +514,13 @@ export interface ExpenseWriteData {
 
 export const expensesApi = {
   list: (tripId: string) => get<TripExpense[]>(`/api/trips/${tripId}/expenses`),
+  /** Every create carries a fresh `client_ref`: a retry of it — the offline
+   * outbox sending it again after a lost response — is one expense, not two. */
   create: (tripId: string, data: ExpenseWriteData) =>
-    post<{ id: string; ok: boolean }>(`/api/trips/${tripId}/expenses`, data),
+    post<{ id: string; ok: boolean }>(`/api/trips/${tripId}/expenses`, {
+      ...data,
+      client_ref: data.client_ref ?? newClientRef(),
+    }),
   update: (tripId: string, expenseId: string, data: Partial<ExpenseWriteData>) =>
     patch<{ ok: boolean }>(`/api/trips/${tripId}/expenses/${expenseId}`, data),
   delete: (tripId: string, expenseId: string) =>

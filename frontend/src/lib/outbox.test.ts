@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { get } from 'svelte/store';
 import { installFakeCaches } from './test-support/fakeCaches';
-import { OFFLINE_CACHE, readOffline } from './offline';
-import { clearOutbox, enqueue, flush, isQueueable, outboxNotices, pendingCount } from './outbox';
+import { OFFLINE_CACHE, readOffline, writeOffline } from './offline';
+import { clearOutbox, enqueue, flush, isQueueable, outboxNotices, pendingCount, reapplyPending } from './outbox';
 
 const json = (v: unknown, status = 200) =>
   new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } });
@@ -93,5 +93,65 @@ describe('outbox', () => {
     await flush();
     expect(get(outboxNotices)).toEqual([{ kind: 'refused', label: 'Adaptor' }]);
     expect(get(pendingCount)).toBe(1); // the item edit waits for next time
+  });
+
+  it('an empty queue does not jam the sender: a later edit is still sent', async () => {
+    const fetchMock = vi.fn(async (_p: string, init?: RequestInit) =>
+      !init?.method || init.method === 'GET' ? json({ items: [] }) : json({ ok: true }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await flush(); // nothing waiting
+    await enqueue('PATCH', '/api/trips/t1/packing/p1', { checked: true });
+    await flush();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(true);
+    expect(get(pendingCount)).toBe(0);
+  });
+
+  it('a sync that replaces the copy gets the waiting edits put back', async () => {
+    await enqueue('PATCH', '/api/trips/t1/plan/items/i1', { status: 'done' });
+    // The server's copy, without the edit, lands on top.
+    await writeOffline('/api/trips/t1/plan', { items: [{ id: 'i1', title: 'Fado', status: 'idea' }] });
+    await reapplyPending('t1');
+    const plan = await readOffline<{ items: { status: string }[] }>('/api/trips/t1/plan');
+    expect(plan?.items[0].status).toBe('done');
+  });
+
+  it('the account changing mid-send stops what was already read', async () => {
+    await enqueue('PATCH', '/api/trips/t1/packing/p1', { checked: true });
+    await enqueue('PATCH', '/api/trips/t1/plan/items/i1', { status: 'done' });
+    const sent: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: string, init?: RequestInit) => {
+        if (!init?.method || init.method === 'GET') return json({ items: [{ id: 'i1', status: 'idea' }] });
+        sent.push(path);
+        clearOutbox(); // signed out while the first one was on its way
+        return json({ ok: true });
+      }),
+    );
+    await flush();
+    expect(sent).toEqual(['/api/trips/t1/packing/p1']);
+    expect(get(pendingCount)).toBe(0);
+  });
+
+  it('an edit that cannot be kept is not answered as saved', async () => {
+    const setItem = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    await expect(enqueue('PATCH', '/api/trips/t1/packing/p1', { checked: true })).rejects.toThrow();
+    setItem.mockRestore();
+  });
+
+  it('two edits at once both land on the copy', async () => {
+    await seed('/api/trips/t1/packing', [
+      { id: 'p1', text: 'Adaptor', checked: false },
+      { id: 'p2', text: 'Charger', checked: false },
+    ]);
+    await Promise.all([
+      enqueue('PATCH', '/api/trips/t1/packing/p1', { checked: true }),
+      enqueue('PATCH', '/api/trips/t1/packing/p2', { checked: true }),
+    ]);
+    const list = await readOffline<{ checked: boolean }[]>('/api/trips/t1/packing');
+    expect(list?.map((i) => i.checked)).toEqual([true, true]);
   });
 });

@@ -20,7 +20,7 @@
  */
 
 import { get, writable } from 'svelte/store';
-import { readOffline, scheduleTripSync, SYNC_HEADER, writeOffline } from './offline';
+import { offlineHooks, readOffline, scheduleTripSync, SYNC_HEADER, writeOffline } from './offline';
 
 const OUTBOX_KEY = 'partiu.offline.outbox';
 
@@ -73,13 +73,14 @@ function load(): Queued[] {
   }
 }
 
-function save(list: Queued[]) {
+function save(list: Queued[]): boolean {
   try {
     localStorage.setItem(OUTBOX_KEY, JSON.stringify(list));
   } catch {
-    // A full or blocked storage: the edit is still on screen this session.
+    return false; // full or blocked storage
   }
   pendingCount.set(list.length);
+  return true;
 }
 
 /** How many edits wait to be sent, for the banner. */
@@ -101,49 +102,44 @@ interface PackingCopy {
   text: string;
 }
 
-/** Store an edit made offline, apply it to the offline copy, and give the
- * caller what the server would have answered. */
-export async function enqueue(method: string, path: string, body: unknown): Promise<unknown> {
-  const m = match(method, path);
-  if (!m) throw new Error('Not queueable');
-  const data = (body ?? {}) as Record<string, unknown>;
-  const entry: Queued = { id: newId(), method: method as 'PATCH' | 'POST', path, body: data, at: new Date().toISOString() };
+/** Apply a waiting edit to the offline copy the pages read. Idempotent, so
+ * it is also how pending edits are put back after a sync re-downloads a
+ * trip (`reapplyPending`). Fills `label` and `base` on first application. */
+async function applyToCopy(entry: Queued): Promise<void> {
+  const m = match(entry.method, entry.path);
+  if (!m) return;
+  const data = entry.body;
   const base = `/api/trips/${m.trip}`;
-  let answer: unknown = null;
-
   if (m.kind === 'item') {
     const plan = await readOffline<PlanCopy>(`${base}/plan`);
     const item = plan?.items.find((i) => i.id === m.key) as Record<string, unknown> | undefined;
-    if (item) {
-      entry.base = Object.fromEntries(Object.keys(data).map((k) => [k, item[k] ?? null]));
-      entry.label = String(item.title ?? '');
-      Object.assign(item, data);
-      await writeOffline(`${base}/plan`, plan);
-    }
+    if (!item) return;
+    entry.base ??= Object.fromEntries(Object.keys(data).map((k) => [k, item[k] ?? null]));
+    entry.label ??= String(item.title ?? '');
+    Object.assign(item, data);
+    await writeOffline(`${base}/plan`, plan);
   } else if (m.kind === 'note') {
     const notes = (await readOffline<NoteCopy[]>(`${base}/day-notes`)) ?? [];
     const note = notes.find((n) => n.date === m.key);
-    entry.base = { content: note?.content ?? '' };
-    entry.label = m.key;
+    entry.base ??= { content: note?.content ?? '' };
+    entry.label ??= m.key;
     if (note) note.content = String(data.content ?? '');
     else notes.push({ date: m.key, content: String(data.content ?? '') });
     await writeOffline(`${base}/day-notes`, notes);
-    answer = { ok: true };
   } else if (m.kind === 'packing') {
     const list = await readOffline<PackingCopy[]>(`${base}/packing`);
     const item = list?.find((i) => i.id === m.key) as Record<string, unknown> | undefined;
-    if (item) {
-      entry.label = String(item.text ?? '');
-      Object.assign(item, data);
-      await writeOffline(`${base}/packing`, list);
-    }
-    answer = { ok: true };
+    if (!item) return;
+    entry.label ??= String(item.text ?? '');
+    Object.assign(item, data);
+    await writeOffline(`${base}/packing`, list);
   } else {
-    // A new expense: shown at once under a temporary id, replaced by the
-    // real row when the trip is downloaded again after it is sent.
+    // A new expense, shown under a temporary id until the trip is downloaded
+    // again after it is sent.
     const temp = `offline-${entry.id}`;
     const list = (await readOffline<Record<string, unknown>[]>(`${base}/expenses`)) ?? [];
-    const now = entry.at;
+    entry.label ??= String(data.description ?? '');
+    if (list.some((e) => e.id === temp)) return;
     list.push({
       id: temp,
       trip_id: m.trip,
@@ -154,15 +150,54 @@ export async function enqueue(method: string, path: string, body: unknown): Prom
       created_by_username: null,
       paid_by: data.paid_by ?? null,
       participants: data.participants ?? [],
-      created_at: now,
-      updated_at: now,
+      created_at: entry.at,
+      updated_at: entry.at,
     });
     await writeOffline(`${base}/expenses`, list);
-    entry.label = String(data.description ?? '');
-    answer = { id: temp, ok: true };
   }
-  save([...load(), entry]);
-  return answer;
+}
+
+// Edits are applied one at a time: two at once would each read the cached
+// list and write it back, and the second would undo the first.
+let chain: Promise<unknown> = Promise.resolve();
+function serially<T>(task: () => Promise<T>): Promise<T> {
+  const run = chain.then(task, task);
+  chain = run.catch(() => undefined);
+  return run;
+}
+
+/** Store an edit made offline, apply it to the offline copy, and give the
+ * caller what the server would have answered. Throws when the edit could not
+ * be kept, so the page does not show as saved what will never be sent. */
+export function enqueue(method: string, path: string, body: unknown): Promise<unknown> {
+  return serially(async () => {
+    const m = match(method, path);
+    if (!m) throw new Error('Not queueable');
+    const entry: Queued = {
+      id: newId(),
+      method: method as 'PATCH' | 'POST',
+      path,
+      body: (body ?? {}) as Record<string, unknown>,
+      at: new Date().toISOString(),
+    };
+    if (!save([...load(), entry])) throw new Error('This edit could not be kept offline');
+    await applyToCopy(entry);
+    // `applyToCopy` filled in the label and the values before the edit.
+    save(load().map((e) => (e.id === entry.id ? entry : e)));
+    if (m.kind === 'expense') return { id: `offline-${entry.id}`, ok: true };
+    return m.kind === 'item' ? null : { ok: true };
+  });
+}
+
+/** Put the edits still waiting for a trip back onto its offline copy — a
+ * sync has just replaced the copy with the server's, which does not have
+ * them yet. */
+export function reapplyPending(tripId: string): Promise<void> {
+  return serially(async () => {
+    for (const entry of load()) {
+      if (match(entry.method, entry.path)?.trip === tripId) await applyToCopy(entry);
+    }
+  });
 }
 
 async function current(path: string): Promise<unknown> {
@@ -197,17 +232,25 @@ let flushing: Promise<void> | null = null;
 export function flush(): Promise<void> {
   if (flushing) return flushing;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return Promise.resolve();
+  const mine = epoch;
   flushing = (async () => {
+    // Yield first: with nothing awaited, an empty queue would finish before
+    // `flushing` is assigned, and the guard would never be released.
+    await null;
     const notices: OutboxNotice[] = [];
     const trips = new Set<string>();
     try {
       for (const entry of load()) {
+        // The account changed (or the entry was dropped) since this run
+        // began: what it read is not this session's to send.
+        if (mine !== epoch || !load().some((e) => e.id === entry.id)) return;
         let conflict = false;
         try {
           conflict = await changedMeanwhile(entry);
         } catch {
           return; // the network went again: keep the rest
         }
+        if (mine !== epoch) return;
         let res: Response;
         try {
           res = await fetch(entry.path, {
@@ -228,7 +271,7 @@ export function flush(): Promise<void> {
         save(load().filter((e) => e.id !== entry.id));
       }
     } finally {
-      for (const t of trips) scheduleTripSync(t);
+      if (mine === epoch) for (const t of trips) scheduleTripSync(t);
       if (notices.length) outboxNotices.set([...get(outboxNotices), ...notices]);
       flushing = null;
     }
@@ -236,8 +279,12 @@ export function flush(): Promise<void> {
   return flushing;
 }
 
+/** Bumped when the account changes, so a run already under way stops. */
+let epoch = 0;
+
 /** Drop everything waiting (the account changed on this device). */
 export function clearOutbox(): void {
+  epoch++;
   save([]);
 }
 
@@ -256,3 +303,8 @@ export function startOutbox(): void {
     if (get(pendingCount) > 0) void flush();
   }, 60_000);
 }
+
+// The offline copy waits for the queue before it syncs, and puts pending edits
+// back on a trip it has just re-downloaded.
+offlineHooks.beforeSync = () => flush();
+offlineHooks.afterTripStored = (tripId) => reapplyPending(tripId);
