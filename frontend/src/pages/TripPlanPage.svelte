@@ -1208,8 +1208,12 @@
       changedBy = null;
       catchUp = false;
     } catch {
-      // Keep the banner (or the silent catch-up): it is tried again.
-      if (seq === refreshSeq && !changedBy) catchUp = true;
+      // Keep the banner (or the silent catch-up) and try again shortly: the
+      // server or the network may be back by then.
+      if (seq === refreshSeq) {
+        if (!changedBy) catchUp = true;
+        setTimeout(retryHeldChange, 10_000);
+      }
     }
   }
 
@@ -1229,6 +1233,13 @@
 
   // After focus has moved on, so activeElement is the new one.
   const onFocusOut = retryHeldChange;
+
+  // A dialog, panel, drag or proposal that held a change back has closed:
+  // pull it in now.
+  $effect(() => {
+    const blocking = !!(editing || stayFormOpen || legFormOpen || arranged || dragId || suggestFor);
+    if (!blocking) untrack(retryHeldChange);
+  });
 
   $effect(() => {
     const id = params.id;
