@@ -77,6 +77,10 @@ def ai_on(monkeypatch):
         yield ask, search
 
 
+def _trips(client) -> list[dict]:
+    return client.get("/api/trips").json()["trips"]
+
+
 REQUEST = {
     "where": "Portugal",
     "start_date": "2027-05-10",
@@ -90,7 +94,7 @@ REQUEST = {
 class TestPropose:
     def test_the_draft_comes_back_fixed_up_and_nothing_is_written(self, auth_client, ai_on):
         ask, search = ai_on
-        trips_before = len(auth_client.get("/api/trips").json())
+        trips_before = len(_trips(auth_client))
         r = auth_client.post("/api/suggestions/trip-draft", json=REQUEST)
         assert r.status_code == 200, r.text
         draft = r.json()
@@ -108,7 +112,7 @@ class TestPropose:
         ]
         # Proposing asks no geocoder and writes no trip.
         search.assert_not_called()
-        assert len(auth_client.get("/api/trips").json()) == trips_before
+        assert len(_trips(auth_client)) == trips_before
 
     def test_what_is_sent_is_data_with_the_pace_and_language(self, auth_client, ai_on):
         ask, _ = ai_on
@@ -237,3 +241,25 @@ class TestCreate:
         long = {**DRAFT, "stops": [{"city": "X", "nights": 40}, {"city": "Y", "nights": 30}]}
         r = auth_client.post("/api/suggestions/trip-draft/create", json=long)
         assert r.status_code == 400
+
+
+class TestFailures:
+    def test_an_answer_with_no_usable_city_is_the_models_failure(self, auth_client, ai_on):
+        ask, _ = ai_on
+        ask.return_value = {
+            "name": "x",
+            "summary": "",
+            "stops": [{"city": " ", "nights": 2, "ideas": []}],
+        }
+        r = auth_client.post("/api/suggestions/trip-draft", json=REQUEST)
+        assert (r.status_code, r.json()["detail"]) == (502, "ai_bad_answer")
+
+    def test_a_write_failing_halfway_leaves_no_trip(self, auth_client, ai_on):
+        before = {t["id"] for t in _trips(auth_client)}
+        with patch(
+            "backend.suggestions.trip_draft.planner_service.create_item",
+            side_effect=RuntimeError("disk full"),
+        ):
+            with pytest.raises(RuntimeError):
+                auth_client.post("/api/suggestions/trip-draft/create", json=DRAFT)
+        assert {t["id"] for t in _trips(auth_client)} == before

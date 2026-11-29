@@ -95,6 +95,21 @@ describe('PlanTripAiPage', () => {
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/trips/new-trip/plan'));
   });
 
+  it('clearing the first day keeps the draft on the date it was asked for', async () => {
+    const r = render(PlanTripAiPage);
+    await fillAndAsk(r);
+    await fireEvent.input(r.getByTestId('ai-trip-start'), { target: { value: '' } });
+    expect(r.getAllByTestId('ai-trip-stop')).toHaveLength(2);
+    await fireEvent.click(r.getByTestId('ai-trip-create'));
+    await waitFor(() => expect(mockCreate.mock.calls[0][0].start_date).toBe('2027-05-10'));
+  });
+
+  it('the usage count is read again after a proposal', async () => {
+    const r = render(PlanTripAiPage);
+    await fillAndAsk(r);
+    await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(2));
+  });
+
   it('a failed request says why in words', async () => {
     mockDraft.mockRejectedValue(new Error('daily_limit'));
     const r = render(PlanTripAiPage);

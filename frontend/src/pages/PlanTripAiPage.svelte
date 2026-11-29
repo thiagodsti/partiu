@@ -42,6 +42,10 @@
   let wish = $state('');
 
   let draft = $state<TripDraft | null>(null);
+  /** The first day the draft was asked for. The field can be changed (or
+   * cleared) afterwards: a real date moves the draft, anything else keeps it. */
+  let draftStart = $state('');
+  const start = $derived(/^\d{4}-\d{2}-\d{2}$/.test(startDate) ? startDate : draftStart);
   /** Ideas left out of the trip, by stop index and idea index. */
   let dropped = $state(new Set<string>());
   let asking = $state(false);
@@ -49,7 +53,7 @@
   let error = $state<string | null>(null);
 
   const canAsk = $derived(!!where.trim() && !!startDate && nights >= 1 && nights <= 60 && !asking);
-  const spans = $derived(draft ? stopSpans(startDate, draft.stops) : []);
+  const spans = $derived(draft && start ? stopSpans(start, draft.stops) : []);
   const nightsNow = $derived(draft ? totalNights(draft.stops) : 0);
 
   function toggleInterest(key: SuggestInterest) {
@@ -78,8 +82,11 @@
         interests: [...picked],
         wish: wish.trim() || null,
       });
+      draftStart = startDate;
       dropped = new Set();
       if (!draft.stops.length) error = $t('ai_trip.empty');
+      // The proposal used one of today's requests: show the count as it is now.
+      suggestionsApi.status().then((s) => (status = s)).catch(() => {});
     } catch (err) {
       error = message(err);
     } finally {
@@ -129,7 +136,7 @@
       const { trip_id } = await suggestionsApi.createFromDraft({
         name: draft.name.trim(),
         summary: draft.summary,
-        start_date: startDate,
+        start_date: start,
         stops,
       });
       push(`/trips/${trip_id}/plan`);
@@ -216,7 +223,7 @@
 
     {#if error}<p class="form-error" role="alert">{error}</p>{/if}
 
-    {#if draft && draft.stops.length}
+    {#if draft && draft.stops.length && spans.length}
       <section class="draft" aria-labelledby="draft-title" data-testid="ai-trip-draft">
         <label class="form-field">
           <span class="form-label" id="draft-title">{$t('ai_trip.trip_name')}</span>

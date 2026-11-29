@@ -28,7 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
 from ..config import settings
-from ..integrations.ai.client import complete_json
+from ..integrations.ai.client import AiBadAnswerError, complete_json
 from ..integrations.photon import client as photon
 from ..planner.service import planner_service
 from ..trips.service import trip_service
@@ -180,7 +180,12 @@ def propose(
         user=json.dumps(request, ensure_ascii=False),
         schema=_SCHEMA,
     )
-    return _checked(answer, nights)
+    draft = _checked(answer, nights)
+    if not draft["stops"]:
+        # Nothing usable came back: say so as the model's failure, not as an
+        # empty trip the page would then refuse to create.
+        raise AiBadAnswerError("The draft had no cities")
+    return draft
 
 
 def _checked(answer: dict, nights: int) -> dict:
@@ -275,16 +280,52 @@ def create(user_id: int, draft: dict) -> str:
         raise ValueError(f"Nights must add up to between 1 and {MAX_NIGHTS}")
     end = start + timedelta(days=total)
 
-    # The map first (one lookup per city, nothing written yet), so a failure
-    # here leaves no half-made trip behind.
+    # Every lookup first — the map for each city, Wikipedia for each idea —
+    # and only then a write, so a failure here leaves no half-made trip.
     places = _locate_cities(stops)
+    ideas_by_stop: list[list[dict]] = []
+    for stop, place in zip(stops, places, strict=True):
+        ideas: list[dict] = [
+            {
+                "title": _clip(i["title"], 300),
+                "why": str(i.get("why") or ""),
+                "day": int(i.get("day") or 1),
+            }
+            for i in stop.get("ideas") or []
+            if _clip(i.get("title"), 300)
+        ]
+        if place and ideas:
+            try:
+                add_articles(ideas, stop["city"], (place["lat"], place["lon"]), MAX_DISTANCE_KM)
+            except Exception as e:  # noqa: BLE001 - an idea without a pin is still an idea
+                logger.info("Wikipedia lookups failed for %r: %s", stop["city"], e)
+        ideas_by_stop.append(ideas)
 
     name = _clip(draft.get("name"), 120) or _clip(stops[0]["city"], 120)
     trip_id = trip_service.create_trip(
         user_id, name, [], start.isoformat(), end.isoformat(), "", ""
     )
+    try:
+        _write_plan(trip_id, user_id, start, stops, places, ideas_by_stop)
+    except Exception:
+        # A write that fails halfway must not leave half a trip: it goes to
+        # the trash, from where it could still be restored.
+        logger.exception("Creating trip %s from an AI draft failed; removing it", trip_id)
+        trip_service.delete_trip(trip_id, user_id)
+        raise
+    return trip_id
+
+
+def _write_plan(
+    trip_id: str,
+    user_id: int,
+    start: date,
+    stops: list[dict],
+    places: list[dict | None],
+    ideas_by_stop: list[list[dict]],
+) -> None:
     day = start
-    for stop, place in zip(stops, places, strict=True):
+    for stop, place, ideas in zip(stops, places, ideas_by_stop, strict=True):
         leave = day + timedelta(days=int(stop["nights"]))
         planner_service.create_stop(
             trip_id,
@@ -299,17 +340,6 @@ def create(user_id: int, draft: dict) -> str:
                 "notes": _clip(stop.get("why"), 2000) or None,
             },
         )
-        ideas: list[dict] = [
-            {
-                "title": _clip(i["title"], 300),
-                "why": str(i.get("why") or ""),
-                "day": int(i.get("day") or 1),
-            }
-            for i in stop.get("ideas") or []
-            if _clip(i.get("title"), 300)
-        ]
-        if place:
-            add_articles(ideas, stop["city"], (place["lat"], place["lon"]), MAX_DISTANCE_KM)
         for idea in ideas:
             offset = min(max(1, int(idea["day"])), int(stop["nights"])) - 1
             on = day + timedelta(days=offset)
@@ -329,7 +359,6 @@ def create(user_id: int, draft: dict) -> str:
                 },
             )
         day = leave
-    return trip_id
 
 
 def _locate_cities(stops: list[dict]) -> list[dict | None]:
