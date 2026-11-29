@@ -138,10 +138,18 @@
         nights,
         pace,
         interests: [...picked],
-        exclude: more ? options.map((o) => o.where) : [],
+        // The list grows with each "Other options"; the newest 40 are enough.
+        exclude: more ? options.map((o) => o.where).slice(-40) : [],
         regions: [...regions],
       });
-      options = r.options;
+      // "Other options" adds to the list rather than replacing it: the ones
+      // already shown stay to compare against (the server leaves them out).
+      if (more) {
+        const known = new Set(options.map((o) => o.where.toLocaleLowerCase()));
+        options = [...options, ...r.options.filter((o) => !known.has(o.where.toLocaleLowerCase()))];
+      } else {
+        options = r.options;
+      }
       draft = null;
       previous = null;
       suggestionsApi.status().then((s) => (status = s)).catch(() => {});

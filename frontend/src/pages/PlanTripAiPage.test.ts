@@ -148,9 +148,14 @@ describe('PlanTripAiPage', () => {
     expect(mockDestinations.mock.calls[0][0].regions).toEqual(['central_america_caribbean', 'asia']);
     expect(mockDraft).not.toHaveBeenCalled();
 
+    mockDestinations.mockResolvedValueOnce({
+      options: [{ where: 'Aruba', city: 'Oranjestad', country_code: 'AW', why: 'Dry', lat: null, lon: null }],
+    });
     await fireEvent.click(r.getByTestId('ai-trip-more-options'));
     await waitFor(() => expect(mockDestinations).toHaveBeenCalledTimes(2));
     expect(mockDestinations.mock.calls[1][0].exclude).toEqual(['Punta Cana', 'Phuket']);
+    // The earlier ones stay; the new one is added after them.
+    await waitFor(() => expect(r.getAllByTestId('ai-trip-option')).toHaveLength(3));
 
     await fireEvent.click(r.getAllByText('ai_trip.plan_this')[0]);
     await waitFor(() => expect(mockDraft).toHaveBeenCalled());

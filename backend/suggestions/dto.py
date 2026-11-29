@@ -201,7 +201,7 @@ class DestinationsRequestDTO(BaseModel):
     # Continents to choose in, for a trip with no destination.
     regions: list[Region] = Field(default_factory=list, max_length=7)
     # Options already shown, so "other options" brings new ones.
-    exclude: list[str] = Field(default_factory=list, max_length=20)
+    exclude: list[str] = Field(default_factory=list, max_length=40)
 
 
 class DestinationOptionDTO(BaseModel):

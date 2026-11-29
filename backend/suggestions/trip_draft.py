@@ -248,7 +248,7 @@ def destinations(
         "nights": nights,
         "pace": pace if pace in PACES else "normal",
         "interests": [i for i in interests if i in INTERESTS],
-        "exclude": [_clip(x, 120) for x in exclude[:20]],
+        "exclude": [_clip(x, 120) for x in exclude[:40]],
         "regions": _regions(regions),
     }
     _add_history(request, repository, user_id)
