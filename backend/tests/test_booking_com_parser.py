@@ -218,3 +218,18 @@ class TestForwardedConfirmation:
     def test_a_forwarder_with_no_booking_com_header_is_ignored(self):
         email = _Email(PLAIN, sender="traveller@example.com", subject="Fwd: Booking")
         assert extract_booking_com_stays(email) == []
+
+    def test_a_mail_with_no_subject_still_takes_the_name_from_its_body(self):
+        (stay,) = extract_booking_com_stays(_Email(PLAIN, subject=""))
+        assert stay["name"] == "Test Harbour Hotel"
+
+    def test_the_original_subject_wins_over_the_body_under_a_bare_fwd(self):
+        # The outer subject names nothing; the body's line must not answer
+        # before the original subject, which does name the property.
+        email = _Email(
+            self._forwarded("Thanks! Your booking is confirmed at Grand Subject Hotel"),
+            sender="traveller@example.com",
+            subject="Fwd: Booking",
+        )
+        (stay,) = extract_booking_com_stays(email)
+        assert stay["name"] == "Grand Subject Hotel"

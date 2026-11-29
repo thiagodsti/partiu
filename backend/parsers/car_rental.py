@@ -226,6 +226,34 @@ def _booking_datetime(line: str) -> str:
     return _iso_local(day, clock)
 
 
+# Labels of the broker template's own sections: never a supplier's name.
+_BOOKING_SECTION_LABELS = frozenset(
+    label.casefold()
+    for label in (
+        "Confirmation",
+        "Confirmation:",
+        "Pick-up",
+        "Drop-off",
+        "Driver details",
+        "Flight details",
+        "Rental company",
+        "Your checklist",
+    )
+)
+
+
+def _looks_like_supplier(value: str) -> bool:
+    """A company name: has a letter, is not a phone number, an address or one
+    of the template's section labels. Any name passes — Budget, Enterprise,
+    a local firm — so this refuses only what cannot be one."""
+    value = (value or "").strip()
+    if not value or not re.search(r"[^\W\d_]", value):
+        return False
+    if "@" in value or value.casefold() in _BOOKING_SECTION_LABELS:
+        return False
+    return not re.fullmatch(r"[+()\d\s./-]+", value)
+
+
 def _extract_booking_com(lines: list[str]) -> dict | None:
     """Read the HTML rendering Booking.com uses for a broker car confirmation.
 
@@ -252,7 +280,9 @@ def _extract_booking_com(lines: list[str]) -> dict | None:
         return None
 
     vendor = _booking_label_value(lines, "Rental company")
-    if not vendor:
+    if not _looks_like_supplier(vendor):
+        # With the name missing, the line under the label is the supplier's
+        # phone or the next section, and neither is a company.
         return None
     ref = _booking_label_value(lines, "Confirmation")
     if not re.fullmatch(r"[A-Z0-9]{6,20}", ref or "", re.IGNORECASE):

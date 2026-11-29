@@ -31,7 +31,7 @@ function forwardedEml(originalFrom: string, originalSubject: string, bookingText
   return Buffer.from(
     [
       'From: "Traveller" <traveller@example.com>',
-      'To: travel@samsel.org',
+      'To: travel@example.com',
       'Subject: Fwd',
       'Date: Fri, 27 Nov 2026 10:00:00 +0000',
       `Message-ID: <e2e-forward-${Math.random().toString(36).slice(2)}@example.com>`,

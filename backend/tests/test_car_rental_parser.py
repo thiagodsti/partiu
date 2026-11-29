@@ -195,7 +195,9 @@ class TestForwardedConfirmation:
         ]
 
     def test_no_vendor_header_means_no_rental(self):
-        email = _Email("traveller@example.com", body=HERTZ_BODY, subject="Fwd: My Hertz Reservation")
+        email = _Email(
+            "traveller@example.com", body=HERTZ_BODY, subject="Fwd: My Hertz Reservation"
+        )
         assert extract_car_rentals(email) == []
 
 
@@ -385,6 +387,23 @@ class TestBookingCom:
             html_body=html,
         )
         assert extract_car_rentals(email) == []
+
+    def test_a_missing_supplier_name_is_not_read_from_the_phone_below(self):
+        """Without "Budget" under `Rental company` the next line is a phone
+        number, which must not become the rental's company."""
+        html = self.BUDGET.html_body.replace(
+            "<div>Rental company</div>\n<div>Budget</div>", "<div>Rental company</div>"
+        )
+        assert "<div>Budget</div>" not in html
+        email = _Email("no-reply@cars.booking.com", subject=self.BUDGET.subject, html_body=html)
+        assert extract_car_rentals(email) == []
+
+    def test_any_real_supplier_name_is_kept(self):
+        html = self.BUDGET.html_body.replace(
+            "<div>Budget</div>", "<div>Goldcar Rent-a-Car 24/7</div>"
+        )
+        email = _Email("no-reply@cars.booking.com", subject=self.BUDGET.subject, html_body=html)
+        assert extract_car_rentals(email)[0]["vendor"] == "Goldcar Rent-a-Car 24/7"
 
 
 class TestEuropcarDateOrder:

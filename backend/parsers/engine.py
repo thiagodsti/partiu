@@ -9,6 +9,8 @@ Flow:
 """
 
 import calendar
+import email
+import email.policy
 import logging
 import re
 from datetime import date as date_type
@@ -220,8 +222,15 @@ _FORWARDED_ADDRESS_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{
 _FORWARDED_VALUE_LINES = 3
 
 
-def _forwarded_header_values(body: str, pattern: re.Pattern[str]) -> list[str]:
-    """Forwarded header values, whether they share the label's line or follow it."""
+def _forwarded_header_values(
+    body: str, pattern: re.Pattern[str], *, needs_address: bool = False
+) -> list[str]:
+    """Forwarded header values, whether they share the label's line or follow it.
+
+    With ``needs_address`` (a From: line), an inline value with no address in it
+    — "From: Booking.com" with "<no-reply@cars.booking.com>" on the next line —
+    also gathers the lines below, since the display name alone names no sender.
+    """
     lines = body[:5000].splitlines()
     values: list[str] = []
     for index, line in enumerate(lines):
@@ -229,7 +238,7 @@ def _forwarded_header_values(body: str, pattern: re.Pattern[str]) -> list[str]:
         if match is None:
             continue
         inline = match.group(1).strip()
-        if inline:
+        if inline and not (needs_address and not _FORWARDED_ADDRESS_RE.search(inline)):
             values.append(inline)
             continue
         # Only a header whose value starts on the next line needs gathering.
@@ -243,15 +252,15 @@ def _forwarded_header_values(body: str, pattern: re.Pattern[str]) -> list[str]:
             if _FORWARDED_OTHER_HEADER_RE.match(follow):
                 break
             parts.append(stripped)
-        if parts:
-            values.append(" ".join(parts).strip())
+        if inline or parts:
+            values.append(" ".join([inline, *parts]).strip())
     return values
 
 
 def _extract_forwarded_senders(body: str) -> list[str]:
     """Extract From: addresses from forwarded-message headers in the email body."""
     values = []
-    for value in _forwarded_header_values(body, _forwarded_from_re):
+    for value in _forwarded_header_values(body, _forwarded_from_re, needs_address=True):
         addresses = _FORWARDED_ADDRESS_RE.findall(value)
         values.extend(addresses or [value])
     return values
@@ -273,9 +282,33 @@ def _forwarded_sources(email_msg) -> list[str]:
     raw = getattr(email_msg, "raw_eml", None)
     if isinstance(raw, bytes):
         sources.append(raw.decode("utf-8", errors="replace"))
+        sources.extend(_decoded_text_parts(raw))
     elif raw:
         sources.append(str(raw))
+        sources.extend(_decoded_text_parts(str(raw).encode("utf-8", errors="replace")))
     return sources
+
+
+def _decoded_text_parts(raw: bytes) -> list[str]:
+    """The text/plain parts of a raw message, transfer-decoded and in their own
+    charset. A forwarder that puts the quoted headers only in a base64 or
+    quoted-printable text part hides them from a scan of the undecoded bytes."""
+    try:
+        message = email.message_from_bytes(raw, policy=email.policy.default)
+    except Exception:  # noqa: BLE001 - an unreadable copy is just one source fewer
+        return []
+    texts: list[str] = []
+    for part in message.walk():
+        if part.get_content_type() != "text/plain" or part.is_attachment():
+            continue
+        payload = part.get_payload(decode=True)
+        if not isinstance(payload, bytes):
+            continue
+        try:
+            texts.append(payload.decode(part.get_content_charset() or "utf-8", errors="replace"))
+        except LookupError:  # a charset Python does not know
+            texts.append(payload.decode("utf-8", errors="replace"))
+    return texts
 
 
 def _unique(values) -> list[str]:

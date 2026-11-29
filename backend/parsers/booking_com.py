@@ -148,11 +148,14 @@ def _property_name_from(subjects: list[str], lines: list[str]) -> str:
     "Fwd:" or a note from the forwarder. The mail's own "is expecting you" line
     stays the fallback for a confirmation with no useful subject.
     """
+    # Every subject before the body: an outer "Fwd:" with no name must not
+    # settle for the body's line while the original subject names the place.
     for subject in subjects:
-        name = _property_name(subject, lines)
-        if name:
-            return name
-    return ""
+        m = _SUBJECT_NAME_RE.search(subject or "")
+        if m:
+            return m.group(1).strip()
+    # With no subject at all the body still names the property.
+    return _property_name("", lines)
 
 
 def _guest_count(value: str) -> int | None:
