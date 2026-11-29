@@ -62,11 +62,13 @@ import uuid
 from datetime import date, timedelta
 
 from ..database import db_conn, db_write
+from ..integrations.photon import client as photon
 from ..parsers.booking_com import extract_booking_com_stays
 from ..parsers.kitinerary import extract_kitinerary_stays
 from ..parsers.schema_org import extract_lodging_reservations
 from ..parsers.trip_com import extract_trip_com_stays
 from ..utils import now_iso
+from .stay_geocode import geocode_stay
 
 logger = logging.getLogger(__name__)
 
@@ -284,30 +286,80 @@ def _create_trip_for_stay(user_id: int, stay: dict) -> str:
 def _geocode(stay: dict) -> tuple[float | None, float | None, str | None]:
     """Resolve the property's coordinates so the stay gets a map pin and a zone.
 
-    The markup carries no coordinates — none of the six measured bookings had
-    any, nor a static map URL to scrape one from — but it does carry a street
-    address, which is exactly what the stay picker already geocodes. Without a
-    geocoder the stay still saves; it simply has no pin and its times are stored
-    as typed, which is the documented behaviour for a hand-entered place.
+    KDE Itinerary's stays can arrive with coordinates; everything else is looked
+    up from the address, and kept only when the booking backs the answer up
+    (``stay_geocode``). Without a geocoder, or with no answer that fits, the
+    stay still saves: no pin, times stored as typed — the documented behaviour
+    for a hand-entered place.
     """
-    # KDE Itinerary's stays can arrive with the property's coordinates.
     if stay.get("lat") is not None and stay.get("lon") is not None:
         return stay["lat"], stay["lon"], None
+    if not photon.is_configured():
+        return None, None, None
+    return geocode_stay(stay)
 
-    from ..integrations.photon import client as photon
 
-    query = stay.get("address") or (
-        f"{stay['name']}, {stay['city']}" if stay.get("city") else stay["name"]
+# The stay form's limit (``StayPlaceInputDTO.local_address``): an imported
+# address longer than that could not be saved back by an unrelated edit.
+LOCAL_ADDRESS_MAX = 300
+
+
+def _local_address(stay: dict) -> str | None:
+    value = (stay.get("local_address") or "").strip()
+    return value[:LOCAL_ADDRESS_MAX] or None
+
+
+def _place_existing(user_id: int, existing, stay: dict) -> None:
+    """Fill in what an already-imported stay never got: its pin, and its
+    address in the local script.
+
+    Stays imported while the geocoder was down — or before the checks above
+    could find a Chinese street, or before ``local_address`` was kept — lack
+    them; reading the mail again (every rescan does) is the chance. Only empty
+    fields are filled, so a place or an address the traveller set by hand is
+    never overwritten. The local address alone is a plain update; a new pin
+    sends the stored times back through the service, which re-localises them
+    in the property's timezone.
+    """
+    from ..stays.repository import StayRepository
+    from ..stays.service import stay_service
+
+    repository = StayRepository()
+    stored = repository.get(existing["id"], existing["trip_id"])
+    if stored is None:
+        return
+    local = _local_address(stay)
+    if (
+        not stored.place.local_address
+        and local
+        and repository.fill_local_address(existing["id"], existing["trip_id"], local)
+    ):
+        logger.info("User %d: kept the local address of '%s'", user_id, stored.place.name[:40])
+    if stored.place.lat is not None:
+        return
+    lat, lon, geo_country = _geocode(stay)
+    if lat is None or lon is None:
+        return
+    stay_service.update_stay(
+        existing["trip_id"],
+        existing["id"],
+        user_id,
+        {
+            "place": {
+                "name": stored.place.name,
+                "address": stored.place.address,
+                "lat": lat,
+                "lon": lon,
+                "country_code": stored.place.country_code
+                or stay.get("country_code")
+                or geo_country,
+            },
+            # Stored without a zone, so the wall clock as typed (or as mailed).
+            "check_in_datetime": stored.check_in_datetime[:16],
+            "check_out_datetime": stored.check_out_datetime[:16],
+        },
     )
-    try:
-        results = photon.search_places(query, kind="stay", limit=1)
-    except Exception as exc:  # noqa: BLE001 - a geocoder outage must not lose the booking
-        logger.warning("Lodging import: geocoding failed for %r: %s", query[:60], exc)
-        return None, None, None
-    if not results:
-        return None, None, None
-    top = results[0]
-    return top.get("lat"), top.get("lon"), (top.get("countrycode") or "").upper() or None
+    logger.info("User %d: placed stay '%s' on the map", user_id, stored.place.name[:40])
 
 
 def import_lodging_from_email(email_msg, user_id: int) -> list[str]:
@@ -341,6 +393,7 @@ def import_lodging_from_email(email_msg, user_id: int) -> list[str]:
                 logger.debug("Lodging import: '%s' already imported", stay["name"][:40])
                 if existing["price_amount"] is None:
                     _record_price(user_id, existing["id"], existing["trip_id"], stay)
+                _place_existing(user_id, existing, stay)
                 continue
 
             lat, lon, geo_country = _geocode(stay)
@@ -354,6 +407,7 @@ def import_lodging_from_email(email_msg, user_id: int) -> list[str]:
                     "place": {
                         "name": stay["name"],
                         "address": stay.get("address"),
+                        "local_address": _local_address(stay),
                         "lat": lat,
                         "lon": lon,
                         # The platform's own country wins over the geocoder's:

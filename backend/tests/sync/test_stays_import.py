@@ -9,6 +9,7 @@ join *that* one rather than starting a second).
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import pytest
 
@@ -683,3 +684,132 @@ class TestPriceBecomesAnExpense:
         assert stay["price_amount"] is None
         import_lodging_from_email(email, user_id)
         assert len(self._expenses(conn)) == 1
+
+
+class TestPlacingOnRescan:
+    """A stay imported without a pin gets one when its mail is read again."""
+
+    BEIJING = {
+        "前井胡同": [
+            {
+                "name": "Qianjing",
+                "city": "Beijing",
+                "countrycode": "CN",
+                "country": "China",
+                "address": "",
+                "lat": 39.9365,
+                "lon": 116.3839,
+            }
+        ]
+    }
+
+    def _import(self, conn, user_id, answers):
+        from conftest import load_anonymized_fixture
+
+        from backend.integrations.photon import client as photon
+        from backend.sync.stays_import import import_lodging_from_email
+
+        email = load_anonymized_fixture("trip_com_hotel_confirmation_anonymized.json")
+        with (
+            patch.object(photon, "is_configured", return_value=True),
+            patch.object(photon, "search_places", side_effect=lambda q, **kw: answers.get(q, [])),
+        ):
+            return import_lodging_from_email(email, user_id)
+
+    def test_the_local_street_places_it_and_its_times_move_to_beijing(self, conn):
+        user_id = _make_user(conn)
+        (stay_id,) = self._import(conn, user_id, {})
+        before = conn.execute("SELECT * FROM trip_stays WHERE id = ?", (stay_id,)).fetchone()
+        assert before["lat"] is None
+
+        assert self._import(conn, user_id, self.BEIJING) == []
+        after = conn.execute("SELECT * FROM trip_stays WHERE id = ?", (stay_id,)).fetchone()
+        assert (after["lat"], after["lon"]) == (39.9365, 116.3839)
+        # 14:00 at the hotel is 06:00 UTC in Beijing (UTC+8); the dates hold.
+        assert after["check_in_datetime"].startswith("2027-03-24T06:00")
+        assert (after["check_in_date"], after["check_out_date"]) == ("2027-03-24", "2027-03-27")
+
+    def test_a_place_already_on_the_map_is_left_alone(self, conn):
+        user_id = _make_user(conn)
+        (stay_id,) = self._import(conn, user_id, self.BEIJING)
+        conn.execute("UPDATE trip_stays SET lat = 1.0, lon = 2.0 WHERE id = ?", (stay_id,))
+        conn.commit()
+        moved = {"前井胡同": [{**self.BEIJING["前井胡同"][0], "lat": 50.0, "lon": 50.0}]}
+        self._import(conn, user_id, moved)
+        row = conn.execute("SELECT lat, lon FROM trip_stays WHERE id = ?", (stay_id,)).fetchone()
+        assert (row["lat"], row["lon"]) == (1.0, 2.0)
+
+
+class TestLocalAddressFromTripCom:
+    def test_a_new_stay_keeps_the_chinese_address(self, conn):
+        from conftest import load_anonymized_fixture
+
+        from backend.sync.stays_import import import_lodging_from_email
+
+        user_id = _make_user(conn)
+        email = load_anonymized_fixture("trip_com_hotel_confirmation_anonymized.json")
+        (stay_id,) = import_lodging_from_email(email, user_id)
+        row = conn.execute(
+            "SELECT local_address FROM trip_stays WHERE id = ?", (stay_id,)
+        ).fetchone()
+        assert row["local_address"] == "北京西城区前井胡同7号"
+
+    def test_a_stay_imported_before_gets_it_on_rescan_and_a_typed_one_is_kept(self, conn):
+        from conftest import load_anonymized_fixture
+
+        from backend.sync.stays_import import import_lodging_from_email
+
+        user_id = _make_user(conn)
+        email = load_anonymized_fixture("trip_com_hotel_confirmation_anonymized.json")
+        (stay_id,) = import_lodging_from_email(email, user_id)
+        conn.execute("UPDATE trip_stays SET local_address = NULL WHERE id = ?", (stay_id,))
+        conn.commit()
+        import_lodging_from_email(email, user_id)
+        row = conn.execute(
+            "SELECT local_address FROM trip_stays WHERE id = ?", (stay_id,)
+        ).fetchone()
+        assert row["local_address"] == "北京西城区前井胡同7号"
+
+        conn.execute("UPDATE trip_stays SET local_address = '手写' WHERE id = ?", (stay_id,))
+        conn.commit()
+        import_lodging_from_email(email, user_id)
+        row = conn.execute(
+            "SELECT local_address FROM trip_stays WHERE id = ?", (stay_id,)
+        ).fetchone()
+        assert row["local_address"] == "手写"
+
+    def test_the_fill_checks_emptiness_in_the_write_itself(self, conn):
+        """A hand-typed address that lands after the importer read the row
+        survives: the write only matches a row whose column is still empty."""
+        from conftest import load_anonymized_fixture
+
+        from backend.stays.repository import StayRepository
+        from backend.sync.stays_import import import_lodging_from_email
+
+        user_id = _make_user(conn)
+        email = load_anonymized_fixture("trip_com_hotel_confirmation_anonymized.json")
+        (stay_id,) = import_lodging_from_email(email, user_id)
+        trip_id = conn.execute(
+            "SELECT trip_id FROM trip_stays WHERE id = ?", (stay_id,)
+        ).fetchone()["trip_id"]
+        repo = StayRepository()
+        conn.execute("UPDATE trip_stays SET local_address = '' WHERE id = ?", (stay_id,))
+        conn.commit()
+        assert repo.fill_local_address(stay_id, trip_id, "甲") is True
+        assert repo.fill_local_address(stay_id, trip_id, "乙") is False
+        row = conn.execute(
+            "SELECT local_address FROM trip_stays WHERE id = ?", (stay_id,)
+        ).fetchone()
+        assert row["local_address"] == "甲"
+
+    def test_an_imported_address_fits_the_stay_form(self):
+        """Longer than the form accepts, a stay could not be edited without
+        shortening it first; the import keeps what the form can save back."""
+        from backend.stays.dto import StayPlaceInputDTO
+        from backend.sync.stays_import import LOCAL_ADDRESS_MAX, _local_address
+
+        kept = _local_address({"local_address": "路" * 400})
+        assert kept is not None
+        assert len(kept) == LOCAL_ADDRESS_MAX
+        StayPlaceInputDTO(name="H", local_address=kept)
+        assert _local_address({"local_address": "  "}) is None

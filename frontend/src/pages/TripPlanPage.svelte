@@ -16,6 +16,7 @@
     expensesApi,
     guestsApi,
     plannerApi,
+    suggestionsApi,
   } from '../api/client';
   import type {
     Trip,
@@ -28,9 +29,14 @@
     PlanItemStatus,
     PlanTask,
     PickedPlace,
+    Suggestion,
+    SuggestionsStatus,
+    ArrangeResponse,
+    DayBusy,
   } from '../api/types';
   import { tick } from 'svelte';
   import PlaceInput from '../components/PlaceInput.svelte';
+  import SuggestPanel from '../components/SuggestPanel.svelte';
   import TripStays from '../components/TripStays.svelte';
   import TripTransport from '../components/TripTransport.svelte';
   import PlanMap, { type MapCity, type MapLine, type MapPoint } from '../components/PlanMap.svelte';
@@ -111,6 +117,158 @@
     }
   }
   load();
+
+  // ---- AI suggestions ------------------------------------------------------
+  //
+  // Offered only when the server has a provider set up; a failed status check
+  // is the same as "off" — the planner works the same without it.
+  let suggestStatus = $state<SuggestionsStatus | null>(null);
+  suggestionsApi
+    .status()
+    .then((s) => (suggestStatus = s))
+    .catch(() => (suggestStatus = null));
+  const canSuggest = $derived(!!suggestStatus?.available);
+  let suggestFor = $state<{ stopId?: string | null; date?: string | null; label: string } | null>(null);
+
+  /** A picked suggestion lands as an idea: on that day when asked from a day,
+   * otherwise among the places to visit, with the reason as its note. Never
+   * "booked": nobody has booked anything yet. Its pin comes from its Wikipedia
+   * article when it has one; otherwise it is looked up on the map now — one
+   * lookup per place added, not one per place shown — and a place the map does
+   * not know is still added, without a pin. Resolves to whether it got one. */
+  async function addSuggestion(s: Suggestion): Promise<{ lat: number; lon: number } | null> {
+    const date = suggestFor?.date ?? null;
+    let place: { name: string; lat: number; lon: number } | null =
+      s.lat != null && s.lon != null
+        ? { name: s.local_name ? `${s.title} (${s.local_name})` : s.title, lat: s.lat, lon: s.lon }
+        : null;
+    if (!place) {
+      const found = await suggestionsApi
+        .locate(params.id, { stop_id: suggestFor?.stopId ?? null, date, name: s.title })
+        .catch(() => null);
+      if (found) {
+        // Both names when the map's is in another script: the local one is
+        // what to show a taxi driver in Chengdu.
+        const name = found.local_name ? `${s.title} (${found.local_name})` : found.place_name;
+        place = { name, lat: found.lat, lon: found.lon };
+      }
+    }
+    const data = {
+      title: s.title,
+      date,
+      status: 'idea' as const,
+      notes: s.why || null,
+      place_name: place?.name ?? null,
+      lat: place?.lat ?? null,
+      lon: place?.lon ?? null,
+      // The card's Wikipedia photo travels with the item, so the plan shows
+      // what the place looks like after the panel is closed.
+      image_url: s.image_url ?? null,
+      image_page: s.image_page ?? null,
+    };
+    const { id } = await api.createItem(params.id, data);
+    items = [...items, { id, ...data, time: null, sort_order: itemsOn(date).length }];
+    return place ? { lat: place.lat, lon: place.lon } : null;
+  }
+
+  // ---- Arranging a day with AI ------------------------------------------------
+  //
+  // A proposal, shown before anything changes: the order and start times the
+  // model suggests for the day's items, around the day's flights and legs.
+  // "Apply" writes each item's time and position through the ordinary item
+  // update; closing the preview writes nothing.
+  let arranging = $state<string | null>(null);
+  let arrangeError = $state<string | null>(null);
+  let arranged = $state<ArrangeResponse | null>(null);
+  let applyingArrange = $state(false);
+
+  const ARRANGE_ERRORS: Record<string, string> = {
+    daily_limit: 'suggest.error_daily_limit',
+    ai_unreachable: 'suggest.error_unreachable',
+    ai_misconfigured: 'suggest.error_misconfigured',
+    ai_bad_answer: 'suggest.error_bad_answer',
+    nothing_to_arrange: 'arrange.error_nothing',
+  };
+
+  /** The day's fixed parts, as the board shows them (local times). */
+  function busyOn(date: string): DayBusy[] {
+    const out: DayBusy[] = [];
+    for (const m of movesOn(date)) {
+      if (!/^\d{2}:\d{2}$/.test(m.time)) continue;
+      let end: string | null = null;
+      if (m.flight) end = localDateKey(m.flight.arrival_datetime, m.flight.arrival_timezone) === date ? formatTime(m.flight.arrival_datetime, m.flight.arrival_timezone) : '23:59';
+      else if (m.segment) end = localDateKey(m.segment.arrival_datetime, m.segment.arrival.timezone) === date ? formatTime(m.segment.arrival_datetime, m.segment.arrival.timezone) : '23:59';
+      out.push({ start: m.time, end: end && /^\d{2}:\d{2}$/.test(end) ? end : null, label: `${m.icon} ${m.label}`.slice(0, 120) });
+    }
+    return out.slice(0, 12);
+  }
+
+  async function arrangeDay(date: string) {
+    if (arranging) return;
+    arranging = date;
+    arrangeOpener = date;
+    arrangeError = null;
+    try {
+      arranged = await suggestionsApi.arrange(params.id, { date, busy: busyOn(date) });
+    } catch (err) {
+      const code = (err as Error).message;
+      arrangeError = ARRANGE_ERRORS[code] ? $t(ARRANGE_ERRORS[code]) : $t('suggest.error_generic');
+    } finally {
+      arranging = null;
+    }
+  }
+
+  async function applyArrange() {
+    if (!arranged || applyingArrange) return;
+    applyingArrange = true;
+    const proposal = arranged;
+    const order = new Map(proposal.items.map((a, i) => [a.id, i]));
+    items = items.map((it) => {
+      const i = order.get(it.id);
+      return i === undefined ? it : { ...it, time: proposal.items[i].time, sort_order: i };
+    });
+    // Every write settles before deciding: if some failed, the board shows
+    // what the server actually holds, not a snapshot from before Apply that
+    // would hide the writes that did land (and items added meanwhile).
+    const results = await Promise.allSettled(
+      proposal.items.map((a, i) => api.updateItem(params.id, a.id, { time: a.time, sort_order: i })),
+    );
+    // Only this proposal's preview: a newer one opened while these writes
+    // were in flight stays open.
+    if (arranged === proposal) arranged = null;
+    if (results.some((r) => r.status === 'rejected')) {
+      arrangeError = $t('arrange.error_apply');
+      try {
+        items = (await plannerApi.get(params.id)).items;
+      } catch {
+        // Offline: keep what is on screen; the next load corrects it.
+      }
+    }
+    applyingArrange = false;
+  }
+
+  /** Where focus goes back to when the arrange preview closes. The button that
+   * asked disables itself while waiting, so it is remembered by date. */
+  let arrangeOpener: string | null = null;
+
+  /** The preview takes the focus when it opens and gives it back to the
+   * day's "Arrange" button when it closes. */
+  function arrangeFocus(node: HTMLElement) {
+    queueMicrotask(() => node.querySelector<HTMLElement>('.btn-primary')?.focus());
+    return {
+      destroy() {
+        const date = arrangeOpener;
+        arrangeOpener = null;
+        if (date) {
+          queueMicrotask(() =>
+            document
+              .querySelector<HTMLElement>(`[data-testid="arrange-day"][data-date="${date}"]`)
+              ?.focus(),
+          );
+        }
+      },
+    };
+  }
 
   // ---- Days ---------------------------------------------------------------
 
@@ -341,6 +499,8 @@
         place_name: e.place_name,
         lat: e.place_name ? e.lat : null,
         lon: e.place_name ? e.lon : null,
+        image_url: e.image_url ?? null,
+        image_page: e.image_page ?? null,
       });
       // Only now: a rejected save keeps the dialog and the draft open.
       const idx = items.findIndex((i) => i.id === e.id);
@@ -360,6 +520,151 @@
   // Drag and drop: an item moves to a day (or back to the ideas) at a position.
   let dragId = $state<string | null>(null);
   let dropTarget = $state<string | null>(null);
+
+  // HTML drag and drop is a mouse feature: a phone never fires `dragstart` on
+  // a touch, so on a touch screen an item is picked up by pressing and holding
+  // it, then carried under the finger. Where it lands is read off the element
+  // under the finger (`data-drop-date` / `data-item-id`), the same targets the
+  // mouse handlers use. The native path is switched off there (`draggable`),
+  // so the two cannot both fire on one gesture.
+  const LONG_PRESS_MS = 350;
+  /** A finger travelling this far before the press completes is a scroll. */
+  const PRESS_SLOP_PX = 10;
+  const touchOnly = typeof window !== 'undefined' && window.matchMedia('(hover: none)').matches;
+  let touchGhost = $state<{ title: string; x: number; y: number } | null>(null);
+
+  function dropAt(x: number, y: number): { key: string; date: string | null; beforeId: string | null } | null {
+    const el = document.elementFromPoint(x, y);
+    const zone = el?.closest<HTMLElement>('[data-drop-date]');
+    if (!el || !zone) return null;
+    const date = zone.dataset.dropDate || null;
+    const before = el.closest<HTMLElement>('[data-item-id]');
+    return { key: zone.dataset.dropKey ?? date ?? IDEAS, date, beforeId: before?.dataset.itemId ?? null };
+  }
+
+  /** The tap a lifted finger produces after a drop must not open the editor.
+   * Caught on the window, not on the item: the drop re-renders the item in
+   * its new list, often right under the finger, so the click lands on a node
+   * the dragged one never knew about. */
+  let swallowClickUntil = 0;
+  $effect(() => {
+    const swallow = (e: MouseEvent) => {
+      if (Date.now() > swallowClickUntil) return;
+      swallowClickUntil = 0;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener('click', swallow, true);
+    return () => window.removeEventListener('click', swallow, true);
+  });
+
+  function touchDraggable(item: PlanItem) {
+    return (node: HTMLElement) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let raf = 0;
+      let active = false;
+      let x = 0;
+      let y = 0;
+      let x0 = 0;
+      let y0 = 0;
+      const cancelPress = () => {
+        clearTimeout(timer);
+        timer = undefined;
+      };
+
+      // Near the top or bottom edge the page scrolls, so a day far from the
+      // ideas list can still be reached in one gesture.
+      const edgeScroll = () => {
+        if (!active) return;
+        const edge = 72;
+        if (y < edge) window.scrollBy(0, -14);
+        else if (y > window.innerHeight - edge) window.scrollBy(0, 14);
+        dropTarget = dropAt(x, y)?.key ?? null;
+        raf = requestAnimationFrame(edgeScroll);
+      };
+      const start = (e: TouchEvent) => {
+        if (e.touches.length !== 1) return;
+        // The status dot is its own control.
+        if ((e.target as HTMLElement).closest('.status-dot')) return;
+        x = e.touches[0].clientX;
+        y = e.touches[0].clientY;
+        x0 = x;
+        y0 = y;
+        cancelPress();
+        timer = setTimeout(() => {
+          timer = undefined;
+          active = true;
+          dragId = item.id;
+          touchGhost = { title: item.title, x, y };
+          navigator.vibrate?.(15);
+          raf = requestAnimationFrame(edgeScroll);
+        }, LONG_PRESS_MS);
+      };
+      const move = (e: TouchEvent) => {
+        x = e.touches[0].clientX;
+        y = e.touches[0].clientY;
+        if (!active) {
+          // Once past the slop it is a scroll, even if the finger comes back.
+          if (timer && Math.hypot(x - x0, y - y0) > PRESS_SLOP_PX) cancelPress();
+          return;
+        }
+        e.preventDefault(); // carrying the item, not scrolling the page
+        touchGhost = { title: item.title, x, y };
+      };
+      const end = (e: TouchEvent) => {
+        cancelPress();
+        if (!active) return;
+        active = false;
+        cancelAnimationFrame(raf);
+        touchGhost = null;
+        if (e.cancelable) e.preventDefault(); // no tap — the editor stays shut
+        swallowClickUntil = Date.now() + 400;
+        const at = e.type === 'touchend' ? dropAt(x, y) : null;
+        // Lifted over itself: put back where it was, not appended to the end.
+        if (at && at.beforeId !== item.id) dropOn(at.date, at.beforeId);
+        else {
+          dragId = null;
+          dropTarget = null;
+        }
+      };
+      // Holding a finger on text opens the selection / context menu otherwise.
+      const menu = (e: Event) => {
+        if (active || timer) e.preventDefault();
+      };
+      node.addEventListener('touchstart', start, { passive: true });
+      node.addEventListener('touchmove', move, { passive: false });
+      node.addEventListener('touchend', end);
+      node.addEventListener('touchcancel', end);
+      node.addEventListener('contextmenu', menu);
+      return () => {
+        cancelPress();
+        cancelAnimationFrame(raf);
+        // Removed mid-drag (a reload after a failed drop): leave no ghost.
+        if (active) {
+          active = false;
+          touchGhost = null;
+          if (dragId === item.id) {
+            dragId = null;
+            dropTarget = null;
+          }
+        }
+        node.removeEventListener('touchstart', start);
+        node.removeEventListener('touchmove', move);
+        node.removeEventListener('touchend', end);
+        node.removeEventListener('touchcancel', end);
+        node.removeEventListener('contextmenu', menu);
+      };
+    };
+  }
+
+  /** Pulls an unscheduled idea or place onto a day, without a drag — and
+   * without scrolling down to the ideas list, which on a phone sits below
+   * every day. */
+  function scheduleIdea(id: string, date: string) {
+    if (!id) return;
+    dragId = id;
+    dropOn(date, null);
+  }
 
   async function dropOn(date: string | null, beforeId: string | null) {
     const id = dragId;
@@ -556,6 +861,36 @@
     await api.updateTask(params.id, task.id, { done: task.done });
   }
 
+  async function renameTask(task: PlanTask, el: HTMLInputElement) {
+    const text = el.value.trim();
+    // Clearing the text is not a delete — that is the × — so put it back.
+    if (!text) {
+      el.value = task.text;
+      return;
+    }
+    if (text === task.text) return;
+    const prev = task.text;
+    task.text = text;
+    // One task's renames go out one after another: sent side by side, two
+    // PATCHes can land in reverse order and store the older text.
+    const queued = (taskSaves.get(task.id) ?? Promise.resolve())
+      .catch(() => {})
+      .then(() => api.updateTask(params.id, task.id, { text }));
+    taskSaves.set(task.id, queued);
+    try {
+      await queued;
+    } catch (err) {
+      // Roll back only what this rename wrote: a newer rename, or text typed
+      // since, is not this failure's to undo.
+      if (task.text === text) task.text = prev;
+      if (el.value.trim() === text) el.value = task.text;
+      toasts.show((err as Error).message, 'error');
+    } finally {
+      if (taskSaves.get(task.id) === queued) taskSaves.delete(task.id);
+    }
+  }
+  const taskSaves = new Map<string, Promise<unknown>>();
+
   async function assign(task: PlanTask, key: string) {
     const [type, id] = key ? key.split(':') : [null, null];
     task.assignee_type = (type as 'user' | 'guest' | null) ?? null;
@@ -666,8 +1001,20 @@
   // highlights that day here and flies to it; clicking it again shows it all.
 
   let focusDay = $state<string | null>(null);
+  /** One item being looked at on the map (its 📍 button): zoomed to street
+   * level and ringed. The count re-flies to it when asked twice. */
+  let focusItem = $state<string | null>(null);
+  let focusItemCount = $state(0);
+
+  function showItemOnMap(item: PlanItem) {
+    if (item.lat == null || item.lon == null) return;
+    focusItem = item.id;
+    focusItemCount += 1;
+    document.querySelector('.map-section')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
 
   function toggleFocus(date: string) {
+    focusItem = null;
     focusDay = focusDay === date ? null : date;
     // On a phone the map is far below the day; bring it into view.
     if (narrow && focusDay) {
@@ -740,6 +1087,7 @@
           lat: it.lat,
           lon: it.lon,
           active: date === sel,
+          highlight: it.id === focusItem,
           color: city ? stopColor(city) : '#64748b',
           label: date === sel ? String(i + 1) : '',
         });
@@ -759,7 +1107,10 @@
       })),
   );
 
+  const focusedItem = $derived(focusItem ? items.find((i) => i.id === focusItem && i.lat != null) : undefined);
+
   const mapFocus = $derived.by<[number, number][]>(() => {
+    if (focusedItem) return [[focusedItem.lat as number, focusedItem.lon as number]];
     if (!focusDay) return [];
     const active = mapPoints.filter((p) => p.active).map((p) => [p.lat, p.lon] as [number, number]);
     if (active.length) return active;
@@ -774,6 +1125,7 @@
 
   function cityClicked(name: string) {
     const s = stops.find((x) => x.name === name);
+    focusItem = null;
     if (s) focusDay = s.start_date;
   }
 
@@ -842,6 +1194,15 @@
             <span class="stop-name">{stop.name}</span>
             <span class="stop-dates">{dayMonth(stop.start_date)} – {dayMonth(stop.end_date)} · {$t('organizer.nights', { values: { n: nightsOf(stop) } })}</span>
           </button>
+          {#if canSuggest}
+            <button
+              class="suggest-stop"
+              data-testid="suggest-stop"
+              title={$t('suggest.button')}
+              aria-label={`${$t('suggest.button')} · ${stop.name}`}
+              onclick={() => (suggestFor = { stopId: stop.id, label: stop.name })}
+            >✨</button>
+          {/if}
         {/each}
         <button class="btn btn-secondary btn-sm" data-testid="add-stop" onclick={openNewStop}>+ {$t('organizer.add_city')}</button>
       </div>
@@ -928,17 +1289,29 @@
                   </div>
                 {/if}
 
-                <div class="dm-section dm-items" role="list">
+                <div
+                  class="dm-section dm-items"
+                  class:drop={dropTarget === date}
+                  role="list"
+                  data-drop-date={date}
+                  ondragover={(e) => { e.preventDefault(); dropTarget = date; }}
+                  ondragleave={() => { if (dropTarget === date) dropTarget = null; }}
+                  ondrop={(e) => { e.preventDefault(); dropOn(date, null); }}
+                >
                   {#each itemsOn(date) as item (item.id)}
                     {@render planItem(item, date)}
                   {/each}
-                  <input
-                    class="item-draft"
-                    placeholder={$t('organizer.add_item')}
-                    bind:value={drafts[date]}
-                    enterkeyhint="done"
-                    onkeydown={(e) => { if (e.key === 'Enter') addItem(date); }}
-                  />
+                  <form class="draft-form" onsubmit={(e) => { e.preventDefault(); addItem(date); }}>
+                    <input
+                      class="item-draft"
+                      placeholder={$t('organizer.add_item')}
+                      bind:value={drafts[date]}
+                      enterkeyhint="done"
+                      onblur={() => addItem(date)}
+                    />
+                  </form>
+                  {@render ideaPicker(date)}
+                {@render suggestDay(date)}
                 </div>
 
                 <textarea
@@ -1021,6 +1394,7 @@
                 style={frame(date, 'mid')}
                 class:drop={dropTarget === date}
                 role="list"
+                data-drop-date={date}
                 ondragover={(e) => { e.preventDefault(); dropTarget = date; }}
                 ondragleave={() => { if (dropTarget === date) dropTarget = null; }}
                 ondrop={(e) => { e.preventDefault(); dropOn(date, null); }}
@@ -1028,12 +1402,17 @@
                 {#each itemsOn(date) as item (item.id)}
                   {@render planItem(item, date)}
                 {/each}
-                <input
-                  class="item-draft"
-                  placeholder={$t('organizer.add_item')}
-                  bind:value={drafts[date]}
-                  onkeydown={(e) => { if (e.key === 'Enter') addItem(date); }}
-                />
+                <form class="draft-form" onsubmit={(e) => { e.preventDefault(); addItem(date); }}>
+                  <input
+                    class="item-draft"
+                    placeholder={$t('organizer.add_item')}
+                    bind:value={drafts[date]}
+                    enterkeyhint="done"
+                    onblur={() => addItem(date)}
+                  />
+                </form>
+                {@render ideaPicker(date)}
+                {@render suggestDay(date)}
               </div>
             {/each}
 
@@ -1059,14 +1438,23 @@
         <div class="map-head">
           <h2>🗺 {$t('organizer.map')}</h2>
           <span class="hint">
-            {#if focusDay}{weekday(focusDay)} {dayMonth(focusDay)}{#if cityOf(focusDay)} · {cityOf(focusDay)?.name}{/if}{:else}{$t('organizer.map_hint')}{/if}
+            {#if focusedItem}📍 {focusedItem.title}{:else if focusDay}{weekday(focusDay)} {dayMonth(focusDay)}{#if cityOf(focusDay)} · {cityOf(focusDay)?.name}{/if}{:else}{$t('organizer.map_hint')}{/if}
           </span>
-          {#if focusDay}
-            <button class="btn btn-secondary btn-sm" onclick={() => (focusDay = null)}>{$t('organizer.whole_route')}</button>
+          {#if focusDay || focusedItem}
+            <button class="btn btn-secondary btn-sm" onclick={() => { focusDay = null; focusItem = null; }}>{$t('organizer.whole_route')}</button>
           {/if}
         </div>
         <div class="map-box">
-          <PlanMap cities={mapCities} points={mapPoints} lines={mapLines} focus={mapFocus} onCityClick={cityClicked} onPointClick={pointClicked} />
+          <PlanMap
+            cities={mapCities}
+            points={mapPoints}
+            lines={mapLines}
+            focus={mapFocus}
+            pointZoom={focusedItem ? 16 : 12}
+            focusKey={focusItemCount}
+            onCityClick={cityClicked}
+            onPointClick={pointClicked}
+          />
         </div>
       </section>
       </div>
@@ -1077,6 +1465,8 @@
           class="panel"
           class:drop={dropTarget === PLACES}
           role="list"
+          data-drop-date=""
+          data-drop-key={PLACES}
           ondragover={(e) => { e.preventDefault(); dropTarget = PLACES; }}
           ondragleave={() => { if (dropTarget === PLACES) dropTarget = null; }}
           ondrop={(e) => { e.preventDefault(); dropOn(null, null); }}
@@ -1105,6 +1495,8 @@
           class="panel"
           class:drop={dropTarget === IDEAS}
           role="list"
+          data-drop-date=""
+          data-drop-key={IDEAS}
           ondragover={(e) => { e.preventDefault(); dropTarget = IDEAS; }}
           ondragleave={() => { if (dropTarget === IDEAS) dropTarget = null; }}
           ondrop={(e) => { e.preventDefault(); dropOn(null, null); }}
@@ -1114,12 +1506,15 @@
           {#each ideas as item (item.id)}
             {@render planItem(item, null)}
           {/each}
-          <input
-            class="item-draft"
-            placeholder={$t('organizer.add_idea')}
-            bind:value={drafts[IDEAS]}
-            onkeydown={(e) => { if (e.key === 'Enter') addItem(null); }}
-          />
+          <form class="draft-form" onsubmit={(e) => { e.preventDefault(); addItem(null); }}>
+            <input
+              class="item-draft"
+              placeholder={$t('organizer.add_idea')}
+              bind:value={drafts[IDEAS]}
+              enterkeyhint="done"
+              onblur={() => addItem(null)}
+            />
+          </form>
         </section>
 
 
@@ -1128,7 +1523,15 @@
           {#each tasks as task (task.id)}
             <div class="task" class:done={task.done}>
               <input type="checkbox" checked={task.done} onchange={() => toggleTask(task)} />
-              <span class="task-text">{task.text}</span>
+              <input
+                class="task-text"
+                value={task.text}
+                maxlength="500"
+                enterkeyhint="done"
+                aria-label={$t('organizer.task_text')}
+                onkeydown={(e) => { if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur(); }}
+                onblur={(e) => renameTask(task, e.currentTarget as HTMLInputElement)}
+              />
               <select
                 class="assignee"
                 value={personKey(task.assignee_type, task.assignee_id)}
@@ -1165,12 +1568,15 @@
               />
             {/if}
           {/each}
-          <input
-            class="item-draft"
-            placeholder={$t('organizer.add_task')}
-            bind:value={taskDraft}
-            onkeydown={(e) => { if (e.key === 'Enter') addTask(); }}
-          />
+          <form class="draft-form" onsubmit={(e) => { e.preventDefault(); addTask(); }}>
+            <input
+              class="item-draft"
+              placeholder={$t('organizer.add_task')}
+              bind:value={taskDraft}
+              enterkeyhint="done"
+              onblur={() => addTask()}
+            />
+          </form>
         </section>
       </aside>
     </div>
@@ -1223,6 +1629,15 @@
         >
         <button class="modal-close" type="button" aria-label={$t('organizer.close')} onclick={() => (editing = null)}>✕</button>
         <form class="modal-form" onsubmit={(e) => { e.preventDefault(); saveEditing(); }}>
+          {#if editing.image_url}
+            <figure class="edit-photo">
+              <img src={editing.image_url} alt={editing.title} referrerpolicy="no-referrer" />
+              <figcaption>
+                {#if editing.image_page}<a href={editing.image_page} target="_blank" rel="noopener noreferrer">{$t('suggest.photo_source')}</a> · {/if}
+                <button type="button" class="link-btn" onclick={() => { if (editing) { editing.image_url = null; editing.image_page = null; } }}>{$t('organizer.remove_photo')}</button>
+              </figcaption>
+            </figure>
+          {/if}
           <label class="field">
             <span class="form-label">{$t('organizer.item_title')}</span>
             <input class="form-input" bind:value={editing.title} required />
@@ -1278,12 +1693,109 @@
   {/if}
 </div>
 
+{#if arranged}
+  <div class="modal-backdrop arrange-backdrop" role="presentation" onclick={() => (arranged = null)}>
+    <div
+      class="modal arrange-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="arrange-title"
+      tabindex="-1"
+      onclick={(e) => e.stopPropagation()}
+      onkeydown={(e) => { if (e.key === 'Escape') arranged = null; else trapTab(e); }}
+      use:arrangeFocus
+    >
+      <h2 id="arrange-title">🪄 {$t('arrange.title', { values: { day: `${weekday(arranged.day)} ${dayMonth(arranged.day)}` } })}</h2>
+      <ol class="arrange-list">
+        {#each arranged.items as a (a.id)}
+          <li>
+            <span class="arrange-time">{a.time ?? '—'}</span>
+            <span class="arrange-title">{a.title}</span>
+            {#if a.fixed}<span class="arrange-note">🔒 {$t('arrange.fixed')}</span>
+            {:else if a.current_time && a.current_time !== a.time}<span class="arrange-note">{$t('arrange.was', { values: { time: a.current_time } })}</span>{/if}
+          </li>
+        {/each}
+      </ol>
+      {#if arranged.tip}<p class="arrange-tip">💡 {arranged.tip}</p>{/if}
+      <p class="arrange-foot">{$t('arrange.disclaimer')}</p>
+      <div class="form-actions">
+        <button class="btn btn-primary btn-sm" type="button" disabled={applyingArrange} onclick={applyArrange}>{$t('arrange.apply')}</button>
+        <button class="btn btn-secondary btn-sm" type="button" onclick={() => (arranged = null)}>{$t('organizer.cancel')}</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if arrangeError}
+  <div class="arrange-error" role="alert">
+    {arrangeError}
+    <button type="button" aria-label={$t('organizer.close')} onclick={() => (arrangeError = null)}>✕</button>
+  </div>
+{/if}
+
+{#if suggestFor}
+  <SuggestPanel
+    tripId={params.id}
+    target={suggestFor}
+    onAdd={addSuggestion}
+    onclose={() => (suggestFor = null)}
+    existing={items
+      .filter((i) => i.lat != null && i.lon != null)
+      .map((i) => ({ id: i.id, title: i.title, lat: i.lat as number, lon: i.lon as number }))}
+  />
+{/if}
+
+{#if touchGhost}
+  <div class="touch-ghost" style="left:{touchGhost.x}px; top:{touchGhost.y}px">{touchGhost.title}</div>
+{/if}
+
+{#snippet suggestDay(date: string)}
+  {#if canSuggest}
+    <div class="ai-day">
+      <button
+        class="suggest-day"
+        data-testid="suggest-day"
+        onclick={() => (suggestFor = { date, label: `${cityOf(date)?.name ?? ''} · ${weekday(date)} ${dayMonth(date)}`.replace(/^ · /, '') })}
+      >✨ {$t('suggest.button')}</button>
+      {#if itemsOn(date).length >= 2}
+        <button
+          class="suggest-day"
+          data-testid="arrange-day"
+          data-date={date}
+          disabled={!!arranging}
+          onclick={() => arrangeDay(date)}
+        >🪄 {arranging === date ? $t('arrange.thinking') : $t('arrange.button')}</button>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet ideaPicker(date: string)}
+  {#if itemsOn(null).length}
+    <select
+      class="idea-pick"
+      aria-label={$t('organizer.pick_idea')}
+      value=""
+      onchange={(e) => { const el = e.currentTarget; scheduleIdea(el.value, date); el.value = ''; }}
+    >
+      <option value="">💡 {$t('organizer.pick_idea')}</option>
+      {#each itemsOn(null) as idea (idea.id)}
+        <option value={idea.id}>{idea.lat != null ? '📍' : '💡'} {idea.title}</option>
+      {/each}
+    </select>
+  {/if}
+{/snippet}
+
 {#snippet planItem(item: PlanItem, date: string | null)}
   <div
     class="item status-{item.status}"
     class:dragging={dragId === item.id}
-    draggable="true"
+    draggable={touchOnly ? 'false' : 'true'}
     role="listitem"
+    data-item-id={item.id}
+    data-drop-date={date ?? ''}
+    data-drop-key={date ?? IDEAS}
+    {@attach touchDraggable(item)}
     ondragstart={(e) => { dragId = item.id; e.dataTransfer?.setData('text/plain', item.id); }}
     ondragend={() => { dragId = null; dropTarget = null; }}
     ondragover={(e) => { e.preventDefault(); dropTarget = date ?? IDEAS; }}
@@ -1296,6 +1808,7 @@
       onclick={() => cycleStatus(item)}
     ></button>
     <button class="item-body" onclick={() => (editing = { ...item })}>
+      {#if item.image_url}<img class="item-photo" src={item.image_url} alt="" loading="lazy" referrerpolicy="no-referrer" />{/if}
       {#if item.time}<span class="item-time">{item.time}</span>{/if}
       <span class="item-title">{item.title}</span>
       {#if item.notes}<span class="item-has-notes" title={item.notes}>📝</span>{/if}
@@ -1304,6 +1817,16 @@
         <span class="item-place">📍 {#if n}<b>{n}</b> · {/if}{item.place_name}</span>
       {/if}
     </button>
+    {#if item.lat != null && item.lon != null}
+      <button
+        class="item-locate"
+        class:on={focusItem === item.id}
+        data-testid="item-locate"
+        title={$t('organizer.locate_item')}
+        aria-label={$t('organizer.locate_item')}
+        onclick={() => showItemOnMap(item)}
+      >🔎</button>
+    {/if}
   </div>
 {/snippet}
 
@@ -1604,6 +2127,16 @@
     cursor: pointer;
     overflow-wrap: anywhere;
   }
+  /* A suggested place's Wikipedia photo: small enough that a column of items
+     still reads as a list. */
+  .item-photo {
+    float: right;
+    width: 36px;
+    height: 36px;
+    margin: 0 0 2px 6px;
+    border-radius: 4px;
+    object-fit: cover;
+  }
   .item-time {
     font-family: var(--font-mono);
     color: var(--text-secondary);
@@ -1612,6 +2145,137 @@
   .item-has-notes {
     margin-left: 4px;
     font-size: 0.7rem;
+  }
+  /* A form, not a keydown on Enter: some phone keyboards (Samsung's,
+     Gboard mid-word) report the key as "Unidentified", and the keyboard's
+     own Done/Go button submits a form whatever it reports. */
+  .draft-form {
+    display: contents;
+  }
+  .touch-ghost {
+    position: fixed;
+    z-index: 1000;
+    pointer-events: none;
+    transform: translate(-50%, -120%);
+    max-width: 70vw;
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    border: 1px solid var(--accent);
+    box-shadow: 0 6px 18px rgb(0 0 0 / 0.25);
+    font-size: 0.85rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  @media (hover: none) {
+    .item {
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+  }
+  .suggest-day {
+    width: 100%;
+    box-sizing: border-box;
+    font: inherit;
+    font-size: 0.8rem;
+    padding: 4px 6px;
+    border: 1px dashed var(--border);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    text-align: left;
+  }
+  .ai-day {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .suggest-day:disabled {
+    cursor: progress;
+    opacity: 0.7;
+  }
+  .arrange-list {
+    margin: 0;
+    padding-left: 1.4rem;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 0.9rem;
+  }
+  .arrange-time {
+    font-family: var(--font-mono);
+    margin-right: 8px;
+  }
+  .arrange-title {
+    font-weight: 600;
+  }
+  .arrange-note {
+    margin-left: 8px;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+  }
+  .arrange-tip {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+  }
+  .arrange-foot {
+    margin: 0;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+  }
+  .arrange-error {
+    position: fixed;
+    left: 50%;
+    bottom: 96px;
+    transform: translateX(-50%);
+    z-index: 600;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    padding: 8px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-elevated);
+    color: var(--danger-text);
+    font-size: 0.85rem;
+  }
+  .arrange-error button {
+    border: none;
+    background: none;
+    cursor: pointer;
+    color: var(--text-muted);
+  }
+  .suggest-day:hover,
+  .suggest-stop:hover {
+    border-color: var(--text-secondary);
+    color: var(--text-primary);
+  }
+  .suggest-stop {
+    font: inherit;
+    font-size: 0.85rem;
+    padding: 4px 8px;
+    border: 1px dashed var(--border);
+    border-radius: 999px;
+    background: transparent;
+    cursor: pointer;
+    margin-left: -4px;
+  }
+  .idea-pick {
+    width: 100%;
+    box-sizing: border-box;
+    font: inherit;
+    font-size: 0.8rem;
+    padding: 4px 6px;
+    border: 1px dashed var(--border);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
   }
   .item-draft {
     width: 100%;
@@ -1669,9 +2333,23 @@
     gap: 6px;
     font-size: 0.82rem;
   }
+  /* An input that reads as text until you tap it, like the day card's titles. */
   .task-text {
     flex: 1;
     min-width: 0;
+    font: inherit;
+    color: inherit;
+    padding: 2px 4px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+  }
+  .task-text:hover {
+    border-color: var(--border-light, var(--border));
+  }
+  .task-text:focus {
+    outline: none;
+    border-color: var(--accent);
   }
   .task.done .task-text {
     text-decoration: line-through;
@@ -1716,6 +2394,30 @@
     flex-direction: column;
     gap: var(--space-sm);
     box-shadow: var(--shadow-elevated);
+  }
+  .edit-photo {
+    margin: 0;
+  }
+  .edit-photo img {
+    display: block;
+    width: 100%;
+    max-height: 180px;
+    object-fit: cover;
+    border-radius: var(--radius-sm);
+  }
+  .edit-photo figcaption {
+    margin-top: 4px;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+  }
+  .link-btn {
+    border: none;
+    background: none;
+    padding: 0;
+    font: inherit;
+    color: var(--accent-text);
+    cursor: pointer;
+    text-decoration: underline;
   }
   .modal-form {
     display: flex;
@@ -1848,7 +2550,10 @@
       gap: var(--space-xs);
     }
     .item-body,
+    .task-text,
     .item-draft,
+    .idea-pick,
+    .suggest-day,
     .note {
       font-size: 16px; /* below 16px iOS zooms in on focus */
     }
@@ -1865,6 +2570,21 @@
     .row .field {
       flex: 1 1 120px;
     }
+  }
+  .item-locate {
+    flex: none;
+    align-self: flex-start;
+    border: none;
+    background: none;
+    padding: 0 2px;
+    font-size: 0.75rem;
+    line-height: 1.35;
+    cursor: pointer;
+    opacity: 0.55;
+  }
+  .item-locate:hover,
+  .item-locate.on {
+    opacity: 1;
   }
   .item-place {
     display: block;

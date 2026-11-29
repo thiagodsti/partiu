@@ -71,7 +71,7 @@
   function emptyForm(): FormState {
     return {
       kind: 'hotel',
-      place: { name: '', address: '', lat: null, lon: null, country_code: null },
+      place: { name: '', address: '', local_address: '', lat: null, lon: null, country_code: null },
       check_in_datetime: '',
       check_out_datetime: '',
       booking_reference: '',
@@ -89,6 +89,7 @@
       place: {
         name: s.place.name,
         address: s.place.address ?? '',
+        local_address: s.place.local_address ?? '',
         lat: s.place.lat,
         lon: s.place.lon,
         country_code: s.place.country_code,
@@ -119,6 +120,9 @@
     form.place = {
       name: p.name,
       address: p.address ?? (p.lat === null ? form.place.address : ''),
+      // Typed by the traveller or kept from the booking; picking a place on
+      // the map does not know it.
+      local_address: form.place.local_address,
       lat: p.lat,
       lon: p.lon,
       country_code: p.country_code,
@@ -260,6 +264,8 @@
       place: {
         name: form.place.name.trim(),
         address: (form.place.address ?? '').trim() || null,
+        // "" (not null) when emptied: that is what clears it on the server.
+        local_address: (form.place.local_address ?? '').trim(),
         lat: form.place.lat,
         lon: form.place.lon,
         country_code: form.place.country_code,
@@ -357,6 +363,15 @@
         <input class="form-input" type="text" bind:value={form.place.address}
                placeholder={$t('stays.address_placeholder')} />
         <span class="stay-hint">{$t('stays.address_hint')}</span>
+      </label>
+    </div>
+
+    <div class="stay-form-row">
+      <label class="stay-field stay-field-wide">
+        <span class="stay-label">{$t('stays.local_address')}</span>
+        <input class="form-input" type="text" bind:value={form.place.local_address}
+               placeholder={$t('stays.local_address_placeholder')} data-testid="stay-local-address" />
+        <span class="stay-hint">{$t('stays.local_address_hint')}</span>
       </label>
     </div>
 

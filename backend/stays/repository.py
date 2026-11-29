@@ -10,7 +10,8 @@ from .domain import Stay
 from .mappers import row_to_stay
 
 _STAY_SELECT = """
-    SELECT s.id, s.trip_id, s.kind, s.name, s.address, s.lat, s.lon, s.timezone, s.country,
+    SELECT s.id, s.trip_id, s.kind, s.name, s.address, s.local_address, s.lat, s.lon,
+           s.timezone, s.country,
            s.check_in_datetime, s.check_in_date,
            s.check_out_datetime, s.check_out_date,
            s.booking_reference, s.confirmation, s.contact, s.room_type, s.guests,
@@ -26,6 +27,7 @@ _UPDATABLE: dict[str, str] = {
     "kind": "kind",
     "name": "name",
     "address": "address",
+    "local_address": "local_address",
     "lat": "lat",
     "lon": "lon",
     "timezone": "timezone",
@@ -67,12 +69,12 @@ class StayRepository:
             conn.execute(
                 """
                 INSERT INTO trip_stays (
-                    id, trip_id, kind, name, address, lat, lon, timezone, country,
+                    id, trip_id, kind, name, address, local_address, lat, lon, timezone, country,
                     check_in_datetime, check_in_date,
                     check_out_datetime, check_out_date,
                     booking_reference, confirmation, contact, room_type, guests,
                     notes, created_by, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     stay_id,
@@ -80,6 +82,7 @@ class StayRepository:
                     values["kind"],
                     values["name"],
                     values.get("address"),
+                    values.get("local_address"),
                     values.get("lat"),
                     values.get("lon"),
                     values.get("timezone"),
@@ -114,6 +117,19 @@ class StayRepository:
                 f"UPDATE trip_stays SET {', '.join(assignments)} WHERE id = ? AND trip_id = ?",
                 params,
             )
+
+    def fill_local_address(self, stay_id: str, trip_id: str, value: str) -> bool:
+        """Set ``local_address`` only while it is still empty, checked in the
+        same statement, so an address typed by hand between a read and this
+        write is never overwritten. True when a row changed."""
+        with db_write() as conn:
+            cur = conn.execute(
+                "UPDATE trip_stays SET local_address = ?, updated_at = ?"
+                " WHERE id = ? AND trip_id = ?"
+                " AND (local_address IS NULL OR local_address = '')",
+                (value, now_iso(), stay_id, trip_id),
+            )
+            return cur.rowcount > 0
 
     def delete(self, stay_id: str, trip_id: str) -> None:
         with db_write() as conn:
