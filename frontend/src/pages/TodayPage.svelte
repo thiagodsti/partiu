@@ -121,9 +121,9 @@
       watchTrip(id, 'today', {
         onViewers: (v) => (viewers = v),
         onChange: () => load(true),
-        onOpen: () => {
-          if (!loading) load(true);
-        },
+        // Whatever the first load read may predate the subscription; its
+        // `loadSeq` drops whichever answer is older.
+        onOpen: () => load(true),
       }),
     );
   });

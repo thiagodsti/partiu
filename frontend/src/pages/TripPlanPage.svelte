@@ -125,6 +125,8 @@
       error = (err as Error).message;
     } finally {
       loading = false;
+      // A re-read owed while this load was out (the stream opened meanwhile).
+      retryHeldChange();
     }
   }
   load();
@@ -1154,6 +1156,10 @@
   // never lands on a half-typed title or a save still on its way.
   let viewers = $state<TripViewer[]>([]);
   let changedBy = $state<{ by: string | null } | null>(null);
+  /** A re-read owed without anyone to name (the stream's first open), held
+   * silently until the page is idle. */
+  let catchUp = false;
+  let refreshSeq = 0;
   let pageEl = $state<HTMLElement | null>(null);
 
   function busy(): boolean {
@@ -1166,8 +1172,10 @@
    * and not saved yet. */
   async function refreshFromOthers() {
     const writesBefore = writesStarted;
+    const seq = ++refreshSeq;
     try {
-      const [segs, sts, plan, dn] = await Promise.all([
+      const [tr, segs, sts, plan, dn] = await Promise.all([
+        tripsApi.get(params.id),
         segmentsApi.list(params.id),
         staysApi.list(params.id),
         plannerApi.get(params.id),
@@ -1175,12 +1183,15 @@
       ]);
       // Something was saved or started being edited while this was read: the
       // answer may predate it. Keep the banner and read again once idle.
+      // A newer re-read was started meanwhile: its answer wins.
+      if (seq !== refreshSeq) return;
       if (writesStarted !== writesBefore || busy()) {
-        changedBy ??= { by: null };
+        catchUp = true;
         retryHeldChange();
         return;
       }
       const dirty = new Set(unsavedNotes);
+      trip = tr;
       segments = segs;
       stays = sts;
       stops = plan.stops;
@@ -1195,9 +1206,10 @@
       legacyItems = Object.fromEntries(parsed.map(([d, c]) => [d, c.items]));
       notesUnavailable = false;
       changedBy = null;
+      catchUp = false;
     } catch {
-      // Keep the banner: the button tries again.
-      changedBy ??= { by: null };
+      // Keep the banner (or the silent catch-up): it is tried again.
+      if (seq === refreshSeq && !changedBy) catchUp = true;
     }
   }
 
@@ -1209,19 +1221,14 @@
   /** Pull in a held-back change once nothing here is in progress; while
    * something is, the save settling (`track`) or focus leaving calls again. */
   function retryHeldChange() {
-    if (!changedBy) return;
+    if (!changedBy && !catchUp) return;
     setTimeout(() => {
-      if (changedBy && !busy()) refreshFromOthers();
+      if ((changedBy || catchUp) && !loading && !busy()) refreshFromOthers();
     }, 0);
   }
 
-  function onFocusOut() {
-    if (!changedBy) return;
-    // After focus has moved on, so activeElement is the new one.
-    setTimeout(() => {
-      if (changedBy && !busy()) refreshFromOthers();
-    }, 0);
-  }
+  // After focus has moved on, so activeElement is the new one.
+  const onFocusOut = retryHeldChange;
 
   $effect(() => {
     const id = params.id;
@@ -1232,7 +1239,8 @@
         // Loaded before the stream opened: re-read once, in case of a write
         // in between.
         onOpen: () => {
-          if (!loading && trip && !busy()) refreshFromOthers();
+          catchUp = true;
+          retryHeldChange();
         },
       }),
     );
