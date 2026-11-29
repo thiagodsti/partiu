@@ -214,4 +214,14 @@ describe('today', () => {
     expect(addressLang('臺北市信義區', 'TW')).toBe('zh-Hant');
     expect(addressLang('Rua Garrett 120', 'PT')).toBeUndefined();
   });
+
+  it('a stay with no timezone shows the time that was typed, wherever the device is', () => {
+    // Stored as given with a UTC tag, because nothing said where it was.
+    const unzoned = stay({
+      place: { name: 'Typed', address: null, lat: null, lon: null, timezone: null, country_code: null },
+      check_in_datetime: '2026-11-27T15:00:00+00:00',
+    });
+    const [e] = eventsOn('2026-11-27', { tripId: 't1', flights: [], segments: [], stays: [unzoned], rentals: [], items: [] });
+    expect(e.time).toBe('15:00');
+  });
 });

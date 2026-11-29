@@ -25,7 +25,9 @@ class StayPlaceInputDTO(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     address: str | None = Field(default=None, max_length=300)
     # The address in the local script, for showing a taxi driver.
-    local_address: str | None = Field(default=None, max_length=300)
+    local_address: str | None = Field(
+        default=None, max_length=300
+    )  # = stays_import.LOCAL_ADDRESS_MAX
     lat: float | None = Field(default=None, ge=-90, le=90)
     lon: float | None = Field(default=None, ge=-180, le=180)
     # ISO-3166-1 alpha-2, straight from the geocoder result the user picked.

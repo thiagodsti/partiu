@@ -801,3 +801,15 @@ class TestLocalAddressFromTripCom:
             "SELECT local_address FROM trip_stays WHERE id = ?", (stay_id,)
         ).fetchone()
         assert row["local_address"] == "甲"
+
+    def test_an_imported_address_fits_the_stay_form(self):
+        """Longer than the form accepts, a stay could not be edited without
+        shortening it first; the import keeps what the form can save back."""
+        from backend.stays.dto import StayPlaceInputDTO
+        from backend.sync.stays_import import LOCAL_ADDRESS_MAX, _local_address
+
+        kept = _local_address({"local_address": "路" * 400})
+        assert kept is not None
+        assert len(kept) == LOCAL_ADDRESS_MAX
+        StayPlaceInputDTO(name="H", local_address=kept)
+        assert _local_address({"local_address": "  "}) is None

@@ -78,7 +78,7 @@ test('an ongoing trip opens on its day, with tonight\'s stay and tomorrow', asyn
   }
 });
 
-test('the trip page offers Today only while the trip is on', async ({ page }) => {
+test('the trip page offers Today only while the trip is on, and Today follows the id', async ({ page }) => {
   await signInPage(page, USER, PASS);
   const tripId = await tripAroundToday(page);
   const past = await page.request.post('/api/trips', {
@@ -94,6 +94,12 @@ test('the trip page offers Today only while the trip is on', async ({ page }) =>
     await page.goto(`/#/trips/${pastId}`);
     await expect(page.getByRole('heading', { name: 'E2E past' })).toBeVisible({ timeout: 15000 });
     await expect(page.getByTestId('open-today')).toHaveCount(0);
+
+    // Today itself does re-read when only the trip id in the hash changes.
+    await page.goto(`/#/trips/${tripId}/today`);
+    await expect(page.locator('.today-trip')).toHaveText('E2E today', { timeout: 15000 });
+    await page.evaluate((id) => (location.hash = `#/trips/${id}/today`), pastId);
+    await expect(page.locator('.today-trip')).toHaveText('E2E past', { timeout: 15000 });
   } finally {
     await page.request.delete(`/api/trips/${tripId}`);
     await page.request.delete(`/api/trips/${pastId}`);

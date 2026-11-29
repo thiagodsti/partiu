@@ -10,7 +10,7 @@
    *
    * `?date=YYYY-MM-DD` shows another day of the trip, for checking ahead.
    */
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { querystring } from 'svelte-spa-router';
   import { tripsApi, segmentsApi, staysApi, carRentalsApi, plannerApi, dayNotesApi } from '../api/client';
   import type { Trip, TripSegment, TripStay, TripCarRental, PlanItem, PlanStop } from '../api/types';
@@ -57,7 +57,13 @@
   const tick = setInterval(() => (now = new Date()), 30_000);
   onDestroy(() => clearInterval(tick));
 
+  /** Bumped per load, so a slow answer for a trip no longer shown is dropped. */
+  let loadSeq = 0;
+
   async function load() {
+    const seq = ++loadSeq;
+    const id = params.id;
+    const current = () => seq === loadSeq;
     loading = true;
     error = null;
     partial = false;
@@ -65,18 +71,19 @@
     // empty for the page, and `partial` says so with a retry.
     const soft = <T,>(p: Promise<T>, empty: T): Promise<T> =>
       p.catch(() => {
-        partial = true;
+        if (current()) partial = true;
         return empty;
       });
     try {
       const [tr, segs, sts, rts, plan, dn] = await Promise.all([
-        tripsApi.get(params.id),
-        soft(segmentsApi.list(params.id), [] as TripSegment[]),
-        soft(staysApi.list(params.id), [] as TripStay[]),
-        soft(carRentalsApi.list(params.id), [] as TripCarRental[]),
-        soft(plannerApi.get(params.id), null),
-        soft(dayNotesApi.list(params.id), []),
+        tripsApi.get(id),
+        soft(segmentsApi.list(id), [] as TripSegment[]),
+        soft(staysApi.list(id), [] as TripStay[]),
+        soft(carRentalsApi.list(id), [] as TripCarRental[]),
+        soft(plannerApi.get(id), null),
+        soft(dayNotesApi.list(id), []),
       ]);
+      if (!current()) return;
       trip = tr;
       segments = segs;
       stays = sts;
@@ -85,12 +92,17 @@
       stops = plan?.stops ?? [];
       notes = Object.fromEntries(dn.map((r) => [r.date, parseDayNote(r.content).note]));
     } catch (err) {
-      error = (err as Error).message;
+      if (current()) error = (err as Error).message;
     } finally {
-      loading = false;
+      if (current()) loading = false;
     }
   }
-  load();
+  // Again whenever the id changes: the router keeps this page mounted when
+  // only the hash's trip id does.
+  $effect(() => {
+    void params.id;
+    untrack(load);
+  });
 
   function addDays(iso: string, n: number): string {
     const [y, m, d] = iso.split('-').map(Number);

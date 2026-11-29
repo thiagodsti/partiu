@@ -129,6 +129,13 @@ export interface DayLabels {
   seat: string;
 }
 
+/** The zone a booking's instants are read in. A place with no timezone (typed
+ * by hand, no pin) was stored with its wall clock tagged UTC, so reading it in
+ * UTC gives back the time that was entered; the device's zone would shift it. */
+function bookingZone(tz: string | null | undefined): string {
+  return tz || 'UTC';
+}
+
 interface DayData {
   tripId: string;
   flights: Flight[];
@@ -149,25 +156,25 @@ export function eventsOn(date: string, data: DayData): TodayEvent[] {
     if (isFlightCancelled(f) || !f.departure_datetime) continue;
     const dep = new Date(f.departure_datetime);
     const arr = f.arrival_datetime ? new Date(f.arrival_datetime) : null;
-    if (dateKeyIn(dep, f.departure_timezone) === date) {
+    if (dateKeyIn(dep, bookingZone(f.departure_timezone)) === date) {
       out.push({
         key: `f-${f.id}`,
         kind: 'flight',
         at: dep,
-        time: timeIn(dep, f.departure_timezone),
+        time: timeIn(dep, bookingZone(f.departure_timezone)),
         title: `✈️ ${f.flight_number} ${f.departure_airport} → ${f.arrival_airport}`,
         detail: [f.departure_terminal && `T${f.departure_terminal}`, f.departure_gate && `${labels.gate} ${f.departure_gate}`, f.seat && `${labels.seat} ${f.seat}`]
           .filter(Boolean)
           .join(' · ') || undefined,
         href: `#/trips/${data.tripId}/flights/${f.id}`,
       });
-    } else if (arr && dateKeyIn(arr, f.arrival_timezone) === date) {
+    } else if (arr && dateKeyIn(arr, bookingZone(f.arrival_timezone)) === date) {
       // An overnight flight lands today: the arrival is today's event.
       out.push({
         key: `fa-${f.id}`,
         kind: 'flight',
         at: arr,
-        time: timeIn(arr, f.arrival_timezone),
+        time: timeIn(arr, bookingZone(f.arrival_timezone)),
         title: `✈️ ${f.flight_number} → ${f.arrival_airport}`,
         href: `#/trips/${data.tripId}/flights/${f.id}`,
       });
@@ -176,12 +183,12 @@ export function eventsOn(date: string, data: DayData): TodayEvent[] {
 
   for (const s of data.segments) {
     const dep = new Date(s.departure_datetime);
-    if (dateKeyIn(dep, s.departure.timezone) !== date) continue;
+    if (dateKeyIn(dep, bookingZone(s.departure.timezone)) !== date) continue;
     out.push({
       key: `s-${s.id}`,
       kind: 'segment',
       at: dep,
-      time: timeIn(dep, s.departure.timezone),
+      time: timeIn(dep, bookingZone(s.departure.timezone)),
       title: `${SEGMENT_ICON[s.type] ?? '→'} ${s.departure.name} → ${s.arrival.name}`,
       detail: [s.operator, s.number, s.seat].filter(Boolean).join(' · ') || undefined,
     });
@@ -190,22 +197,22 @@ export function eventsOn(date: string, data: DayData): TodayEvent[] {
   for (const st of data.stays) {
     if (st.check_in_date === date) {
       const at = new Date(st.check_in_datetime);
-      out.push({ key: `ci-${st.id}`, kind: 'check_in', at, time: timeIn(at, st.place.timezone), title: `🛏 ${st.place.name}`, detail: st.place.address ?? undefined });
+      out.push({ key: `ci-${st.id}`, kind: 'check_in', at, time: timeIn(at, bookingZone(st.place.timezone)), title: `🛏 ${st.place.name}`, detail: st.place.address ?? undefined });
     }
     if (st.check_out_date === date) {
       const at = new Date(st.check_out_datetime);
-      out.push({ key: `co-${st.id}`, kind: 'check_out', at, time: timeIn(at, st.place.timezone), title: `🧳 ${st.place.name}` });
+      out.push({ key: `co-${st.id}`, kind: 'check_out', at, time: timeIn(at, bookingZone(st.place.timezone)), title: `🧳 ${st.place.name}` });
     }
   }
 
   for (const r of data.rentals) {
     if (r.pickup_date === date) {
       const at = new Date(r.pickup_datetime);
-      out.push({ key: `rp-${r.id}`, kind: 'pickup', at, time: timeIn(at, r.pickup.timezone), title: `🚙 ${r.vendor}`, detail: r.pickup.name });
+      out.push({ key: `rp-${r.id}`, kind: 'pickup', at, time: timeIn(at, bookingZone(r.pickup.timezone)), title: `🚙 ${r.vendor}`, detail: r.pickup.name });
     }
     if (r.dropoff_date === date) {
       const at = new Date(r.dropoff_datetime);
-      out.push({ key: `rd-${r.id}`, kind: 'dropoff', at, time: timeIn(at, r.dropoff.timezone), title: `🚙 ${r.vendor}`, detail: r.dropoff.name });
+      out.push({ key: `rd-${r.id}`, kind: 'dropoff', at, time: timeIn(at, bookingZone(r.dropoff.timezone)), title: `🚙 ${r.vendor}`, detail: r.dropoff.name });
     }
   }
 

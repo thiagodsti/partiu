@@ -299,6 +299,16 @@ def _geocode(stay: dict) -> tuple[float | None, float | None, str | None]:
     return geocode_stay(stay)
 
 
+# The stay form's limit (``StayPlaceInputDTO.local_address``): an imported
+# address longer than that could not be saved back by an unrelated edit.
+LOCAL_ADDRESS_MAX = 300
+
+
+def _local_address(stay: dict) -> str | None:
+    value = (stay.get("local_address") or "").strip()
+    return value[:LOCAL_ADDRESS_MAX] or None
+
+
 def _place_existing(user_id: int, existing, stay: dict) -> None:
     """Fill in what an already-imported stay never got: its pin, and its
     address in the local script.
@@ -318,12 +328,11 @@ def _place_existing(user_id: int, existing, stay: dict) -> None:
     stored = repository.get(existing["id"], existing["trip_id"])
     if stored is None:
         return
+    local = _local_address(stay)
     if (
         not stored.place.local_address
-        and stay.get("local_address")
-        and repository.fill_local_address(
-            existing["id"], existing["trip_id"], stay["local_address"]
-        )
+        and local
+        and repository.fill_local_address(existing["id"], existing["trip_id"], local)
     ):
         logger.info("User %d: kept the local address of '%s'", user_id, stored.place.name[:40])
     if stored.place.lat is not None:
@@ -398,7 +407,7 @@ def import_lodging_from_email(email_msg, user_id: int) -> list[str]:
                     "place": {
                         "name": stay["name"],
                         "address": stay.get("address"),
-                        "local_address": stay.get("local_address"),
+                        "local_address": _local_address(stay),
                         "lat": lat,
                         "lon": lon,
                         # The platform's own country wins over the geocoder's:
