@@ -173,4 +173,11 @@ describe('PlanTripAiPage', () => {
     await fireEvent.click(r.getByTestId('ai-trip-undo'));
     await waitFor(() => expect(r.getAllByTestId('ai-trip-stop')).toHaveLength(2));
   });
+
+  it('each city says its country, in the reader\'s language', async () => {
+    const r = render(PlanTripAiPage);
+    await fillAndAsk(r);
+    const countries = [...r.container.querySelectorAll('.stop-dates .country')].map((e) => e.textContent);
+    expect(countries).toEqual(['Portugal', 'Portugal']);
+  });
 });

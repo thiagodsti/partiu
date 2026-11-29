@@ -149,6 +149,10 @@ class DraftStopDTO(BaseModel):
     nights: int = Field(ge=1, le=60)
     why: str = Field(default="", max_length=300)
     ideas: list[DraftIdeaDTO] = Field(default_factory=list, max_length=12)
+    # Found on the map when the draft was proposed (own Photon only); reused
+    # on create instead of looking the city up again.
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lon: float | None = Field(default=None, ge=-180, le=180)
 
 
 class TripDraftDTO(BaseModel):
@@ -189,8 +193,11 @@ class DestinationsRequestDTO(BaseModel):
 
 class DestinationOptionDTO(BaseModel):
     where: str
+    city: str
     country_code: str | None
     why: str
+    lat: float | None = None
+    lon: float | None = None
 
 
 class DestinationsDTO(BaseModel):

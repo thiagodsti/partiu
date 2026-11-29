@@ -16,6 +16,9 @@
   import { t, locale } from '../lib/i18n';
   import { ideaDate, stopSpans, totalNights } from '../lib/tripDraft';
   import { INTERESTS, PACES } from '../lib/interests';
+  import { countryName } from '../lib/countries';
+  import { PLAN_COLORS } from '../lib/planColors';
+  import PlanMap, { type MapCity, type MapLine, type MapPoint } from '../components/PlanMap.svelte';
 
   const ERRORS: Record<string, string> = {
     daily_limit: 'suggest.error_daily_limit',
@@ -64,6 +67,42 @@
   );
   const spans = $derived(draft && start ? stopSpans(start, draft.stops) : []);
   const nightsNow = $derived(draft ? totalNights(draft.stops) : 0);
+
+  const colorOf = (i: number) => PLAN_COLORS[i % PLAN_COLORS.length];
+  const placed = (p: { lat?: number | null; lon?: number | null }): p is { lat: number; lon: number } =>
+    p.lat != null && p.lon != null;
+
+  /** The route on the map: each city numbered in order with its nights, and
+   * the line between consecutive ones. Only cities the server placed (its own
+   * Photon); with none the map is not shown. */
+  const routeCities = $derived<MapCity[]>(
+    (draft?.stops ?? []).flatMap((s, i) =>
+      placed(s) ? [{ name: s.city, lat: s.lat, lon: s.lon, color: colorOf(i), order: i + 1, nights: s.nights }] : [],
+    ),
+  );
+  const routeLines = $derived.by<MapLine[]>(() => {
+    const stops = draft?.stops ?? [];
+    const out: MapLine[] = [];
+    for (let i = 1; i < stops.length; i++) {
+      const a = stops[i - 1];
+      const b = stops[i];
+      if (placed(a) && placed(b)) {
+        out.push({ id: `leg-${i}`, from: [a.lat, a.lon], to: [b.lat, b.lon], color: colorOf(i - 1) });
+      }
+    }
+    return out;
+  });
+  const routeFocus = $derived<[number, number][]>(routeCities.map((c) => [c.lat, c.lon]));
+
+  /** The destination options as numbered pins, to compare where they are. */
+  const optionPoints = $derived<MapPoint[]>(
+    options.flatMap((o, i) =>
+      placed(o)
+        ? [{ id: `option-${i}`, kind: 'item' as const, title: o.where, lat: o.lat, lon: o.lon, active: true, color: colorOf(i), label: String(i + 1) }]
+        : [],
+    ),
+  );
+  const optionFocus = $derived<[number, number][]>(optionPoints.map((p) => [p.lat, p.lon]));
 
   function toggleInterest(key: SuggestInterest) {
     const next = new Set(picked);
@@ -344,10 +383,11 @@
       <section class="options" aria-labelledby="options-title" data-testid="ai-trip-options">
         <h2 id="options-title">{$t('ai_trip.options_title')}</h2>
         <ul>
-          {#each options as o (o.where)}
+          {#each options as o, oi (o.where)}
             <li class="option" data-testid="ai-trip-option">
               <div>
-                <strong>{o.where}</strong>
+                <strong><span class="option-n" style="--n-color:{colorOf(oi)}">{oi + 1}</span> {o.where}</strong>
+                {#if countryName(o.country_code, $locale)}<span class="country">{countryName(o.country_code, $locale)}</span>{/if}
                 {#if o.why}<p>{o.why}</p>{/if}
               </div>
               <button type="button" class="btn btn-primary btn-sm" onclick={() => choose(o)} disabled={asking}>
@@ -356,6 +396,11 @@
             </li>
           {/each}
         </ul>
+        {#if optionPoints.length}
+          <div class="draft-map" data-testid="ai-trip-options-map">
+            <PlanMap compact cities={[]} points={optionPoints} lines={[]} focus={optionFocus} pointZoom={6} />
+          </div>
+        {/if}
         <button type="button" class="btn btn-secondary btn-sm" onclick={() => askDestinations(true)} disabled={asking} data-testid="ai-trip-more-options">
           {$t('ai_trip.more_options')}
         </button>
@@ -383,7 +428,9 @@
               <header class="stop-head">
                 <div>
                   <h3>{stop.city}</h3>
-                  <span class="stop-dates">{shortDate(spans[si].from)} → {shortDate(spans[si].to)}</span>
+                  <span class="stop-dates">
+                    {#if countryName(stop.country_code, $locale)}<span class="country">{countryName(stop.country_code, $locale)}</span>{' · '}{/if}{shortDate(spans[si].from)} → {shortDate(spans[si].to)}
+                  </span>
                 </div>
                 <label class="stop-nights">
                   <input
@@ -424,6 +471,12 @@
         </ol>
         </fieldset>
 
+        {#if routeCities.length}
+          <div class="draft-map" data-testid="ai-trip-route-map">
+            <PlanMap compact cities={routeCities} points={[]} lines={routeLines} focus={routeFocus} />
+          </div>
+        {/if}
+
         <form class="refine" onsubmit={refine}>
           <label class="form-field">
             <span class="form-label">{$t('ai_trip.change')}</span>
@@ -460,8 +513,16 @@
 </div>
 
 <style>
+  /* One column for the form, the options and the draft: the shared form
+   * style caps at 560px, which left the draft wider than the form above it. */
   .ai-trip-page {
     max-width: 760px;
+    margin: 0 auto;
+  }
+  .ai-trip-page :global(.page-form) {
+    max-width: none;
+    padding-left: 0;
+    padding-right: 0;
   }
   .chips {
     display: flex;
@@ -595,6 +656,30 @@
     margin: 0;
     font-family: var(--font-display);
     font-size: 1.15rem;
+  }
+  .draft-map {
+    width: 100%;
+    border-radius: var(--radius-md, 8px);
+    overflow: hidden;
+    border: 1px solid var(--border);
+  }
+  .country {
+    color: var(--text-secondary);
+  }
+  .option .country {
+    display: block;
+    font-size: 0.85rem;
+  }
+  .option-n {
+    display: inline-grid;
+    place-items: center;
+    width: 1.4rem;
+    height: 1.4rem;
+    border-radius: 50%;
+    background: var(--n-color);
+    color: #1b1b1b;
+    font-size: 0.75rem;
+    margin-right: 4px;
   }
   .stop-dates {
     font-size: 0.8rem;

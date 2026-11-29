@@ -277,23 +277,25 @@ class TestNightsAddUp:
         assert [s["nights"] for s in _checked(self._stops(0, 3), 4)["stops"]] == [1, 3]
 
 
+DRAFT_STOPS: list[dict] = [
+    {
+        "city": "Lisbon",
+        "country_code": "PT",
+        "nights": 3,
+        "why": "Start by the river",
+        "ideas": [
+            {"title": "Torre de Belém", "why": "Icon", "day": 1},
+            {"title": "Tasca do Chico", "why": "Fado", "day": 3},
+        ],
+    },
+    {"city": "Porto", "country_code": "PT", "nights": 2, "why": "Wine", "ideas": []},
+]
+
 DRAFT = {
     "name": "Portugal slowly",
     "summary": "",
     "start_date": "2027-05-10",
-    "stops": [
-        {
-            "city": "Lisbon",
-            "country_code": "PT",
-            "nights": 3,
-            "why": "Start by the river",
-            "ideas": [
-                {"title": "Torre de Belém", "why": "Icon", "day": 1},
-                {"title": "Tasca do Chico", "why": "Fado", "day": 3},
-            ],
-        },
-        {"city": "Porto", "country_code": "PT", "nights": 2, "why": "Wine", "ideas": []},
-    ],
+    "stops": DRAFT_STOPS,
 }
 
 
@@ -425,3 +427,47 @@ class TestDestinations:
         )
         r = auth_client.post("/api/suggestions/trip-draft/destinations", json=self.BODY)
         assert r.status_code == 429
+
+
+class TestPositionsForTheMap:
+    def test_on_an_own_photon_the_draft_carries_positions(self, auth_client, ai_on):
+        _, search = ai_on
+        with patch("backend.suggestions.trip_draft.photon.is_self_hosted", return_value=True):
+            stops = auth_client.post("/api/suggestions/trip-draft", json=REQUEST).json()["stops"]
+        assert [(s["city"], s["lat"]) for s in stops] == [("Lisbon", 38.72), ("Porto", 41.15)]
+        assert search.call_count == 2
+
+    def test_on_the_public_photon_there_is_no_lookup(self, auth_client, ai_on):
+        _, search = ai_on
+        stops = auth_client.post("/api/suggestions/trip-draft", json=REQUEST).json()["stops"]
+        assert all(s["lat"] is None for s in stops)
+        search.assert_not_called()
+
+    def test_create_reuses_a_position_the_draft_carries(self, auth_client, ai_on):
+        _, search = ai_on
+        lisbon, porto = DRAFT_STOPS
+        draft = {**DRAFT, "stops": [{**lisbon, "lat": 38.7, "lon": -9.1}, porto]}
+        trip_id = auth_client.post("/api/suggestions/trip-draft/create", json=draft).json()[
+            "trip_id"
+        ]
+        # Only Porto, which had none, was looked up.
+        assert [c.args[0] for c in search.call_args_list] == ["Porto"]
+        stops = auth_client.get(f"/api/trips/{trip_id}/plan").json()["stops"]
+        assert [(s["name"], s["lat"]) for s in stops] == [("Lisbon", 38.7), ("Porto", 41.15)]
+
+    def test_destination_options_get_a_pin_from_their_city(self, auth_client, ai_on):
+        ask, _ = ai_on
+        ask.return_value = {
+            "options": [
+                {"where": "Lisbon and Sintra", "city": "Lisbon", "country_code": "PT", "why": "x"},
+                {"where": "Atlantis", "city": "Atlantis", "country_code": "GR", "why": "y"},
+            ]
+        }
+        with patch("backend.suggestions.trip_draft.photon.is_self_hosted", return_value=True):
+            options = auth_client.post(
+                "/api/suggestions/trip-draft/destinations", json=TestDestinations.BODY
+            ).json()["options"]
+        assert [(o["where"], o["city"], o["lat"]) for o in options] == [
+            ("Lisbon and Sintra", "Lisbon", 38.72),
+            ("Atlantis", "Atlantis", None),
+        ]

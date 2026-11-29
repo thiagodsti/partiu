@@ -164,10 +164,11 @@ _DESTINATIONS_SCHEMA = {
                 "type": "object",
                 "properties": {
                     "where": {"type": "string"},
+                    "city": {"type": "string"},
                     "country_code": {"type": "string"},
                     "why": {"type": "string"},
                 },
-                "required": ["where", "country_code", "why"],
+                "required": ["where", "city", "country_code", "why"],
                 "additionalProperties": False,
             },
         }
@@ -192,8 +193,8 @@ long-haul included; only leave out a place whose journey would eat a large part
 of the nights given (a day of flying each way for three nights). A destination is a city, a
 region or a short combination ("Lisbon and the Algarve"), never a whole
 continent. Do not offer anything in "exclude". "where" is the destination as a
-traveller would type it, "country_code" the ISO 3166-1 alpha-2 code of its
-(main) country, and "why" one or two short sentences, in the requested
+traveller would type it, "city" the one city or town that best stands for it
+on a map, "country_code" the ISO 3166-1 alpha-2 code of its (main) country, and "why" one or two short sentences, in the requested
 language, on why it fits now. Never state prices or opening hours as facts."""
 
 
@@ -255,6 +256,7 @@ def destinations(
         options.append(
             {
                 "where": where,
+                "city": _clip(str(raw.get("city") or ""), 120) or where,
                 "country_code": country if len(country) == 2 and country.isalpha() else None,
                 "why": _clip(str(raw.get("why") or ""), 400),
             }
@@ -263,6 +265,12 @@ def destinations(
             break
     if not options:
         raise AiBadAnswerError("No destinations came back")
+    # Pins for the page's map, on the operator's own Photon only (see _placed).
+    lookups = [{"city": o["city"], "country_code": o["country_code"]} for o in options]
+    places = _locate_cities(lookups) if photon.is_self_hosted() else [None] * len(options)
+    for option, place in zip(options, places, strict=True):
+        option["lat"] = place["lat"] if place else None
+        option["lon"] = place["lon"] if place else None
     return options
 
 
@@ -312,7 +320,7 @@ def propose(
         user=json.dumps(request, ensure_ascii=False),
         schema=_SCHEMA,
     )
-    return _usable(_checked(answer, nights))
+    return _placed(_usable(_checked(answer, nights)))
 
 
 def refine(
@@ -357,7 +365,7 @@ def refine(
         user=json.dumps(request, ensure_ascii=False),
         schema=_SCHEMA,
     )
-    return _usable(_checked(answer, None))
+    return _placed(_usable(_checked(answer, None)))
 
 
 _MONTHS = (
@@ -407,6 +415,20 @@ def _for_model(draft: dict) -> dict:
             for s in (draft.get("stops") or [])[:MAX_STOPS]
         ],
     }
+
+
+def _placed(draft: dict) -> dict:
+    """Each stop's position, for the page's map — only on the operator's own
+    Photon: on komoot's public instance a lookup per stop per proposal is the
+    burst that got this house's address refused, so there the draft has no
+    map until it is created. The positions found are sent back on create and
+    reused there."""
+    stops = draft["stops"]
+    places = _locate_cities(stops) if photon.is_self_hosted() else [None] * len(stops)
+    for stop, place in zip(stops, places, strict=True):
+        stop["lat"] = place["lat"] if place else None
+        stop["lon"] = place["lon"] if place else None
+    return draft
 
 
 def _usable(draft: dict) -> dict:
@@ -530,7 +552,16 @@ def create(user_id: int, draft: dict) -> str:
 
     # Every lookup first — the map for each city, Wikipedia for each idea —
     # and only then a write, so a failure here leaves no half-made trip.
-    places = _locate_cities(stops)
+    # A position the draft already carries (found when it was proposed) is
+    # used as is; only the rest are looked up.
+    missing = [s for s in stops if s.get("lat") is None or s.get("lon") is None]
+    found = iter(_locate_cities(missing)) if missing else iter(())
+    places: list[dict | None] = [
+        next(found)
+        if s.get("lat") is None or s.get("lon") is None
+        else {"lat": s["lat"], "lon": s["lon"], "country_code": s.get("country_code")}
+        for s in stops
+    ]
     ideas_by_stop: list[list[dict]] = []
     for stop, place in zip(stops, places, strict=True):
         ideas: list[dict] = [

@@ -748,8 +748,13 @@ export interface TripDraftRequest {
 
 export interface DestinationOption {
   where: string;
+  /** The city that stands for it on a map. */
+  city: string;
   country_code: string | null;
   why: string;
+  /** Its pin, found on the server's own Photon; null otherwise. */
+  lat: number | null;
+  lon: number | null;
 }
 
 export interface DraftIdea {
@@ -767,6 +772,9 @@ export interface DraftStop {
   nights: number;
   why: string;
   ideas: DraftIdea[];
+  /** Found on the map when proposed (the server's own Photon only). */
+  lat?: number | null;
+  lon?: number | null;
 }
 
 export interface TripDraft {
