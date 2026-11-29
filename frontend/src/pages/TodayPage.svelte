@@ -28,6 +28,9 @@
     type TodayEvent,
   } from '../lib/today';
   import TopNav from '../components/TopNav.svelte';
+  import PresenceBadges from '../components/PresenceBadges.svelte';
+  import { watchTrip } from '../lib/presence';
+  import type { TripViewer } from '../api/client';
   import LoadingScreen from '../components/LoadingScreen.svelte';
   import EmptyState from '../components/EmptyState.svelte';
 
@@ -60,11 +63,13 @@
   /** Bumped per load, so a slow answer for a trip no longer shown is dropped. */
   let loadSeq = 0;
 
-  async function load() {
+  /** `quiet`: someone else changed the trip — re-read without the loading
+   * screen, so the page does not blink under the reader. */
+  async function load(quiet = false) {
     const seq = ++loadSeq;
     const id = params.id;
     const current = () => seq === loadSeq;
-    loading = true;
+    if (!quiet) loading = true;
     error = null;
     partial = false;
     // Everything but the trip itself may fail on its own; it then counts as
@@ -105,6 +110,19 @@
       driverCard = false; // a card opened for the last trip is not this one's
       load();
     });
+  });
+
+  // Who else is on this trip. The page is read-only, so a change someone else
+  // made is simply read again.
+  let viewers = $state<TripViewer[]>([]);
+  $effect(() => {
+    const id = params.id;
+    return untrack(() =>
+      watchTrip(id, 'today', {
+        onViewers: (v) => (viewers = v),
+        onChange: () => load(true),
+      }),
+    );
   });
 
   function addDays(iso: string, n: number): string {
@@ -208,7 +226,9 @@
   }
 </script>
 
-<TopNav title={$t('today.title')} backHref="#/trips/{params.id}" />
+<TopNav title={$t('today.title')} backHref="#/trips/{params.id}">
+  {#snippet actions()}<PresenceBadges {viewers} />{/snippet}
+</TopNav>
 
 <div class="main-content today-page">
   {#if loading}
@@ -228,7 +248,7 @@
     {#if partial}
       <p class="today-partial" role="alert" data-testid="today-partial">
         ⚠️ {$t('today.partial')}
-        <button class="btn btn-secondary btn-sm" type="button" onclick={load}>{$t('today.retry')}</button>
+        <button class="btn btn-secondary btn-sm" type="button" onclick={() => load()}>{$t('today.retry')}</button>
       </p>
     {/if}
 

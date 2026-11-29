@@ -34,7 +34,11 @@
     ArrangeResponse,
     DayBusy,
   } from '../api/types';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
+  import type { TripViewer } from '../api/client';
+  import { watchTrip } from '../lib/presence';
+  import PresenceBadges from '../components/PresenceBadges.svelte';
+  import ChangedBanner from '../components/ChangedBanner.svelte';
   import PlaceInput from '../components/PlaceInput.svelte';
   import SuggestPanel from '../components/SuggestPanel.svelte';
   import TripStays from '../components/TripStays.svelte';
@@ -1134,6 +1138,71 @@
     if (!date || date !== focusDay || item.lat == null) return 0;
     return itemsOn(date).indexOf(item) + 1;
   }
+
+  // ---- Live: who else is planning, and their changes ------------------------
+  //
+  // Another person's change is pulled in on its own when nothing here is in
+  // the middle of something; otherwise it waits behind a banner (and is
+  // pulled in as soon as the field being typed in is left), so a re-read
+  // never lands on a half-typed title or a save still on its way.
+  let viewers = $state<TripViewer[]>([]);
+  let changedBy = $state<{ by: string | null } | null>(null);
+  let pageEl = $state<HTMLElement | null>(null);
+
+  function busy(): boolean {
+    if (pendingSaves.size || editing || stayFormOpen || legFormOpen || arranged || dragId || suggestFor) return true;
+    const el = document.activeElement as HTMLElement | null;
+    return !!el && !!pageEl?.contains(el) && (el.matches('input, textarea, select') || el.isContentEditable);
+  }
+
+  /** Re-read what someone else may have changed, keeping any note typed here
+   * and not saved yet. */
+  async function refreshFromOthers() {
+    try {
+      const [segs, sts, plan, dn] = await Promise.all([
+        segmentsApi.list(params.id),
+        staysApi.list(params.id),
+        plannerApi.get(params.id),
+        dayNotesApi.list(params.id),
+      ]);
+      const dirty = new Set(unsavedNotes);
+      segments = segs;
+      stays = sts;
+      stops = plan.stops;
+      items = plan.items;
+      tasks = plan.tasks;
+      const parsed = dn.map((n) => [n.date, parseDayNote(n.content)] as const);
+      const fresh = Object.fromEntries(parsed.map(([d, c]) => [d, c.note]));
+      const merged: Record<string, string> = { ...fresh };
+      for (const d of dirty) merged[d] = notes[d] ?? '';
+      notes = merged;
+      savedNotes = { ...fresh };
+      legacyItems = Object.fromEntries(parsed.map(([d, c]) => [d, c.items]));
+      notesUnavailable = false;
+      changedBy = null;
+    } catch {
+      // Keep the banner: the button tries again.
+      changedBy ??= { by: null };
+    }
+  }
+
+  function othersChanged(by: string | null) {
+    if (busy()) changedBy = { by };
+    else refreshFromOthers();
+  }
+
+  function onFocusOut() {
+    if (!changedBy) return;
+    // After focus has moved on, so activeElement is the new one.
+    setTimeout(() => {
+      if (changedBy && !busy()) refreshFromOthers();
+    }, 0);
+  }
+
+  $effect(() => {
+    const id = params.id;
+    return untrack(() => watchTrip(id, 'plan', { onViewers: (v) => (viewers = v), onChange: othersChanged }));
+  });
 </script>
 
 <!-- Esc closes whichever dialog is open, wherever focus happens to be: the
@@ -1146,7 +1215,7 @@
   }}
 />
 
-<div class="planner-page">
+<div class="planner-page" bind:this={pageEl} onfocusout={onFocusOut}>
   {#if loading}
     <p class="muted">{$t('planner.loading')}</p>
   {:else if error}
@@ -1163,6 +1232,7 @@
         {:else}
           <span class="autosave">✓ {$t('organizer.autosaved')}</span>
         {/if}
+        <PresenceBadges {viewers} />
         <button class="btn btn-primary btn-sm" data-testid="save-and-back" onclick={saveAndBack}>{$t('organizer.save_and_back')}</button>
       </div>
       <div class="stats">
@@ -1182,6 +1252,10 @@
         </button>
       </div>
     </header>
+
+    {#if changedBy}
+      <ChangedBanner by={changedBy.by} onrefresh={refreshFromOthers} />
+    {/if}
 
     <!-- Route -->
     <section class="route" aria-label={$t('organizer.route')}>

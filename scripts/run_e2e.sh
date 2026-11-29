@@ -50,6 +50,9 @@ export DB_PATH="${SCRATCH}/partiu.db" DISABLE_SCHEDULER=true DISABLE_RATE_LIMITS
 # manual test, against a local one only (AGENTS.md, "Manual tests").
 export PHOTON_URL="" OLLAMA_URL="" OLLAMA_MODEL=""
 export AI_SUGGESTIONS_PROVIDER="" AI_SUGGESTIONS_API_KEY="" AI_SUGGESTIONS_BASE_URL="" AI_SUGGESTIONS_MODEL=""
+# Presence heartbeats every 2 s instead of 15, so two-person specs do not
+# wait a quarter-minute per step (tests/live-planner.spec.ts).
+export PRESENCE_HEARTBEAT_SECONDS=2
 # KDE Itinerary's extractor is x86_64-only and ships in the Docker image, so the
 # suite runs against a stand-in that answers for one marked email only (see the
 # script, and tests/kitinerary-import.spec.ts).

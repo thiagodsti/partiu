@@ -1,5 +1,9 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
+  import type { TripViewer } from "../api/client";
+  import { watchTrip } from "../lib/presence";
+  import PresenceBadges from "../components/PresenceBadges.svelte";
+  import ChangedBanner from "../components/ChangedBanner.svelte";
   import { location } from "svelte-spa-router";
   import {
     tripsApi,
@@ -88,6 +92,20 @@
   }
 
   load();
+
+  // Who else is on this trip, and whether they changed it. This page's
+  // sections load apart, so a change is offered as a refresh, not pulled in.
+  let viewers = $state<TripViewer[]>([]);
+  let changedBy = $state<{ by: string | null } | null>(null);
+  $effect(() => {
+    const id = params.id;
+    return untrack(() =>
+      watchTrip(id, "trip", {
+        onViewers: (v) => (viewers = v),
+        onChange: (by) => (changedBy = { by }),
+      }),
+    );
+  });
 
   const fromHistory = $derived($location.startsWith("/history"));
   const backUrl = $derived(fromHistory ? "#/history" : "#/trips");
@@ -579,9 +597,14 @@
 <TopNav
   title={loading ? $t("trip.loading") : (trip?.name ?? "Error")}
   backHref={backUrl}
-/>
+>
+  {#snippet actions()}<PresenceBadges {viewers} />{/snippet}
+</TopNav>
 
 <div class="main-content trip-page">
+  {#if changedBy}
+    <ChangedBanner by={changedBy.by} onrefresh={() => window.location.reload()} />
+  {/if}
   {#if loading}
     <LoadingScreen message={$t("trip.loading")} />
   {:else if error}

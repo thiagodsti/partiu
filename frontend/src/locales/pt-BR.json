@@ -1009,5 +1009,13 @@
   "today.gate": "Portão",
   "today.seat": "Assento",
   "today.partial": "Parte da viagem não carregou, então pode faltar algo neste dia.",
-  "today.retry": "Tentar de novo"
+  "today.retry": "Tentar de novo",
+  "presence.here": "Também nesta viagem agora",
+  "presence.viewing": "{name} está {page}",
+  "presence.page_trip": "na página da viagem",
+  "presence.page_plan": "no planejador",
+  "presence.page_today": "na tela Hoje",
+  "presence.changed_by": "{name} mudou esta viagem.",
+  "presence.changed": "Outra pessoa mudou esta viagem.",
+  "presence.refresh": "Atualizar"
 }

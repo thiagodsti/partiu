@@ -35,6 +35,8 @@ from .middleware import FirstRunMiddleware
 from .notifications import routes as notifications_routes
 from .packing import routes as packing_routes
 from .planner import routes as planner_routes
+from .presence import routes as presence_routes
+from .presence.middleware import RevisionMiddleware
 from .routes import version as version_routes
 from .scheduler import start_scheduler, stop_scheduler
 from .segments import routes as segments_routes
@@ -160,6 +162,7 @@ app.add_middleware(
     allow_headers=["Content-Type"],
 )
 app.add_middleware(FirstRunMiddleware)  # type: ignore[arg-type]
+app.add_middleware(RevisionMiddleware)  # type: ignore[arg-type]
 
 # Include API routers
 # NOTE: sharing_routes MUST be registered BEFORE trips router to avoid
@@ -182,6 +185,7 @@ app.include_router(expenses_routes.router)
 app.include_router(guests_routes.router)
 app.include_router(packing_routes.router)
 app.include_router(planner_routes.router)
+app.include_router(presence_routes.router)
 app.include_router(suggestions_routes.router)
 app.include_router(segments_routes.router)
 app.include_router(stays_routes.router)

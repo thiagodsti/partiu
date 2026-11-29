@@ -430,6 +430,36 @@ export const dayNotesApi = {
     _request<{ ok: boolean }>('PATCH', `/api/trips/${tripId}/day-notes/${date}`, { content }),
 };
 
+export type PresencePage = 'trip' | 'plan' | 'today';
+
+export interface TripViewer {
+  user_id: number;
+  username: string;
+  page: PresencePage;
+}
+
+export interface TripPresence {
+  viewers: TripViewer[];
+  revision: number;
+  /** Someone else wrote after `since`; `changed_by` names the latest. */
+  changed_by_others: boolean;
+  changed_by: string | null;
+  heartbeat_seconds: number;
+}
+
+export const presenceApi = {
+  beat: (tripId: string, tab: string, page: PresencePage, since: number | null) =>
+    _request<TripPresence>('POST', `/api/trips/${tripId}/presence`, { tab, page, since }),
+  /** On leaving the page. `keepalive` lets it finish while the page unloads;
+   * a lost one only means the viewer lingers until their presence expires. */
+  leave: (tripId: string, tab: string) =>
+    fetch(`${BASE}/api/trips/${tripId}/presence?tab=${encodeURIComponent(tab)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+      keepalive: true,
+    }).catch(() => undefined),
+};
+
 export interface ExpenseWriteData {
   description: string;
   amount: number;
