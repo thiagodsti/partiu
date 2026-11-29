@@ -67,6 +67,9 @@ import type {
   SuggestResponse,
 } from './types';
 
+import { scheduleTripSync, tripOfPath } from '../lib/offline';
+import { enqueue, isQueueable } from '../lib/outbox';
+
 const BASE = ''; // Same origin; Vite proxy handles /api in dev
 
 interface RequestOptions {
@@ -110,7 +113,23 @@ async function _request<T>(method: string, path: string, body: unknown = null): 
     opts.body = JSON.stringify(body);
   }
 
-  const res = await fetch(BASE + path, opts);
+  let res: Response;
+  try {
+    res = await fetch(BASE + path, opts);
+  } catch (err) {
+    // No connection. A trip edit from the short list that can wait is kept
+    // and sent later (lib/outbox.ts); everything else fails as before.
+    if (method !== 'GET' && isQueueable(method, path)) {
+      return (await enqueue(method, path, body)) as T;
+    }
+    throw err;
+  }
+
+  // A write to a trip refreshes that trip's offline copy (lib/offline.ts).
+  if (method !== 'GET' && res.ok) {
+    const trip = tripOfPath(path);
+    if (trip) scheduleTripSync(trip);
+  }
 
   if (res.status === 204) return null as T;
 

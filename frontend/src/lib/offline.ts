@@ -1,0 +1,273 @@
+/**
+ * Offline copies of every trip, kept so the app works on a plane or abroad
+ * without data (decided with the user on 2026-11-29: every trip, always —
+ * measured on the real install, all 31 trips with their documents come to
+ * under 10 MB).
+ *
+ * **The copy.** For each trip, the exact GET responses its pages ask for —
+ * the trip, legs, stays, rentals, plan, notes, expenses, packing, documents
+ * (every rendered page), boarding passes (with their images), each flight —
+ * plus the few app-wide reads a cold start needs (`/api/auth/me`, the trips
+ * list). They live in their own cache, `OFFLINE_CACHE`, which a write never
+ * purges (the service worker wipes `partiu-api-v*` after every mutation, so
+ * that cache cannot hold anything for long). The pages need no change: they
+ * ask for the same URLs, and `sw.js` answers from this cache when the network
+ * is gone. The name starts with `partiu-api-` on purpose: `apiCache.ts` clears
+ * every such cache when the account changes, so one person's offline trips
+ * never reach the next person on a shared phone.
+ *
+ * **Keeping it fresh.** `syncAll` re-downloads every trip when the app starts
+ * signed in, when it comes back online or into view (at most every few
+ * minutes), and periodically; after a write the trip it touched is
+ * re-downloaded alone (`scheduleTripSync`). Sync reads bypass the service
+ * worker (`SYNC_HEADER`), so they always come from the network rather than a
+ * stale cached copy. Trips that no longer exist are pruned at the end of a
+ * full sync.
+ */
+
+import { writable } from 'svelte/store';
+
+export const OFFLINE_CACHE = 'partiu-api-offline';
+/** Sync reads carry this header; `sw.js` lets them go straight to the network. */
+export const SYNC_HEADER = 'X-Partiu-Offline-Sync';
+const SYNCED_AT_KEY = 'partiu.offline.syncedAt';
+const MIN_FULL_SYNC_GAP_MS = 5 * 60_000;
+const PERIODIC_SYNC_MS = 15 * 60_000;
+const TRIP_SYNC_DELAY_MS = 2_000;
+
+/** When the offline copy was last brought up to date (ISO), for the banner. */
+export const offlineSyncedAt = writable<string | null>(readSyncedAt());
+
+function readSyncedAt(): string | null {
+  try {
+    return localStorage.getItem(SYNCED_AT_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeSyncedAt(iso: string) {
+  try {
+    localStorage.setItem(SYNCED_AT_KEY, iso);
+  } catch {
+    // Only the banner's "updated at" is lost.
+  }
+  offlineSyncedAt.set(iso);
+}
+
+const hasCaches = () => typeof caches !== 'undefined';
+
+/** A JSON value from the offline copy, or null. */
+export async function readOffline<T>(path: string): Promise<T | null> {
+  if (!hasCaches()) return null;
+  try {
+    const cache = await caches.open(OFFLINE_CACHE);
+    const hit = await cache.match(path);
+    return hit ? ((await hit.json()) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Replace a JSON value in the offline copy (the outbox patches it this way). */
+export async function writeOffline(path: string, value: unknown): Promise<void> {
+  if (!hasCaches()) return;
+  try {
+    const cache = await caches.open(OFFLINE_CACHE);
+    await cache.put(
+      path,
+      new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } }),
+    );
+  } catch {
+    // A full disk costs the offline copy, never the edit itself.
+  }
+}
+
+interface TripRefs {
+  flights?: { id: string | number }[];
+}
+interface DocRef {
+  id: string;
+  page_count: number;
+}
+interface PassRef {
+  id: string | number;
+}
+
+/** Every URL the pages of one trip read. Pure, so it can be tested. */
+export function tripUrls(tripId: string, trip: TripRefs, docs: DocRef[], passes: PassRef[]): string[] {
+  const base = `/api/trips/${tripId}`;
+  const urls = [
+    base,
+    `${base}/segments`,
+    `${base}/stays`,
+    `${base}/car-rentals`,
+    `${base}/plan`,
+    `${base}/day-notes`,
+    `${base}/expenses`,
+    `${base}/expenses/participants`,
+    `${base}/expenses/balances`,
+    `${base}/budget`,
+    `${base}/packing`,
+    `${base}/guests`,
+    `${base}/shares`,
+    `${base}/documents`,
+    `${base}/boarding-passes`,
+    `${base}/image`,
+  ];
+  for (const f of trip.flights ?? []) {
+    urls.push(`/api/flights/${f.id}`, `/api/flights/${f.id}/boarding-passes`, `/api/flights/${f.id}/aircraft`);
+  }
+  for (const d of docs) {
+    for (let p = 0; p < Math.max(1, d.page_count); p++) urls.push(`/api/documents/${d.id}/view?page=${p}`);
+  }
+  for (const b of passes) urls.push(`/api/boarding-passes/${b.id}/image`);
+  return urls;
+}
+
+/** Reads a cold start needs whatever page it opens on. */
+export const APP_URLS = [
+  '/api/auth/me',
+  '/api/trips',
+  '/api/trips/invitations',
+  '/api/suggestions/status',
+  '/api/notifications/inbox/count',
+];
+
+/** A sync run's bookkeeping: what it stored, and whether the network ever
+ * failed — a run the network dropped out of must not prune what it did not
+ * get to. */
+interface Run {
+  kept: Set<string>;
+  incomplete: boolean;
+}
+
+async function fetchForSync(path: string, run: Run): Promise<Response | null> {
+  try {
+    const res = await fetch(path, { credentials: 'include', headers: { [SYNC_HEADER]: '1' } });
+    // A 403 (shares, for a collaborator), a 404 (no cover image) or a 401
+    // is simply not part of the copy; a 5xx is the server being down.
+    if (res.status >= 500) run.incomplete = true;
+    return res.ok ? res : null;
+  } catch {
+    run.incomplete = true;
+    return null;
+  }
+}
+
+async function storeAll(cache: Cache, paths: string[], run: Run): Promise<boolean> {
+  const kept = run.kept;
+  let reached = false;
+  // A few at a time: this runs in the background on a phone.
+  for (let i = 0; i < paths.length; i += 4) {
+    const batch = paths.slice(i, i + 4);
+    const results = await Promise.all(batch.map((p) => fetchForSync(p, run)));
+    for (let k = 0; k < batch.length; k++) {
+      const res = results[k];
+      if (!res) continue;
+      reached = true;
+      kept.add(batch[k]);
+      try {
+        await cache.put(batch[k], res);
+      } catch {
+        // Quota: keep going; the most-read JSON is small.
+      }
+    }
+  }
+  return reached;
+}
+
+async function syncTripInto(cache: Cache, tripId: string, run: Run): Promise<void> {
+  const tripRes = await fetchForSync(`/api/trips/${tripId}`, run);
+  if (!tripRes) return;
+  const trip = (await tripRes.clone().json()) as TripRefs;
+  await cache.put(`/api/trips/${tripId}`, tripRes);
+  run.kept.add(`/api/trips/${tripId}`);
+  // The lists that name the documents and passes are read once here and
+  // stored with the rest below.
+  const docsRes = await fetchForSync(`/api/trips/${tripId}/documents`, run);
+  const docs = docsRes ? ((await docsRes.json()) as DocRef[]) : [];
+  const passesRes = await fetchForSync(`/api/trips/${tripId}/boarding-passes`, run);
+  const passes = passesRes ? ((await passesRes.json()) as PassRef[]) : [];
+  const urls = tripUrls(tripId, trip, docs, passes).filter((u) => u !== `/api/trips/${tripId}`);
+  await storeAll(cache, urls, run);
+}
+
+let running: Promise<void> | null = null;
+let lastFull = 0;
+
+/** Bring every trip's offline copy up to date. One run at a time. */
+export function syncAll(force = false): Promise<void> {
+  if (running) return running;
+  if (!hasCaches() || (typeof navigator !== 'undefined' && !navigator.onLine)) return Promise.resolve();
+  if (!force && Date.now() - lastFull < MIN_FULL_SYNC_GAP_MS) return Promise.resolve();
+  running = (async () => {
+    try {
+      const cache = await caches.open(OFFLINE_CACHE);
+      const run: Run = { kept: new Set(), incomplete: false };
+      if (!(await storeAll(cache, APP_URLS, run))) return; // offline or signed out
+      const list = await readOffline<{ trips: { id: string }[] }>('/api/trips');
+      for (const t of list?.trips ?? []) await syncTripInto(cache, t.id, run);
+      // What is no longer anywhere (a deleted trip, a removed document) goes —
+      // only after a run that reached everything.
+      if (!run.incomplete) {
+        for (const req of await cache.keys()) {
+          const url = new URL(req.url);
+          if (!run.kept.has(url.pathname + url.search)) await cache.delete(req);
+        }
+      }
+      lastFull = Date.now();
+      writeSyncedAt(new Date().toISOString());
+    } catch {
+      // A failed sync leaves the previous copy in place.
+    } finally {
+      running = null;
+    }
+  })();
+  return running;
+}
+
+const tripTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Re-download one trip shortly after it was written to (debounced). */
+export function scheduleTripSync(tripId: string): void {
+  if (!hasCaches()) return;
+  const pending = tripTimers.get(tripId);
+  if (pending) clearTimeout(pending);
+  tripTimers.set(
+    tripId,
+    setTimeout(async () => {
+      tripTimers.delete(tripId);
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      try {
+        const cache = await caches.open(OFFLINE_CACHE);
+        await syncTripInto(cache, tripId, { kept: new Set(), incomplete: false });
+        writeSyncedAt(new Date().toISOString());
+      } catch {
+        // The next full sync tries again.
+      }
+    }, TRIP_SYNC_DELAY_MS),
+  );
+}
+
+/** The trip a mutation path belongs to, if any. */
+export function tripOfPath(path: string): string | null {
+  const m = /^\/api\/trips\/([^/?]+)\/?/.exec(path);
+  return m && m[1] !== 'invitations' ? m[1] : null;
+}
+
+let started = false;
+
+/** Start keeping the offline copy fresh; call once when signed in. */
+export function startOfflineSync(): void {
+  if (started || typeof window === 'undefined') return;
+  started = true;
+  // Ask the browser not to evict the copy under storage pressure (iOS does).
+  navigator.storage?.persist?.().catch(() => {});
+  void syncAll(true);
+  window.addEventListener('online', () => void syncAll(true));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void syncAll();
+  });
+  setInterval(() => void syncAll(true), PERIODIC_SYNC_MS);
+}

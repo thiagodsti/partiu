@@ -1,0 +1,76 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { installFakeCaches } from './test-support/fakeCaches';
+import { OFFLINE_CACHE, readOffline, syncAll, tripOfPath, tripUrls } from './offline';
+
+const json = (v: unknown, status = 200) =>
+  new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } });
+
+describe('offline copy', () => {
+  let fake: ReturnType<typeof installFakeCaches>;
+  beforeEach(() => {
+    fake = installFakeCaches();
+    vi.restoreAllMocks();
+  });
+
+  it('a trip is every URL its pages read, documents page by page', () => {
+    const urls = tripUrls('t1', { flights: [{ id: 'f1' }] }, [{ id: 'd1', page_count: 2 }], [{ id: 'b1' }]);
+    expect(urls).toContain('/api/trips/t1/plan');
+    expect(urls).toContain('/api/trips/t1/day-notes');
+    expect(urls).toContain('/api/flights/f1/boarding-passes');
+    expect(urls).toContain('/api/documents/d1/view?page=0');
+    expect(urls).toContain('/api/documents/d1/view?page=1');
+    expect(urls).toContain('/api/boarding-passes/b1/image');
+  });
+
+  it('the trip a write belongs to', () => {
+    expect(tripOfPath('/api/trips/t1/plan/items/i1')).toBe('t1');
+    expect(tripOfPath('/api/trips/t1')).toBe('t1');
+    expect(tripOfPath('/api/trips/invitations/3/accept')).toBeNull();
+    expect(tripOfPath('/api/flights/f1')).toBeNull();
+  });
+
+  it('a sync stores every trip, skips what the server refuses, and prunes what is gone', async () => {
+    // Something from a trip deleted since the last sync.
+    await (await caches.open(OFFLINE_CACHE)).put('/api/trips/old/plan', json({}));
+    const fetchMock = vi.fn(async (path: string, init?: RequestInit) => {
+      expect((init?.headers as Record<string, string>)['X-Partiu-Offline-Sync']).toBe('1');
+      if (path === '/api/trips') return json({ trips: [{ id: 't1' }] });
+      if (path === '/api/trips/t1') return json({ id: 't1', flights: [] });
+      if (path === '/api/trips/t1/documents') return json([{ id: 'd1', page_count: 1 }]);
+      if (path === '/api/trips/t1/boarding-passes') return json([]);
+      if (path === '/api/trips/t1/shares') return json({ detail: 'owner only' }, 403);
+      return json({ path });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await syncAll(true);
+    const stored = fake.paths(OFFLINE_CACHE);
+    expect(stored).toContain('/api/auth/me');
+    expect(stored).toContain('/api/trips/t1/plan');
+    expect(stored).toContain('/api/documents/d1/view?page=0');
+    expect(stored).not.toContain('/api/trips/t1/shares');
+    expect(stored).not.toContain('/api/trips/old/plan');
+    expect(await readOffline('/api/trips/t1')).toEqual({ id: 't1', flights: [] });
+  });
+
+  it('a sync the network dropped out of keeps what it did not reach', async () => {
+    await (await caches.open(OFFLINE_CACHE)).put('/api/trips/t1/plan', json({ items: ['kept'] }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: string) => {
+        if (path === '/api/trips') return json({ trips: [{ id: 't1' }] });
+        if (path === '/api/trips/t1/plan') throw new TypeError('network');
+        if (path === '/api/trips/t1') return json({ id: 't1', flights: [] });
+        return json([]);
+      }),
+    );
+    await syncAll(true);
+    expect(await readOffline('/api/trips/t1/plan')).toEqual({ items: ['kept'] });
+  });
+
+  it('signed out or offline, a sync changes nothing', async () => {
+    await (await caches.open(OFFLINE_CACHE)).put('/api/trips/t1/plan', json({ items: [] }));
+    vi.stubGlobal('fetch', vi.fn(async () => json({ detail: 'no' }, 401)));
+    await syncAll(true);
+    expect(fake.paths(OFFLINE_CACHE)).toEqual(['/api/trips/t1/plan']);
+  });
+});

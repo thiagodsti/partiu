@@ -1067,5 +1067,11 @@
   "ai_trip.region_central_america_caribbean": "América Central e Caribe",
   "ai_trip.region_south_america": "América do Sul",
   "ai_trip.region_asia": "Ásia",
-  "ai_trip.region_oceania": "Oceania"
+  "ai_trip.region_oceania": "Oceania",
+  "offline.banner": "Sem internet — mostrando o que está salvo neste aparelho",
+  "offline.banner_since": "Sem internet — mostrando a cópia de {when}",
+  "offline.pending": "{n, plural, one {# alteração} other {# alterações}} para enviar",
+  "offline.sending": "Enviando {n, plural, one {# alteração feita} other {# alterações feitas}} sem internet…",
+  "offline.conflict": "Outra pessoa também mudou “{what}” enquanto você estava sem internet; a sua alteração foi mantida.",
+  "offline.refused": "Uma alteração feita sem internet em “{what}” não pôde ser salva (talvez tenha sido apagada)."
 }

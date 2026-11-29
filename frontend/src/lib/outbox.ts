@@ -1,0 +1,258 @@
+/**
+ * Edits made without a connection, kept in order and sent when it comes back
+ * (decided with the user on 2026-11-29: the edits a trip is lived with, and
+ * the last change wins, with a notice).
+ *
+ * Only a short list of writes can wait (`QUEUEABLE`): an item's planner fields
+ * (status, time, note…), a day's note, a packing tick, and a new expense.
+ * When `_request` (api/client.ts) cannot reach the server for one of these it
+ * calls `enqueue` instead of failing: the edit is stored, applied at once to
+ * the offline copy the pages read (`offline.ts`), and answered as if the
+ * server had taken it — so the page carries on, and re-reading shows the edit.
+ * Anything else still fails offline, as before.
+ *
+ * `flush` sends the queue in order when the connection is back. Before an
+ * edit to a planner item or a day note it reads the server's current value:
+ * if someone else changed the same field meanwhile, ours is still sent (last
+ * change wins) and a notice says so. A request the server refuses (the item
+ * was deleted, say) is dropped with a notice; a network error stops the run
+ * and keeps the rest for next time.
+ */
+
+import { get, writable } from 'svelte/store';
+import { readOffline, scheduleTripSync, SYNC_HEADER, writeOffline } from './offline';
+
+const OUTBOX_KEY = 'partiu.offline.outbox';
+
+export interface Queued {
+  id: string;
+  method: 'PATCH' | 'POST';
+  path: string;
+  body: Record<string, unknown>;
+  at: string;
+  /** For a PATCH, the fields' values before the edit, to spot another
+   * person's change to the same field when it is sent. */
+  base?: Record<string, unknown>;
+  /** What the notice calls the thing edited ("Fado", "24 Mar"). */
+  label?: string;
+}
+
+export interface OutboxNotice {
+  kind: 'conflict' | 'refused';
+  label: string;
+}
+
+type Kind = 'item' | 'note' | 'packing' | 'expense';
+
+const QUEUEABLE: { method: string; kind: Kind; re: RegExp }[] = [
+  { method: 'PATCH', kind: 'item', re: /^\/api\/trips\/([^/]+)\/plan\/items\/([^/?]+)$/ },
+  { method: 'PATCH', kind: 'note', re: /^\/api\/trips\/([^/]+)\/day-notes\/(\d{4}-\d{2}-\d{2})$/ },
+  { method: 'PATCH', kind: 'packing', re: /^\/api\/trips\/([^/]+)\/packing\/([^/?]+)$/ },
+  { method: 'POST', kind: 'expense', re: /^\/api\/trips\/([^/]+)\/expenses$/ },
+];
+
+function match(method: string, path: string): { kind: Kind; trip: string; key: string } | null {
+  for (const q of QUEUEABLE) {
+    const m = q.method === method ? q.re.exec(path) : null;
+    if (m) return { kind: q.kind, trip: m[1], key: m[2] ?? '' };
+  }
+  return null;
+}
+
+export function isQueueable(method: string, path: string): boolean {
+  return match(method, path) !== null;
+}
+
+function load(): Queued[] {
+  try {
+    const raw = localStorage.getItem(OUTBOX_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function save(list: Queued[]) {
+  try {
+    localStorage.setItem(OUTBOX_KEY, JSON.stringify(list));
+  } catch {
+    // A full or blocked storage: the edit is still on screen this session.
+  }
+  pendingCount.set(list.length);
+}
+
+/** How many edits wait to be sent, for the banner. */
+export const pendingCount = writable<number>(load().length);
+/** What the last flush has to tell the traveller. */
+export const outboxNotices = writable<OutboxNotice[]>([]);
+
+const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
+
+interface PlanCopy {
+  items: { id: string; title: string }[];
+}
+interface NoteCopy {
+  date: string;
+  content: string;
+}
+interface PackingCopy {
+  id: string;
+  text: string;
+}
+
+/** Store an edit made offline, apply it to the offline copy, and give the
+ * caller what the server would have answered. */
+export async function enqueue(method: string, path: string, body: unknown): Promise<unknown> {
+  const m = match(method, path);
+  if (!m) throw new Error('Not queueable');
+  const data = (body ?? {}) as Record<string, unknown>;
+  const entry: Queued = { id: newId(), method: method as 'PATCH' | 'POST', path, body: data, at: new Date().toISOString() };
+  const base = `/api/trips/${m.trip}`;
+  let answer: unknown = null;
+
+  if (m.kind === 'item') {
+    const plan = await readOffline<PlanCopy>(`${base}/plan`);
+    const item = plan?.items.find((i) => i.id === m.key) as Record<string, unknown> | undefined;
+    if (item) {
+      entry.base = Object.fromEntries(Object.keys(data).map((k) => [k, item[k] ?? null]));
+      entry.label = String(item.title ?? '');
+      Object.assign(item, data);
+      await writeOffline(`${base}/plan`, plan);
+    }
+  } else if (m.kind === 'note') {
+    const notes = (await readOffline<NoteCopy[]>(`${base}/day-notes`)) ?? [];
+    const note = notes.find((n) => n.date === m.key);
+    entry.base = { content: note?.content ?? '' };
+    entry.label = m.key;
+    if (note) note.content = String(data.content ?? '');
+    else notes.push({ date: m.key, content: String(data.content ?? '') });
+    await writeOffline(`${base}/day-notes`, notes);
+    answer = { ok: true };
+  } else if (m.kind === 'packing') {
+    const list = await readOffline<PackingCopy[]>(`${base}/packing`);
+    const item = list?.find((i) => i.id === m.key) as Record<string, unknown> | undefined;
+    if (item) {
+      entry.label = String(item.text ?? '');
+      Object.assign(item, data);
+      await writeOffline(`${base}/packing`, list);
+    }
+    answer = { ok: true };
+  } else {
+    // A new expense: shown at once under a temporary id, replaced by the
+    // real row when the trip is downloaded again after it is sent.
+    const temp = `offline-${entry.id}`;
+    const list = (await readOffline<Record<string, unknown>[]>(`${base}/expenses`)) ?? [];
+    const now = entry.at;
+    list.push({
+      id: temp,
+      trip_id: m.trip,
+      description: data.description,
+      amount: data.amount,
+      currency: data.currency,
+      created_by: null,
+      created_by_username: null,
+      paid_by: data.paid_by ?? null,
+      participants: data.participants ?? [],
+      created_at: now,
+      updated_at: now,
+    });
+    await writeOffline(`${base}/expenses`, list);
+    entry.label = String(data.description ?? '');
+    answer = { id: temp, ok: true };
+  }
+  save([...load(), entry]);
+  return answer;
+}
+
+async function current(path: string): Promise<unknown> {
+  const res = await fetch(path, { credentials: 'include', headers: { [SYNC_HEADER]: '1' } });
+  return res.ok ? res.json() : null;
+}
+
+/** Whether someone else changed a field we are about to overwrite. */
+async function changedMeanwhile(entry: Queued): Promise<boolean> {
+  const m = match(entry.method, entry.path);
+  if (!m || !entry.base) return false;
+  const base = `/api/trips/${m.trip}`;
+  if (m.kind === 'item') {
+    const plan = (await current(`${base}/plan`)) as PlanCopy | null;
+    const now = plan?.items.find((i) => i.id === m.key) as Record<string, unknown> | undefined;
+    if (!now) return false;
+    return Object.keys(entry.body).some(
+      (k) => (now[k] ?? null) !== (entry.base?.[k] ?? null) && (now[k] ?? null) !== (entry.body[k] ?? null),
+    );
+  }
+  if (m.kind === 'note') {
+    const notes = ((await current(`${base}/day-notes`)) as NoteCopy[] | null) ?? [];
+    const now = notes.find((n) => n.date === m.key)?.content ?? '';
+    return now !== entry.base.content && now !== entry.body.content;
+  }
+  return false;
+}
+
+let flushing: Promise<void> | null = null;
+
+/** Send what waits, in order. One run at a time. */
+export function flush(): Promise<void> {
+  if (flushing) return flushing;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return Promise.resolve();
+  flushing = (async () => {
+    const notices: OutboxNotice[] = [];
+    const trips = new Set<string>();
+    try {
+      for (const entry of load()) {
+        let conflict = false;
+        try {
+          conflict = await changedMeanwhile(entry);
+        } catch {
+          return; // the network went again: keep the rest
+        }
+        let res: Response;
+        try {
+          res = await fetch(entry.path, {
+            method: entry.method,
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(entry.body),
+          });
+        } catch {
+          return;
+        }
+        if (res.status >= 500) return; // the server is down: try again later
+        if (res.status === 401) return; // signed out: the edit waits for a sign-in
+        if (!res.ok) notices.push({ kind: 'refused', label: entry.label ?? '' });
+        else if (conflict) notices.push({ kind: 'conflict', label: entry.label ?? '' });
+        const trip = match(entry.method, entry.path)?.trip;
+        if (trip) trips.add(trip);
+        save(load().filter((e) => e.id !== entry.id));
+      }
+    } finally {
+      for (const t of trips) scheduleTripSync(t);
+      if (notices.length) outboxNotices.set([...get(outboxNotices), ...notices]);
+      flushing = null;
+    }
+  })();
+  return flushing;
+}
+
+/** Drop everything waiting (the account changed on this device). */
+export function clearOutbox(): void {
+  save([]);
+}
+
+let started = false;
+
+/** Send the queue now and whenever the connection comes back. */
+export function startOutbox(): void {
+  if (started || typeof window === 'undefined') return;
+  started = true;
+  void flush();
+  window.addEventListener('online', () => void flush());
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void flush();
+  });
+  setInterval(() => {
+    if (get(pendingCount) > 0) void flush();
+  }, 60_000);
+}

@@ -211,4 +211,55 @@ describe('service worker API routing', () => {
 
     expect(await res.text()).toBe('"stale"');
   });
+
+  it('leaves the offline copy\'s own sync reads to the network', () => {
+    loadServiceWorker();
+    let responded = false;
+    fetchHandler({
+      request: new Request('https://partiu.test/api/trips/t1/plan', { headers: { 'X-Partiu-Offline-Sync': '1' } }),
+      respondWith: () => {
+        responded = true;
+      },
+      waitUntil: () => {},
+    });
+    // A cached answer stored as the fresh one would freeze the offline copy.
+    expect(responded).toBe(false);
+  });
+
+  it('with no network, a trip read is answered from the offline copy', async () => {
+    loadServiceWorker();
+    cacheEntries.set('https://partiu.test/api/trips/t1/plan', new Response('"from the offline copy"'));
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw new TypeError('offline');
+    }));
+    const res = await dispatch(new Request('https://partiu.test/api/trips/t1/plan'));
+    expect(await res.text()).toBe('"from the offline copy"');
+  });
+});
+
+describe('service worker updates', () => {
+  it('keep the offline copy when old caches are cleaned up', async () => {
+    const deleted: string[] = [];
+    const listeners: Record<string, (e: { waitUntil: (p: Promise<unknown>) => void }) => void> = {};
+    let done: Promise<unknown> = Promise.resolve();
+    const self = {
+      addEventListener: (type: string, fn: (e: { waitUntil: (p: Promise<unknown>) => void }) => void) => {
+        listeners[type] = fn;
+      },
+      location: { origin: 'https://partiu.test' },
+      clients: { claim: () => {} },
+      skipWaiting: () => {},
+    };
+    const caches = {
+      keys: async () => ['partiu-api-v1', 'partiu-static-v1', 'partiu-api-offline'],
+      delete: async (name: string) => {
+        deleted.push(name);
+        return true;
+      },
+    };
+    new Function('self', 'caches', 'fetch', swSource)(self, caches, () => {});
+    listeners.activate({ waitUntil: (p) => (done = p) });
+    await done;
+    expect(deleted.sort()).toEqual(['partiu-api-v1', 'partiu-static-v1']);
+  });
 });

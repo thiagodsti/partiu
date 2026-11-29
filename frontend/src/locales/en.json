@@ -1067,5 +1067,11 @@
   "ai_trip.region_central_america_caribbean": "Central America & Caribbean",
   "ai_trip.region_south_america": "South America",
   "ai_trip.region_asia": "Asia",
-  "ai_trip.region_oceania": "Oceania"
+  "ai_trip.region_oceania": "Oceania",
+  "offline.banner": "You're offline — showing what was saved on this device",
+  "offline.banner_since": "You're offline — showing the copy from {when}",
+  "offline.pending": "{n, plural, one {# change} other {# changes}} to send",
+  "offline.sending": "Sending {n, plural, one {# change} other {# changes}} made offline…",
+  "offline.conflict": "Someone else also changed “{what}” while you were offline; your change was kept.",
+  "offline.refused": "A change made offline to “{what}” could not be saved (it may have been deleted)."
 }

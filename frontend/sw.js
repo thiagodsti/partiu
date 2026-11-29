@@ -6,6 +6,8 @@
  *   - GET /api/trips/:id/plan, /day-notes → network-first (edited from several devices;
  *                            see the fetch listener)
  *   - GET /api/trips/:id/live → not handled (a live event stream)
+ *   - GET with X-Partiu-Offline-Sync → not handled (the offline copy's own reads)
+ *   - offline, any GET /api/* → the trip's offline copy (partiu-api-offline) first
  *   - GET /api/*           → stale-while-revalidate (serve cache instantly, update in background)
  *   - non-GET /api/*       → pass-through, wiping the API cache *before* answering, so the
  *                            re-read that follows a mutation cannot be served a stale copy
@@ -15,9 +17,16 @@
  * Cross-origin requests are not handled at all — see the fetch listener.
  */
 
-const CACHE_VERSION = 'v22';
+const CACHE_VERSION = 'v23';
 const STATIC_CACHE = `partiu-static-${CACHE_VERSION}`;
 const API_CACHE = `partiu-api-${CACHE_VERSION}`;
+// Every trip's offline copy, written by the page (src/lib/offline.ts) and
+// never purged by a write — the API cache above is wiped after every
+// mutation, so it cannot be what a trip is read from on a plane. Kept across
+// worker updates; cleared with the API cache when the account changes.
+const OFFLINE_CACHE = 'partiu-api-offline';
+// The page's sync reads: straight to the network, never a cached copy.
+const SYNC_HEADER = 'x-partiu-offline-sync';
 
 /** Read with network-first: see the fetch listener. */
 // One trip and everything under it: another person on it can change any of
@@ -42,7 +51,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
       Promise.all(
-        keys.filter((k) => k !== STATIC_CACHE && k !== API_CACHE)
+        keys.filter((k) => k !== STATIC_CACHE && k !== API_CACHE && k !== OFFLINE_CACHE)
             .map((k) => caches.delete(k))
       )
     )
@@ -68,6 +77,10 @@ self.addEventListener('fetch', (event) => {
     // worker: caching or re-wrapping it would buffer an endless response, and
     // the stream is only meaningful live.
     if (LIVE_PATH.test(url.pathname)) return;
+
+    // The offline copy's own reads must see the server, not this worker's
+    // cache: storing a cached copy as the fresh one would freeze it.
+    if (event.request.headers.get(SYNC_HEADER)) return;
 
     // Mutations pass through unchanged, but any successful one invalidates the
     // whole API cache — otherwise a GET right after a POST/PATCH/DELETE can be
@@ -169,12 +182,25 @@ async function networkFirst(request, cacheName) {
     }
     return response;
   }
-  const cached = await caches.match(request);
+  const cached = await offlineMatch(request);
   if (cached) return cached;
   return new Response(JSON.stringify({ error: 'Offline' }), {
     headers: { 'Content-Type': 'application/json' },
     status: 503,
   });
+}
+
+/** With no network: the trip's offline copy first (kept fresh on purpose),
+ * then whatever any cache holds. */
+async function offlineMatch(request) {
+  try {
+    const offline = await caches.open(OFFLINE_CACHE);
+    const hit = await offline.match(request);
+    if (hit) return hit;
+  } catch {
+    // fall through
+  }
+  return caches.match(request);
 }
 
 async function staleWhileRevalidate(request, cacheName) {
@@ -198,6 +224,9 @@ async function staleWhileRevalidate(request, cacheName) {
   // No cached copy — must wait for the network
   const response = await networkFetch;
   if (response) return response;
+  // Offline, and not in this cache: a trip's offline copy may have it.
+  const offline = await offlineMatch(request);
+  if (offline) return offline;
   return new Response(JSON.stringify({ error: 'Offline' }), {
     headers: { 'Content-Type': 'application/json' },
     status: 503,
