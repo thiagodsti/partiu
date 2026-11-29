@@ -202,6 +202,7 @@
   let savedNote: string | null | undefined = undefined;
   /** Every note save, in order; its tail settles once all are done. */
   let noteQueue: Promise<unknown> = Promise.resolve();
+  let noteUncertain = false;
   let leftPage = false;
   onDestroy(() => (leftPage = true));
 
@@ -221,7 +222,8 @@
           // sent again below.
           await tail.catch(() => {});
         } while (tail !== noteQueue);
-        if (leftPage || !trip || savedNote === undefined || (trip.note || null) === savedNote) break;
+        if (leftPage || !trip || savedNote === undefined) break;
+        if (!noteUncertain && (trip.note || null) === savedNote) break;
         // Through the same queue as the autosave, so nothing overtakes it.
         await enqueueNoteSave(trip.note || null);
       }
@@ -240,9 +242,18 @@
     const saving = noteQueue
       .catch(() => {})
       .then(() => tripsApi.setNote(tripId, value))
-      .then(() => {
-        savedNote = value;
-      });
+      .then(
+        () => {
+          savedNote = value;
+          noteUncertain = false;
+        },
+        (err) => {
+          // A failed request may still have been stored: what the server
+          // holds is unknown until a save succeeds again.
+          noteUncertain = true;
+          throw err;
+        },
+      );
     noteQueue = saving;
     return saving;
   }
