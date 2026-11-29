@@ -671,6 +671,16 @@
         class="trip-actions"
         style="margin-top:var(--space-md);display:flex;gap:var(--space-sm);flex-wrap:wrap;align-items:center"
       >
+        {#if trip && inferTripStatus(trip) === "ongoing"}
+          <a
+            href="#/trips/{params.id}/today"
+            class="btn btn-primary no-print"
+            style="font-size:0.85rem"
+            data-testid="open-today"
+          >
+            ☀️ {$t("today.title")}
+          </a>
+        {/if}
         {#if !isCompleted}
           <a
             href="#/trips/{params.id}/plan"

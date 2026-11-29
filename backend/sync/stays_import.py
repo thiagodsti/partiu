@@ -299,21 +299,43 @@ def _geocode(stay: dict) -> tuple[float | None, float | None, str | None]:
     return geocode_stay(stay)
 
 
+# The stay form's limit (``StayPlaceInputDTO.local_address``): an imported
+# address longer than that could not be saved back by an unrelated edit.
+LOCAL_ADDRESS_MAX = 300
+
+
+def _local_address(stay: dict) -> str | None:
+    value = (stay.get("local_address") or "").strip()
+    return value[:LOCAL_ADDRESS_MAX] or None
+
+
 def _place_existing(user_id: int, existing, stay: dict) -> None:
-    """Give an already-imported stay the pin it never got.
+    """Fill in what an already-imported stay never got: its pin, and its
+    address in the local script.
 
     Stays imported while the geocoder was down — or before the checks above
-    could find a Chinese street — have no position; reading the mail again
-    (every rescan does) is the chance to place them. Only a stay still without
-    one, so a place the traveller picked by hand is never overwritten. The
-    stored times go back through the service with the new position, which
-    re-localises them in the property's timezone.
+    could find a Chinese street, or before ``local_address`` was kept — lack
+    them; reading the mail again (every rescan does) is the chance. Only empty
+    fields are filled, so a place or an address the traveller set by hand is
+    never overwritten. The local address alone is a plain update; a new pin
+    sends the stored times back through the service, which re-localises them
+    in the property's timezone.
     """
     from ..stays.repository import StayRepository
     from ..stays.service import stay_service
 
-    stored = StayRepository().get(existing["id"], existing["trip_id"])
-    if stored is None or stored.place.lat is not None:
+    repository = StayRepository()
+    stored = repository.get(existing["id"], existing["trip_id"])
+    if stored is None:
+        return
+    local = _local_address(stay)
+    if (
+        not stored.place.local_address
+        and local
+        and repository.fill_local_address(existing["id"], existing["trip_id"], local)
+    ):
+        logger.info("User %d: kept the local address of '%s'", user_id, stored.place.name[:40])
+    if stored.place.lat is not None:
         return
     lat, lon, geo_country = _geocode(stay)
     if lat is None or lon is None:
@@ -385,6 +407,7 @@ def import_lodging_from_email(email_msg, user_id: int) -> list[str]:
                     "place": {
                         "name": stay["name"],
                         "address": stay.get("address"),
+                        "local_address": _local_address(stay),
                         "lat": lat,
                         "lon": lon,
                         # The platform's own country wins over the geocoder's:

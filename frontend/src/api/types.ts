@@ -174,6 +174,9 @@ export type StayKind = 'hotel' | 'airbnb' | 'hostel' | 'other';
 export interface StayPlace {
   name: string;
   address: string | null;
+  /** The address in the local script (Chinese for a China property), kept
+   * from a Trip.com confirmation or typed in; shown to a taxi driver. */
+  local_address?: string | null;
   lat: number | null;
   lon: number | null;
   timezone: string | null;

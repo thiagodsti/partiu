@@ -738,3 +738,78 @@ class TestPlacingOnRescan:
         self._import(conn, user_id, moved)
         row = conn.execute("SELECT lat, lon FROM trip_stays WHERE id = ?", (stay_id,)).fetchone()
         assert (row["lat"], row["lon"]) == (1.0, 2.0)
+
+
+class TestLocalAddressFromTripCom:
+    def test_a_new_stay_keeps_the_chinese_address(self, conn):
+        from conftest import load_anonymized_fixture
+
+        from backend.sync.stays_import import import_lodging_from_email
+
+        user_id = _make_user(conn)
+        email = load_anonymized_fixture("trip_com_hotel_confirmation_anonymized.json")
+        (stay_id,) = import_lodging_from_email(email, user_id)
+        row = conn.execute(
+            "SELECT local_address FROM trip_stays WHERE id = ?", (stay_id,)
+        ).fetchone()
+        assert row["local_address"] == "北京西城区前井胡同7号"
+
+    def test_a_stay_imported_before_gets_it_on_rescan_and_a_typed_one_is_kept(self, conn):
+        from conftest import load_anonymized_fixture
+
+        from backend.sync.stays_import import import_lodging_from_email
+
+        user_id = _make_user(conn)
+        email = load_anonymized_fixture("trip_com_hotel_confirmation_anonymized.json")
+        (stay_id,) = import_lodging_from_email(email, user_id)
+        conn.execute("UPDATE trip_stays SET local_address = NULL WHERE id = ?", (stay_id,))
+        conn.commit()
+        import_lodging_from_email(email, user_id)
+        row = conn.execute(
+            "SELECT local_address FROM trip_stays WHERE id = ?", (stay_id,)
+        ).fetchone()
+        assert row["local_address"] == "北京西城区前井胡同7号"
+
+        conn.execute("UPDATE trip_stays SET local_address = '手写' WHERE id = ?", (stay_id,))
+        conn.commit()
+        import_lodging_from_email(email, user_id)
+        row = conn.execute(
+            "SELECT local_address FROM trip_stays WHERE id = ?", (stay_id,)
+        ).fetchone()
+        assert row["local_address"] == "手写"
+
+    def test_the_fill_checks_emptiness_in_the_write_itself(self, conn):
+        """A hand-typed address that lands after the importer read the row
+        survives: the write only matches a row whose column is still empty."""
+        from conftest import load_anonymized_fixture
+
+        from backend.stays.repository import StayRepository
+        from backend.sync.stays_import import import_lodging_from_email
+
+        user_id = _make_user(conn)
+        email = load_anonymized_fixture("trip_com_hotel_confirmation_anonymized.json")
+        (stay_id,) = import_lodging_from_email(email, user_id)
+        trip_id = conn.execute(
+            "SELECT trip_id FROM trip_stays WHERE id = ?", (stay_id,)
+        ).fetchone()["trip_id"]
+        repo = StayRepository()
+        conn.execute("UPDATE trip_stays SET local_address = '' WHERE id = ?", (stay_id,))
+        conn.commit()
+        assert repo.fill_local_address(stay_id, trip_id, "甲") is True
+        assert repo.fill_local_address(stay_id, trip_id, "乙") is False
+        row = conn.execute(
+            "SELECT local_address FROM trip_stays WHERE id = ?", (stay_id,)
+        ).fetchone()
+        assert row["local_address"] == "甲"
+
+    def test_an_imported_address_fits_the_stay_form(self):
+        """Longer than the form accepts, a stay could not be edited without
+        shortening it first; the import keeps what the form can save back."""
+        from backend.stays.dto import StayPlaceInputDTO
+        from backend.sync.stays_import import LOCAL_ADDRESS_MAX, _local_address
+
+        kept = _local_address({"local_address": "路" * 400})
+        assert kept is not None
+        assert len(kept) == LOCAL_ADDRESS_MAX
+        StayPlaceInputDTO(name="H", local_address=kept)
+        assert _local_address({"local_address": "  "}) is None

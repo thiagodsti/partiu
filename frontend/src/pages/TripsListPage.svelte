@@ -228,6 +228,18 @@
         >
       </EmptyState>
     {:else}
+      <!-- A trip happening now opens on its day: the screen to read on the
+           street, one tap from the list. -->
+      {#each activeTrips.filter((tr) => inferTripStatus(tr) === 'ongoing') as trip (trip.id)}
+        <a class="today-banner" href="#/trips/{trip.id}/today" data-testid="today-banner">
+          <span class="today-banner-icon" aria-hidden="true">☀️</span>
+          <span class="today-banner-text">
+            <strong>{$t("today.banner")}</strong>
+            <span>{trip.name}</span>
+          </span>
+          <span aria-hidden="true">→</span>
+        </a>
+      {/each}
       {#each activeTrips as trip (trip.id)}
         {@const status = inferTripStatus(trip)}
         {@const countdown = status === 'upcoming' && trip.start_date ? timeUntilTrip(trip.start_date, now, $t) : null}
@@ -272,5 +284,29 @@
     border-radius: 7px;
     padding: 1px 9px;
     white-space: nowrap;
+  }
+  .today-banner {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    padding: var(--space-sm) var(--space-md);
+    margin-bottom: var(--space-sm);
+    border-radius: var(--radius-lg);
+    background: var(--accent);
+    color: var(--accent-on);
+    text-decoration: none;
+  }
+  .today-banner:hover {
+    text-decoration: none;
+  }
+  .today-banner-icon {
+    font-size: 1.4rem;
+  }
+  .today-banner-text {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    font-size: 0.9rem;
   }
 </style>
