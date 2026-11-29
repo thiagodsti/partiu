@@ -81,6 +81,243 @@ class TestLocalisedForwardedHeaders:
         assert rule.airline_code == "FR"
 
 
+class TestForwardedCandidates:
+    """The rendered body can drop a forward's quoted headers when the mail has
+    an HTML part. The raw MIME copy still has them, and the template readers
+    share these helpers with the airline rules.
+    """
+
+    def test_headers_are_also_read_from_the_raw_message(self):
+        from backend.parsers.engine import candidate_senders, candidate_subjects
+
+        msg = _email(sender="traveller@example.com", subject="Fwd")
+        msg.raw_eml = (
+            b"From: traveller@example.com\r\n"
+            b"To: travel@example.com\r\n"
+            b"Subject: Fwd\r\n\r\n"
+            b"---------- Forwarded message ---------\r\n"
+            b"From: noreply@booking.com\r\n"
+            b"Subject: Thanks! Your booking is confirmed\r\n\r\n"
+        )
+
+        assert candidate_senders(msg) == ["traveller@example.com", "noreply@booking.com"]
+        assert candidate_subjects(msg) == ["Fwd", "Thanks! Your booking is confirmed"]
+
+    def test_a_wrapped_header_block_is_read(self):
+        """Gmail's HTML forward can put the value below the label, with the
+        display name and address on separate lines. A same-line-only reader
+        captures just "Booking.com" — no domain — and the sender-gated rental
+        parser then skips a confirmation it was written for.
+        """
+        from backend.parsers.engine import candidate_senders, candidate_subjects
+
+        msg = _email(
+            sender="traveller@example.com",
+            subject="Fwd",
+            body=(
+                "---------- Forwarded message ---------\n"
+                "From:\n"
+                "Booking.com\n"
+                "<no-reply@cars.booking.com>\n"
+                "Date: Fri, 13 Nov 2026 14:36:29 +0000\n"
+                "Subject:\n"
+                "Thanks! Your car rental with Budget at Malaga Airport is confirmed\n"
+                "To: <mic@example.com>\n"
+            ),
+        )
+        assert candidate_senders(msg) == ["traveller@example.com", "no-reply@cars.booking.com"]
+        assert "Thanks! Your car rental with Budget at Malaga Airport is confirmed" in (
+            candidate_subjects(msg)
+        )
+
+    def test_a_display_name_inline_takes_the_address_below_it(self):
+        """ "From: Booking.com" with the address wrapped onto the next line: the
+        name alone has no domain for a sender gate to match."""
+        from backend.parsers.engine import candidate_senders
+
+        msg = _email(
+            sender="traveller@example.com",
+            subject="Fwd",
+            body=(
+                "---------- Forwarded message ---------\n"
+                "From: Booking.com\n"
+                "<no-reply@cars.booking.com>\n"
+                "Date: Fri, 13 Nov 2026 14:36:29 +0000\n"
+                "Subject: Thanks! Your car rental with Budget is confirmed\n"
+            ),
+        )
+        assert candidate_senders(msg) == ["traveller@example.com", "no-reply@cars.booking.com"]
+
+    def test_headers_in_a_base64_text_part_are_read(self):
+        """The HTML part omits the quoted headers; the text/plain alternative
+        has them, base64-encoded, so only a decoded part shows them."""
+        import base64
+
+        from backend.parsers.engine import candidate_senders, candidate_subjects
+
+        quoted = (
+            "---------- Forwarded message ---------\r\n"
+            "From: Booking.com <no-reply@cars.booking.com>\r\n"
+            "Subject: Thanks! Your car rental with Budget is confirmed\r\n"
+        )
+        msg = _email(sender="traveller@example.com", subject="Fwd", body="<p>See below</p>")
+        msg.raw_eml = (
+            b"From: traveller@example.com\r\n"
+            b"Subject: Fwd\r\n"
+            b"MIME-Version: 1.0\r\n"
+            b'Content-Type: multipart/alternative; boundary="b"\r\n\r\n'
+            b"--b\r\n"
+            b'Content-Type: text/plain; charset="utf-8"\r\n'
+            b"Content-Transfer-Encoding: base64\r\n\r\n"
+            + base64.encodebytes(quoted.encode())
+            + b"\r\n--b\r\n"
+            b'Content-Type: text/html; charset="utf-8"\r\n\r\n'
+            b"<p>See below</p>\r\n"
+            b"--b--\r\n"
+        )
+        assert "no-reply@cars.booking.com" in candidate_senders(msg)
+        assert "Thanks! Your car rental with Budget is confirmed" in candidate_subjects(msg)
+
+    def test_a_complete_one_line_value_does_not_swallow_body_text(self):
+        """Wrapped values are gathered only when the label's line is empty."""
+        from backend.parsers.engine import candidate_subjects
+
+        msg = _email(
+            sender="traveller@example.com",
+            subject="Fwd",
+            body=(
+                "---------- Forwarded message ---------\n"
+                "From: no-reply@booking.com\n"
+                "Subject: Your booking is confirmed\n"
+                "Thanks for booking with us.\n"
+            ),
+        )
+        assert candidate_subjects(msg) == ["Fwd", "Your booking is confirmed"]
+
+    def test_a_subject_wrapped_inside_the_header_block_is_whole(self):
+        from backend.parsers.engine import candidate_subjects
+
+        msg = _email(
+            sender="traveller@example.com",
+            subject="Fwd:",
+            body=(
+                "---------- Forwarded message ---------\n"
+                "From: Booking.com <no-reply@cars.booking.com>\n"
+                "Subject: Thanks! Your car rental with Budget at Lisbon\n"
+                "Airport is confirmed\n"
+                "To: <traveller@example.com>\n\n"
+                "Thanks for booking with us.\n"
+            ),
+        )
+        assert candidate_subjects(msg) == [
+            "Fwd:",
+            "Thanks! Your car rental with Budget at Lisbon",
+            "Thanks! Your car rental with Budget at Lisbon Airport is confirmed",
+        ]
+
+    def test_a_colon_inside_a_wrapped_subject_is_not_a_header(self):
+        from backend.parsers.engine import candidate_subjects
+
+        msg = _email(
+            sender="traveller@example.com",
+            subject="Fwd:",
+            body=(
+                "---------- Forwarded message ---------\n"
+                "Subject:\n"
+                "Confirmation: Your booking is confirmed\n"
+                "To: traveller@example.com\n"
+            ),
+        )
+        assert candidate_subjects(msg) == ["Fwd:", "Confirmation: Your booking is confirmed"]
+
+    def test_body_text_before_a_header_keeps_the_one_line_subject(self):
+        from backend.parsers.engine import candidate_subjects
+
+        msg = _email(
+            sender="traveller@example.com",
+            subject="Fwd",
+            body=(
+                "---------- Forwarded message ---------\n"
+                "Subject: Your booking is confirmed\n"
+                "Thanks for booking with us.\n"
+                "Date: 16 May 2024\n"
+            ),
+        )
+        # Both readings, on purpose: the lines cannot tell body text from a
+        # wrapped subject here, so the one-line subject must never be lost.
+        assert candidate_subjects(msg) == [
+            "Fwd",
+            "Your booking is confirmed",
+            "Your booking is confirmed Thanks for booking with us.",
+        ]
+
+    def test_an_unlisted_header_closes_a_subject(self):
+        """Reply-To between Subject and To is a header, not more subject."""
+        from backend.parsers.engine import candidate_subjects
+
+        msg = _email(
+            sender="traveller@example.com",
+            subject="Fwd:",
+            body=(
+                "---------- Forwarded message ---------\n"
+                "From: Booking.com <no-reply@cars.booking.com>\n"
+                "Subject: Thanks! Your car rental with Budget is confirmed\n"
+                "Reply-To: cancel@cars.booking.com\n"
+                "To: <traveller@example.com>\n"
+            ),
+        )
+        assert candidate_subjects(msg) == [
+            "Fwd:",
+            "Thanks! Your car rental with Budget is confirmed",
+        ]
+
+    def test_a_folded_subject_ending_the_block_is_read_whole(self):
+        from backend.parsers.engine import candidate_subjects
+
+        msg = _email(
+            sender="traveller@example.com",
+            subject="Fwd:",
+            body=(
+                "---------- Forwarded message ---------\n"
+                "Subject: Thanks! Your car rental with Budget at Lisbon\n"
+                " Airport is confirmed\n"
+                "\n"
+                "Thanks for booking with us.\n"
+            ),
+        )
+        assert candidate_subjects(msg) == [
+            "Fwd:",
+            "Thanks! Your car rental with Budget at Lisbon Airport is confirmed",
+        ]
+
+    def test_a_quoted_printable_part_gives_the_decoded_name_first(self):
+        from backend.parsers.booking_com import _property_name_from
+        from backend.parsers.engine import candidate_subjects
+
+        msg = _email(sender="traveller@example.com", subject="Fwd", body="<p>See below</p>")
+        msg.raw_eml = (
+            b"From: traveller@example.com\r\n"
+            b"Subject: Fwd\r\n"
+            b"MIME-Version: 1.0\r\n"
+            b'Content-Type: text/plain; charset="utf-8"\r\n'
+            b"Content-Transfer-Encoding: quoted-printable\r\n\r\n"
+            b"---------- Forwarded message ---------\r\n"
+            b"From: noreply@booking.com\r\n"
+            b"Subject: Thanks! Your booking is confirmed at Caf=C3=A9 Hotel\r\n"
+        )
+        assert _property_name_from(candidate_subjects(msg), []) == "Caf\u00e9 Hotel"
+
+    def test_a_quoted_forward_does_not_read_its_body_as_a_fold(self):
+        from backend.parsers.engine import candidate_subjects
+
+        msg = _email(
+            sender="traveller@example.com",
+            subject="Fwd",
+            body=("> Subject: Your booking is confirmed\n> Thanks for booking with us.\n"),
+        )
+        assert candidate_subjects(msg) == ["Fwd", "Your booking is confirmed"]
+
+
 # ---------------------------------------------------------------------------
 # Subject-keyword coverage
 # ---------------------------------------------------------------------------

@@ -9,6 +9,8 @@ Flow:
 """
 
 import calendar
+import email
+import email.policy
 import logging
 import re
 from datetime import date as date_type
@@ -172,8 +174,8 @@ def match_rule_to_email(email_msg: EmailMessage, rules):
     emails forwarded via Gmail ("---------- Forwarded message ---------") still
     match the original sender's rule.
     """
-    senders = [email_msg.sender] + _extract_forwarded_senders(email_msg.body)
-    subjects = [email_msg.subject] + _extract_forwarded_subjects(email_msg.body)
+    senders = candidate_senders(email_msg)
+    subjects = candidate_subjects(email_msg)
 
     from .builtin_rules import SUBJECT_PATTERN
 
@@ -197,21 +199,165 @@ _FORWARDED_FROM_LABELS = r"From|De|Von|Fr[aå]n|Fra|Da|Van|Exp[eé]diteur|Remite
 _FORWARDED_SUBJECT_LABELS = r"Subject|Assunto|Asunto|Betreff|[ÄA]mne|Emne|Oggetto|Objet|Aihe"
 
 _forwarded_from_re = re.compile(
-    rf"^(?:{_FORWARDED_FROM_LABELS}):\s*(.+)$", re.MULTILINE | re.IGNORECASE
+    rf"^[ \t>]*(?:{_FORWARDED_FROM_LABELS}):[ \t]*(.*)$", re.MULTILINE | re.IGNORECASE
 )
 _forwarded_subject_re = re.compile(
-    rf"^(?:{_FORWARDED_SUBJECT_LABELS}):\s*(.+)$", re.MULTILINE | re.IGNORECASE
+    rf"^[ \t>]*(?:{_FORWARDED_SUBJECT_LABELS}):[ \t]*(.*)$", re.MULTILINE | re.IGNORECASE
 )
+# Gmail's HTML forward can wrap a header's value onto the lines below its label:
+#
+#   From:
+#   Booking.com
+#   <no-reply@cars.booking.com>
+#
+# A regex that requires the value on the label's line reads only "Booking.com"
+# there — no domain — so the sender-gated rental reader skips the mail. Gather a
+# few following lines, stopping at the next header or the forward separator.
+_FORWARDED_OTHER_HEADER_RE = re.compile(
+    rf"^[ \t>]*(?:{_FORWARDED_FROM_LABELS}|{_FORWARDED_SUBJECT_LABELS}|"
+    r"Date|Datum|Data|To|Para|An|Cc|Cco|Bcc|Sent|Enviado|"
+    r"Reply-To|Responder a|Responder para|Antwort an|Svara till|R[ée]pondre [àa]):",
+    re.IGNORECASE,
+)
+_FORWARDED_ADDRESS_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_FORWARDED_VALUE_LINES = 3
+_QUOTE_PREFIX_RE = re.compile(r"^(?:>[ ]?)+")
+
+
+def _forwarded_header_values(
+    body: str, pattern: re.Pattern[str], *, needs_address: bool = False
+) -> list[str]:
+    """Forwarded header values, whether they share the label's line or follow it.
+
+    With ``needs_address`` (a From: line), an inline value with no address in it
+    — "From: Booking.com" with "<no-reply@cars.booking.com>" on the next line —
+    also gathers the lines below, since the display name alone names no sender.
+    """
+    lines = body[:5000].splitlines()
+    values: list[str] = []
+    for index, line in enumerate(lines):
+        match = pattern.match(line)
+        if match is None:
+            continue
+        inline = match.group(1).strip()
+        # The lines below, up to the next header, the separator or a blank line.
+        parts: list[str] = []
+        ended_at_header = False
+        # An indented line is a header fold (RFC 5322): certainly more value.
+        folded = True
+        for follow in lines[index + 1 : index + 1 + _FORWARDED_VALUE_LINES]:
+            # The quote prefix ("> ", "> > ") is not indentation.
+            unquoted = _QUOTE_PREFIX_RE.sub("", follow)
+            stripped = unquoted.strip()
+            if not stripped or stripped.startswith("---"):
+                break
+            if _FORWARDED_OTHER_HEADER_RE.match(follow):
+                ended_at_header = True
+                break
+            folded = folded and unquoted[:1] in (" ", "\t")
+            parts.append(stripped)
+        if not inline or (needs_address and not _FORWARDED_ADDRESS_RE.search(inline)):
+            # The value starts below the label (or the inline part is a bare
+            # display name): the lines below are the value.
+            if inline or parts:
+                values.append(" ".join([inline, *parts]).strip())
+        elif parts and folded:
+            values.append(" ".join([inline, *parts]))
+        elif parts and ended_at_header:
+            # A value wrapped inside the header block ("Subject: Your car rental
+            # at Lisbon" / "Airport is confirmed" / "To: …"). Only when another
+            # header closes it: otherwise the next lines are the message body.
+            # The one-line reading stays a candidate too: what sits between a
+            # subject and the next header is not always more subject.
+            values.append(inline)
+            values.append(" ".join([inline, *parts]))
+        else:
+            values.append(inline)
+    return values
 
 
 def _extract_forwarded_senders(body: str) -> list[str]:
     """Extract From: addresses from forwarded-message headers in the email body."""
-    return _forwarded_from_re.findall(body[:5000])
+    values = []
+    for value in _forwarded_header_values(body, _forwarded_from_re, needs_address=True):
+        addresses = _FORWARDED_ADDRESS_RE.findall(value)
+        values.extend(addresses or [value])
+    return values
 
 
 def _extract_forwarded_subjects(body: str) -> list[str]:
     """Extract Subject: lines from forwarded-message headers in the email body."""
-    return _forwarded_subject_re.findall(body[:5000])
+    return _forwarded_header_values(body, _forwarded_subject_re)
+
+
+def _forwarded_sources(email_msg) -> list[str]:
+    """Texts that may carry an original header block.
+
+    The rendered body is first. The raw MIME copy is read too: some forwarders
+    put the quoted headers only in the text/plain part, which
+    ``get_email_body_and_html`` drops when an HTML part is present.
+    """
+    sources = [getattr(email_msg, "body", "") or ""]
+    raw = getattr(email_msg, "raw_eml", None)
+    # Decoded parts before the undecoded copy, whose quoted-printable text
+    # ("Caf=C3=A9") would otherwise be the first candidate read.
+    if isinstance(raw, bytes):
+        sources.extend(_decoded_text_parts(raw))
+        sources.append(raw.decode("utf-8", errors="replace"))
+    elif raw:
+        sources.extend(_decoded_text_parts(str(raw).encode("utf-8", errors="replace")))
+        sources.append(str(raw))
+    return sources
+
+
+def _decoded_text_parts(raw: bytes) -> list[str]:
+    """The text/plain parts of a raw message, transfer-decoded and in their own
+    charset. A forwarder that puts the quoted headers only in a base64 or
+    quoted-printable text part hides them from a scan of the undecoded bytes."""
+    try:
+        message = email.message_from_bytes(raw, policy=email.policy.default)
+    except Exception:  # noqa: BLE001 - an unreadable copy is just one source fewer
+        return []
+    texts: list[str] = []
+    for part in message.walk():
+        if part.get_content_type() != "text/plain" or part.is_attachment():
+            continue
+        payload = part.get_payload(decode=True)
+        if not isinstance(payload, bytes):
+            continue
+        try:
+            texts.append(payload.decode(part.get_content_charset() or "utf-8", errors="replace"))
+        except LookupError:  # a charset Python does not know
+            texts.append(payload.decode("utf-8", errors="replace"))
+    return texts
+
+
+def _unique(values) -> list[str]:
+    """Drop empty and duplicate candidates without disturbing their order."""
+    return list(dict.fromkeys(v.strip() for v in values if v and v.strip()))
+
+
+def candidate_senders(email_msg) -> list[str]:
+    """Every sender an email could honestly be from: the envelope From plus the
+    original From lines preserved in a forwarded body.
+
+    Forwarding replaces the envelope sender with the forwarder, so a
+    sender-gated reader that only looks at ``email_msg.sender`` silently skips
+    the booking it was written for. Airline rules have always used this list;
+    the lodging and rental readers use it too.
+    """
+    candidates = [getattr(email_msg, "sender", "") or ""]
+    for source in _forwarded_sources(email_msg):
+        candidates.extend(_extract_forwarded_senders(source))
+    return _unique(candidates)
+
+
+def candidate_subjects(email_msg) -> list[str]:
+    """The same idea for subjects: the outer Fwd: line and the original one."""
+    candidates = [getattr(email_msg, "subject", "") or ""]
+    for source in _forwarded_sources(email_msg):
+        candidates.extend(_extract_forwarded_subjects(source))
+    return _unique(candidates)
 
 
 def extract_flights_from_email(email_msg: EmailMessage, rule) -> list[dict]:
