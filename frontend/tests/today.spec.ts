@@ -98,8 +98,11 @@ test('the trip page offers Today only while the trip is on, and Today follows th
     // Today itself does re-read when only the trip id in the hash changes.
     await page.goto(`/#/trips/${tripId}/today`);
     await expect(page.locator('.today-trip')).toHaveText('E2E today', { timeout: 15000 });
+    await page.getByTestId('show-driver').click();
+    await expect(page.getByTestId('driver-card')).toBeVisible();
     await page.evaluate((id) => (location.hash = `#/trips/${id}/today`), pastId);
     await expect(page.locator('.today-trip')).toHaveText('E2E past', { timeout: 15000 });
+    await expect(page.getByTestId('driver-card')).toHaveCount(0);
   } finally {
     await page.request.delete(`/api/trips/${tripId}`);
     await page.request.delete(`/api/trips/${pastId}`);

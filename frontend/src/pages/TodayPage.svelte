@@ -101,7 +101,10 @@
   // only the hash's trip id does.
   $effect(() => {
     void params.id;
-    untrack(load);
+    untrack(() => {
+      driverCard = false; // a card opened for the last trip is not this one's
+      load();
+    });
   });
 
   function addDays(iso: string, n: number): string {
