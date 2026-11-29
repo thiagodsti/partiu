@@ -18,6 +18,7 @@ again from 0, which a page treats as a change).
 """
 
 import os
+import secrets
 import threading
 import time
 from collections import deque
@@ -52,6 +53,10 @@ class Revision:
 class PresenceService:
     def __init__(self, clock=time.monotonic) -> None:
         self._clock = clock
+        # Changes with every process: revision 3 before a restart and revision
+        # 3 after it are different moments, and a page holding the old one
+        # must re-read rather than compare numbers.
+        self.generation = secrets.token_hex(6)
         self._lock = threading.Lock()
         # trip_id -> (user_id, tab) -> _Seen
         self._seen: dict[str, dict[tuple[int, str], _Seen]] = {}
@@ -108,7 +113,7 @@ class PresenceService:
             )
 
     def changed_by_others(
-        self, trip_id: str, user_id: int, since: int | None
+        self, trip_id: str, user_id: int, since: int | None, generation: str | None = None
     ) -> tuple[bool, str | None]:
         """Whether someone other than ``user_id`` wrote after revision ``since``,
         and the latest such author's name. A ``since`` the server cannot answer
@@ -117,6 +122,8 @@ class PresenceService:
         change is what this exists to prevent."""
         if since is None:
             return False, None
+        if generation is not None and generation != self.generation:
+            return True, None
         with self._lock:
             rev = self._revisions.get(trip_id)
             number = rev.number if rev else 0
@@ -135,6 +142,7 @@ class PresenceService:
         with self._lock:
             self._seen.clear()
             self._revisions.clear()
+            self.generation = secrets.token_hex(6)
 
 
 presence_service = PresenceService()

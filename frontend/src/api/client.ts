@@ -441,6 +441,8 @@ export interface TripViewer {
 export interface TripPresence {
   viewers: TripViewer[];
   revision: number;
+  /** The server process `revision` belongs to; sent back with `since`. */
+  generation: string;
   /** Someone else wrote after `since`; `changed_by` names the latest. */
   changed_by_others: boolean;
   changed_by: string | null;
@@ -448,8 +450,8 @@ export interface TripPresence {
 }
 
 export const presenceApi = {
-  beat: (tripId: string, tab: string, page: PresencePage, since: number | null) =>
-    _request<TripPresence>('POST', `/api/trips/${tripId}/presence`, { tab, page, since }),
+  beat: (tripId: string, tab: string, page: PresencePage, since: number | null, generation: string | null) =>
+    _request<TripPresence>('POST', `/api/trips/${tripId}/presence`, { tab, page, since, generation }),
   /** On leaving the page. `keepalive` lets it finish while the page unloads;
    * a lost one only means the viewer lingers until their presence expires. */
   leave: (tripId: string, tab: string) =>

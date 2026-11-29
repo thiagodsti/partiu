@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import type { TripViewer } from "../api/client";
   import { watchTrip } from "../lib/presence";
+  import { toasts } from "../lib/toastStore";
   import PresenceBadges from "../components/PresenceBadges.svelte";
   import ChangedBanner from "../components/ChangedBanner.svelte";
   import { location } from "svelte-spa-router";
@@ -71,6 +72,7 @@
         settingsApi.get().catch(() => null),
       ]);
       trip = t;
+      savedNote = t.note || null;
       immichConfigured = !!(s?.immich_url && s?.immich_api_key_set);
       immichBaseUrl = s?.immich_url?.replace(/\/$/, "") ?? "";
       defaultCurrency = s?.default_currency ?? "EUR";
@@ -196,15 +198,50 @@
   let noteSaving = $state(false);
   let noteSaved = $state(false);
   let noteTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The note as last saved; null until known (then nothing is pending). */
+  let savedNote: string | null | undefined = undefined;
+  /** The autosave on its way, if any: its answer decides what is stored. */
+  let activeNoteSave: Promise<unknown> | null = null;
+  let leftPage = false;
+  onDestroy(() => (leftPage = true));
+
+  /** Someone else changed the trip: save the note until what is on screen is
+   * what is stored — it may still be typed in meanwhile — then reload. A
+   * failed save keeps the page, so the draft is not lost. */
+  async function refreshForChange() {
+    if (noteTimer) clearTimeout(noteTimer);
+    noteTimer = null;
+    try {
+      while (activeNoteSave) await activeNoteSave.catch(() => {});
+      while (!leftPage && trip && savedNote !== undefined && (trip.note || null) !== savedNote) {
+        const sending = trip.note || null;
+        await tripsApi.setNote(trip.id, sending);
+        savedNote = sending;
+      }
+    } catch {
+      if (!leftPage) toasts.show($t("presence.save_first"), "error");
+      return;
+    }
+    // Gone to another page meanwhile: reloading would reset that one instead.
+    if (!leftPage) window.location.reload();
+  }
 
   function scheduleNoteSave(value: string) {
     if (!trip) return;
     trip = { ...trip, note: value };
     if (noteTimer) clearTimeout(noteTimer);
     noteTimer = setTimeout(async () => {
+      noteTimer = null;
       noteSaving = true;
-      await tripsApi.setNote(trip!.id, value || null);
-      noteSaving = false;
+      const saving = tripsApi.setNote(trip!.id, value || null);
+      activeNoteSave = saving;
+      try {
+        await saving;
+        savedNote = value || null;
+      } finally {
+        if (activeNoteSave === saving) activeNoteSave = null;
+        noteSaving = false;
+      }
       noteSaved = true;
       setTimeout(() => {
         noteSaved = false;
@@ -603,7 +640,7 @@
 
 <div class="main-content trip-page">
   {#if changedBy}
-    <ChangedBanner by={changedBy.by} onrefresh={() => window.location.reload()} />
+    <ChangedBanner by={changedBy.by} onrefresh={refreshForChange} />
   {/if}
   {#if loading}
     <LoadingScreen message={$t("trip.loading")} />

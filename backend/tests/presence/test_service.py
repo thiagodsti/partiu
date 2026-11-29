@@ -73,3 +73,15 @@ class TestRevision:
         # Older than the history: unknown, so changed.
         assert p.changed_by_others("t", 1, since=1) == (True, None)
         assert p.changed_by_others("t", 1, since=HISTORY) == (False, None)
+
+    def test_a_revision_from_before_a_restart_counts_as_changed(self):
+        before = PresenceService()
+        before.bump("t", 2, "barbara")
+        old_generation = before.generation
+        after = PresenceService()  # the process restarted
+        after.bump("t", 1, "thiago")  # the counter is at 1 again
+        assert after.changed_by_others("t", 1, since=1, generation=old_generation) == (True, None)
+        assert after.changed_by_others("t", 1, since=1, generation=after.generation) == (
+            False,
+            None,
+        )

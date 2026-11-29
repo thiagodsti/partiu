@@ -9,6 +9,7 @@ import { initialOf, watchTrip } from './presence';
 const answer = (over: Record<string, unknown> = {}) => ({
   viewers: [],
   revision: 0,
+  generation: 'g1',
   changed_by_others: false,
   changed_by: null,
   heartbeat_seconds: 15,
@@ -31,11 +32,11 @@ describe('presence', () => {
     const stop = watchTrip('t1', 'plan', { onViewers, onChange });
     await vi.advanceTimersByTimeAsync(0);
     expect(onViewers).toHaveBeenCalledWith([{ user_id: 2, username: 'barbara', page: 'plan' }]);
-    expect(beat).toHaveBeenLastCalledWith('t1', expect.any(String), 'plan', null);
+    expect(beat).toHaveBeenLastCalledWith('t1', expect.any(String), 'plan', null, null);
     expect(onChange).not.toHaveBeenCalled(); // the first answer is the baseline
 
     await vi.advanceTimersByTimeAsync(15_000);
-    expect(beat).toHaveBeenLastCalledWith('t1', expect.any(String), 'plan', 3);
+    expect(beat).toHaveBeenLastCalledWith('t1', expect.any(String), 'plan', 3, 'g1');
     expect(onChange).toHaveBeenCalledWith('barbara');
     stop();
     expect(leave).toHaveBeenCalledWith('t1', expect.any(String));
@@ -59,6 +60,21 @@ describe('presence', () => {
     expect(onViewers).toHaveBeenCalledWith([]);
     await vi.advanceTimersByTimeAsync(15_000);
     expect(beat).toHaveBeenCalledTimes(2);
+    stop();
+  });
+
+  it('one heartbeat at a time, even when the tab comes back mid-request', async () => {
+    let release!: (v: unknown) => void;
+    beat.mockImplementationOnce(() => new Promise((r) => (release = r)));
+    beat.mockResolvedValue(answer());
+    const stop = watchTrip('t1', 'plan', { onViewers: vi.fn() });
+    document.dispatchEvent(new Event('visibilitychange')); // visible again
+    expect(beat).toHaveBeenCalledTimes(1); // the second waits for the first
+    release(answer());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(beat).toHaveBeenCalledTimes(2); // then runs once, not as a second loop
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(beat).toHaveBeenCalledTimes(3);
     stop();
   });
 

@@ -1017,5 +1017,6 @@
   "presence.page_today": "Today screen",
   "presence.changed_by": "{name} changed this trip.",
   "presence.changed": "This trip was changed by someone else.",
-  "presence.refresh": "Refresh"
+  "presence.refresh": "Refresh",
+  "presence.save_first": "Your note could not be saved, so the page was not reloaded. Try again."
 }

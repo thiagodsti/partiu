@@ -17,7 +17,7 @@ const { mockGet, mockSettingsGet, mockRefreshImage, mockCheckImmichAlbum, mockDo
 
 vi.mock('../api/client', () => ({
   presenceApi: {
-    beat: vi.fn().mockResolvedValue({ viewers: [], revision: 0, changed_by_others: false, changed_by: null, heartbeat_seconds: 15 }),
+    beat: vi.fn().mockResolvedValue({ viewers: [], revision: 0, generation: 'g', changed_by_others: false, changed_by: null, heartbeat_seconds: 15 }),
     leave: vi.fn(),
   },
   tripsApi: {

@@ -131,3 +131,23 @@ class TestRevisionMiddleware:
             < 400
         )
         assert _beat(thiago, trip_id).json()["revision"] == start + 1
+
+
+class TestFlightEdits:
+    def test_editing_a_flight_counts_as_a_change_to_its_trip(self, api_app):
+        from backend.database import db_write
+
+        thiago, tid = _login(api_app, "rev_flight")
+        trip_id = thiago.post("/api/trips", json={"name": "X"}).json()["id"]
+        with db_write() as conn:
+            conn.execute(
+                "INSERT INTO flights (id, user_id, trip_id, flight_number, departure_airport,"
+                " arrival_airport, departure_datetime, arrival_datetime, created_at, updated_at)"
+                " VALUES ('f-live', ?, ?, 'TP1', 'LIS', 'OPO', '2027-05-20T10:00:00+00:00',"
+                " '2027-05-20T11:00:00+00:00', '2027-01-01', '2027-01-01')",
+                (tid, trip_id),
+            )
+        start = _beat(thiago, trip_id).json()["revision"]
+        r = thiago.patch("/api/flights/f-live", json={"notes": "window seat"})
+        assert r.status_code < 400, r.text
+        assert _beat(thiago, trip_id).json()["revision"] == start + 1

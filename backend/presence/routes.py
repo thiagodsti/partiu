@@ -26,10 +26,13 @@ def heartbeat(trip_id: str, body: HeartbeatDTO, user: dict = Depends(get_current
     _check(trip_id, user)
     presence_service.beat(trip_id, user["id"], user["username"], body.tab, body.page)
     rev = presence_service.revision(trip_id)
-    changed, by = presence_service.changed_by_others(trip_id, user["id"], body.since)
+    changed, by = presence_service.changed_by_others(
+        trip_id, user["id"], body.since, body.generation
+    )
     return PresenceDTO(
         viewers=[ViewerDTO(**v) for v in presence_service.others(trip_id, user["id"])],
         revision=rev.number,
+        generation=presence_service.generation,
         changed_by_others=changed,
         changed_by=by,
         heartbeat_seconds=HEARTBEAT_SECONDS,

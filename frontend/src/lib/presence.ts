@@ -21,7 +21,12 @@ function newTab(): string {
 export function watchTrip(tripId: string, page: PresencePage, handlers: PresenceHandlers): () => void {
   const tab = newTab();
   let since: number | null = null;
+  let generation: string | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  // One heartbeat at a time: a second one started while the first is out
+  // would leave two loops polling and could apply `since` out of order.
+  let inFlight = false;
+  let again = false;
   let every = 15_000;
   let stopped = false;
 
@@ -29,18 +34,32 @@ export function watchTrip(tripId: string, page: PresencePage, handlers: Presence
     if (stopped) return;
     if (timer) clearTimeout(timer);
     timer = null;
+    if (inFlight) {
+      again = true;
+      return;
+    }
+    inFlight = true;
     try {
-      const p = await presenceApi.beat(tripId, tab, page, since);
+      const p = await presenceApi.beat(tripId, tab, page, since, generation);
       if (stopped) return;
       handlers.onViewers(p.viewers);
       if (since !== null && p.changed_by_others) handlers.onChange?.(p.changed_by);
       since = p.revision;
+      generation = p.generation;
       every = Math.max(1, p.heartbeat_seconds) * 1000;
     } catch {
       // Offline or signed out: nobody to show, and try again later.
       if (!stopped) handlers.onViewers([]);
+    } finally {
+      inFlight = false;
     }
-    if (!stopped && !document.hidden) timer = setTimeout(beat, every);
+    if (stopped || document.hidden) return;
+    if (again) {
+      again = false;
+      beat();
+    } else {
+      timer = setTimeout(beat, every);
+    }
   }
 
   function onVisibility() {

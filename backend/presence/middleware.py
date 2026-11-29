@@ -14,21 +14,44 @@ from starlette.requests import Request
 from .service import presence_service
 
 _TRIP_PATH = re.compile(r"^/api/trips/([^/]+)(?:/|$)")
+# A flight is edited at /api/flights/{id}, not under its trip; it is on the
+# planner all the same.
+_FLIGHT_PATH = re.compile(r"^/api/flights/([^/]+)(?:/|$)")
 _WRITES = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
 class RevisionMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
-        response = await call_next(request)
-        if request.method not in _WRITES or response.status_code >= 400:
-            return response
+        if request.method not in _WRITES:
+            return await call_next(request)
         path = request.url.path
-        m = _TRIP_PATH.match(path)
-        if not m or path.rstrip("/").endswith("/presence"):
+        trips: set[str] = set()
+        flight = _FLIGHT_PATH.match(path)
+        if flight:
+            # Read before the write too: a delete or an ungroup takes the
+            # flight away from the trip it was on.
+            trips |= _flight_trips(flight.group(1))
+        response = await call_next(request)
+        if response.status_code >= 400:
             return response
-        user_id, username = _who(request)
-        presence_service.bump(m.group(1), user_id, username)
+        m = _TRIP_PATH.match(path)
+        if m and not path.rstrip("/").endswith("/presence"):
+            trips.add(m.group(1))
+        if flight:
+            trips |= _flight_trips(flight.group(1))
+        if trips:
+            user_id, username = _who(request)
+            for trip_id in trips:
+                presence_service.bump(trip_id, user_id, username)
         return response
+
+
+def _flight_trips(flight_id: str) -> set[str]:
+    from ..database import db_conn
+
+    with db_conn() as conn:
+        row = conn.execute("SELECT trip_id FROM flights WHERE id = ?", (flight_id,)).fetchone()
+    return {row["trip_id"]} if row and row["trip_id"] else set()
 
 
 def _who(request: Request) -> tuple[int | None, str | None]:

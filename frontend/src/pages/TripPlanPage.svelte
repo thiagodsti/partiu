@@ -64,11 +64,18 @@
    * Note saves pass false — they are retried from `unsavedNotes` instead. */
   function track<T>(p: Promise<T>, sticky = true): Promise<T> {
     pendingSaves.add(p);
+    writesStarted++;
     p.catch(() => {
       if (sticky) writeFailed = true;
-    }).finally(() => pendingSaves.delete(p));
+    }).finally(() => {
+      pendingSaves.delete(p);
+      // A change from someone else held back by this save: pull it in now.
+      if (!pendingSaves.size) retryHeldChange();
+    });
     return p;
   }
+  /** Counts saves started here, so a re-read that a save overtook is dropped. */
+  let writesStarted = 0;
   /** plannerApi with every call tracked. */
   const api = Object.fromEntries(
     Object.entries(plannerApi).map(([k, fn]) => [
@@ -1158,6 +1165,7 @@
   /** Re-read what someone else may have changed, keeping any note typed here
    * and not saved yet. */
   async function refreshFromOthers() {
+    const writesBefore = writesStarted;
     try {
       const [segs, sts, plan, dn] = await Promise.all([
         segmentsApi.list(params.id),
@@ -1165,6 +1173,13 @@
         plannerApi.get(params.id),
         dayNotesApi.list(params.id),
       ]);
+      // Something was saved or started being edited while this was read: the
+      // answer may predate it. Keep the banner and read again once idle.
+      if (writesStarted !== writesBefore || busy()) {
+        changedBy ??= { by: null };
+        retryHeldChange();
+        return;
+      }
       const dirty = new Set(unsavedNotes);
       segments = segs;
       stays = sts;
@@ -1189,6 +1204,15 @@
   function othersChanged(by: string | null) {
     if (busy()) changedBy = { by };
     else refreshFromOthers();
+  }
+
+  /** Pull in a held-back change once nothing here is in progress; while
+   * something is, the save settling (`track`) or focus leaving calls again. */
+  function retryHeldChange() {
+    if (!changedBy) return;
+    setTimeout(() => {
+      if (changedBy && !busy()) refreshFromOthers();
+    }, 0);
   }
 
   function onFocusOut() {
