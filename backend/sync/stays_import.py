@@ -318,10 +318,13 @@ def _place_existing(user_id: int, existing, stay: dict) -> None:
     stored = repository.get(existing["id"], existing["trip_id"])
     if stored is None:
         return
-    if not stored.place.local_address and stay.get("local_address"):
-        repository.update(
-            existing["id"], existing["trip_id"], {"local_address": stay["local_address"]}
+    if (
+        not stored.place.local_address
+        and stay.get("local_address")
+        and repository.fill_local_address(
+            existing["id"], existing["trip_id"], stay["local_address"]
         )
+    ):
         logger.info("User %d: kept the local address of '%s'", user_id, stored.place.name[:40])
     if stored.place.lat is not None:
         return

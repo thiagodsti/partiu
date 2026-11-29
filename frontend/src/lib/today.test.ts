@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Flight, PlanItem, TripSegment, TripStay } from '../api/types';
-import { dateKeyIn, eventsOn, mapLinks, nextEvent, untilParts, wallClockToInstant, zoneOfDay } from './today';
+import { addressLang, dateKeyIn, eventsOn, isCalendarDate, mapLinks, nextEvent, todayAt, untilParts, wallClockToInstant, zoneOfDay } from './today';
 
 const stay = (over: Partial<TripStay> = {}): TripStay =>
   ({
@@ -150,5 +150,68 @@ describe('today', () => {
     const noPin = stay({ place: { ...chengdu.place, lat: null, lon: null } });
     // The search uses the address a Chinese map can read.
     expect(mapLinks(noPin)[0].href).toContain(encodeURIComponent('成都市青羊区小通巷1号'));
+  });
+
+  it('today is the date where the stay is, even when the device is a day behind', () => {
+    const beijing = stay({
+      place: { name: 'B', address: null, lat: null, lon: null, timezone: 'Asia/Shanghai', country_code: 'CN' },
+      check_in_date: '2026-11-29',
+      check_out_date: '2026-12-02',
+    });
+    // 23:00 UTC on the 28th is 07:00 on the 29th in Beijing, the first night.
+    expect(todayAt([beijing], new Date('2026-11-28T23:00:00Z'))).toBe('2026-11-29');
+    // The last instant of the 1st in Beijing, then the first of the 2nd (check-out).
+    expect(todayAt([beijing], new Date('2026-12-01T15:59:59.999Z'))).toBe('2026-12-01');
+    expect(todayAt([beijing], new Date('2026-12-01T16:00:00.000Z'))).toBe('2026-12-02');
+  });
+
+  it('a ?date has to be a real day', () => {
+    expect(isCalendarDate('2026-11-29')).toBe(true);
+    expect(isCalendarDate('2028-02-29')).toBe(true);
+    expect(isCalendarDate('2026-02-30')).toBe(false);
+    expect(isCalendarDate('2026-13-01')).toBe(false);
+    expect(isCalendarDate('tomorrow')).toBe(false);
+  });
+
+  it('a flight the live status reports cancelled is not on the day either', () => {
+    const events = eventsOn('2026-11-28', {
+      tripId: 't1',
+      flights: [flight({ live_status: 'cancelled', departure_datetime: '2026-11-28T18:00:00Z', arrival_datetime: '2026-11-28T19:00:00Z' })],
+      segments: [],
+      stays: [],
+      rentals: [],
+      items: [],
+    });
+    expect(events).toEqual([]);
+  });
+
+  it('gate and seat are labelled in the page\'s language', () => {
+    const [e] = eventsOn('2026-11-28', {
+      tripId: 't1',
+      flights: [flight({ departure_gate: '12', departure_datetime: '2026-11-28T18:00:00Z', arrival_datetime: '2026-11-28T19:00:00Z' })],
+      segments: [],
+      stays: [],
+      rentals: [],
+      items: [],
+      labels: { gate: 'Portão', seat: 'Assento' },
+    });
+    expect(e.detail).toBe('T1 · Portão 12 · Assento 12A');
+  });
+
+  it('next is the earliest ahead, whatever order the list is in', () => {
+    const at = (iso: string) => ({ key: iso, kind: 'item' as const, at: new Date(iso), time: null, title: iso });
+    const now = new Date('2026-11-28T10:00:00Z');
+    expect(nextEvent([at('2026-11-28T20:00:00Z'), at('2026-11-28T12:00:00Z'), at('2026-11-28T09:00:00Z')], now)?.title).toBe(
+      '2026-11-28T12:00:00Z',
+    );
+  });
+
+  it('a local-script address is tagged with its language', () => {
+    expect(addressLang('成都市青羊区小通巷1号', 'CN')).toBe('zh');
+    expect(addressLang('東京都新宿区西新宿2-8-1', 'JP')).toBe('ja');
+    expect(addressLang('とうきょう', null)).toBe('ja');
+    expect(addressLang('서울특별시 중구', 'KR')).toBe('ko');
+    expect(addressLang('臺北市信義區', 'TW')).toBe('zh-Hant');
+    expect(addressLang('Rua Garrett 120', 'PT')).toBeUndefined();
   });
 });

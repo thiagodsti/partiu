@@ -777,3 +777,27 @@ class TestLocalAddressFromTripCom:
             "SELECT local_address FROM trip_stays WHERE id = ?", (stay_id,)
         ).fetchone()
         assert row["local_address"] == "手写"
+
+    def test_the_fill_checks_emptiness_in_the_write_itself(self, conn):
+        """A hand-typed address that lands after the importer read the row
+        survives: the write only matches a row whose column is still empty."""
+        from conftest import load_anonymized_fixture
+
+        from backend.stays.repository import StayRepository
+        from backend.sync.stays_import import import_lodging_from_email
+
+        user_id = _make_user(conn)
+        email = load_anonymized_fixture("trip_com_hotel_confirmation_anonymized.json")
+        (stay_id,) = import_lodging_from_email(email, user_id)
+        trip_id = conn.execute(
+            "SELECT trip_id FROM trip_stays WHERE id = ?", (stay_id,)
+        ).fetchone()["trip_id"]
+        repo = StayRepository()
+        conn.execute("UPDATE trip_stays SET local_address = '' WHERE id = ?", (stay_id,))
+        conn.commit()
+        assert repo.fill_local_address(stay_id, trip_id, "甲") is True
+        assert repo.fill_local_address(stay_id, trip_id, "乙") is False
+        row = conn.execute(
+            "SELECT local_address FROM trip_stays WHERE id = ?", (stay_id,)
+        ).fetchone()
+        assert row["local_address"] == "甲"

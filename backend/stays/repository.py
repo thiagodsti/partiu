@@ -118,6 +118,19 @@ class StayRepository:
                 params,
             )
 
+    def fill_local_address(self, stay_id: str, trip_id: str, value: str) -> bool:
+        """Set ``local_address`` only while it is still empty, checked in the
+        same statement, so an address typed by hand between a read and this
+        write is never overwritten. True when a row changed."""
+        with db_write() as conn:
+            cur = conn.execute(
+                "UPDATE trip_stays SET local_address = ?, updated_at = ?"
+                " WHERE id = ? AND trip_id = ?"
+                " AND (local_address IS NULL OR local_address = '')",
+                (value, now_iso(), stay_id, trip_id),
+            )
+            return cur.rowcount > 0
+
     def delete(self, stay_id: str, trip_id: str) -> None:
         with db_write() as conn:
             conn.execute(

@@ -1005,5 +1005,9 @@
   "today.driver_hint": "Tap anywhere to close",
   "today.map_google": "Google Maps",
   "today.map_apple": "Apple Maps",
-  "today.map_amap": "Amap (高德)"
+  "today.map_amap": "Amap (高德)",
+  "today.gate": "Gate",
+  "today.seat": "Seat",
+  "today.partial": "Part of this trip didn't load, so this day may be missing things.",
+  "today.retry": "Try again"
 }

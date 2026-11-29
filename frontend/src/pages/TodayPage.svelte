@@ -17,13 +17,14 @@
   import { parseDayNote } from '../lib/dayNotes';
   import { t, locale } from '../lib/i18n';
   import {
-    dateKeyIn,
+    addressLang,
+    isCalendarDate,
     mapLinks,
     eventsOn,
     nextEvent,
     stayForNight,
+    todayAt,
     untilParts,
-    zoneOfDay,
     type TodayEvent,
   } from '../lib/today';
   import TopNav from '../components/TopNav.svelte';
@@ -44,6 +45,9 @@
   let notes = $state<Record<string, string>>({});
   let loading = $state(true);
   let error = $state<string | null>(null);
+  /** Some part of the trip did not load: the day shown may be missing things,
+   * which must not read as "nothing planned". */
+  let partial = $state(false);
   let copied = $state(false);
   /** The stay's address shown big, for a taxi driver to read. */
   let driverCard = $state(false);
@@ -56,14 +60,22 @@
   async function load() {
     loading = true;
     error = null;
+    partial = false;
+    // Everything but the trip itself may fail on its own; it then counts as
+    // empty for the page, and `partial` says so with a retry.
+    const soft = <T,>(p: Promise<T>, empty: T): Promise<T> =>
+      p.catch(() => {
+        partial = true;
+        return empty;
+      });
     try {
       const [tr, segs, sts, rts, plan, dn] = await Promise.all([
         tripsApi.get(params.id),
-        segmentsApi.list(params.id).catch(() => [] as TripSegment[]),
-        staysApi.list(params.id).catch(() => [] as TripStay[]),
-        carRentalsApi.list(params.id).catch(() => [] as TripCarRental[]),
-        plannerApi.get(params.id).catch(() => null),
-        dayNotesApi.list(params.id).catch(() => []),
+        soft(segmentsApi.list(params.id), [] as TripSegment[]),
+        soft(staysApi.list(params.id), [] as TripStay[]),
+        soft(carRentalsApi.list(params.id), [] as TripCarRental[]),
+        soft(plannerApi.get(params.id), null),
+        soft(dayNotesApi.list(params.id), []),
       ]);
       trip = tr;
       segments = segs;
@@ -89,9 +101,8 @@
    * zone of that night's stay (a phone on home time can be a day off). */
   const asked = $derived(new URLSearchParams($querystring ?? '').get('date'));
   const today = $derived.by(() => {
-    if (asked && /^\d{4}-\d{2}-\d{2}$/.test(asked)) return asked;
-    const local = dateKeyIn(now);
-    return dateKeyIn(now, zoneOfDay(stays, local));
+    if (asked && isCalendarDate(asked)) return asked;
+    return todayAt(stays, now);
   });
   const tomorrow = $derived(addDays(today, 1));
 
@@ -122,6 +133,7 @@
     stays,
     rentals,
     items,
+    labels: { gate: $t('today.gate'), seat: $t('today.seat') },
   });
   const todayEvents = $derived(eventsOn(today, data));
   const tomorrowEvents = $derived(eventsOn(tomorrow, data));
@@ -152,8 +164,22 @@
     });
   }
 
+  let driverButton = $state<HTMLButtonElement | null>(null);
+
+  /** The driver card is a modal with nothing to tab to: focus goes to it,
+   * stays on it, and returns to "Show the driver" when it closes. */
   function focusNode(node: HTMLElement) {
     node.focus();
+    return {
+      destroy() {
+        driverButton?.focus();
+      },
+    };
+  }
+
+  function driverKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape') driverCard = false;
+    else if (e.key === 'Tab') e.preventDefault();
   }
 
   async function copyAddress(text: string) {
@@ -183,6 +209,13 @@
         {#if city}<span> · 📍 {city}</span>{/if}
       </p>
     </header>
+
+    {#if partial}
+      <p class="today-partial" role="alert" data-testid="today-partial">
+        ⚠️ {$t('today.partial')}
+        <button class="btn btn-secondary btn-sm" type="button" onclick={load}>{$t('today.retry')}</button>
+      </p>
+    {/if}
 
     {#if !inTrip}
       <p class="today-outside">{$t('today.outside')}</p>
@@ -227,7 +260,7 @@
         <div class="today-stay" data-testid="today-stay">
           <p class="today-stay-name">🛏 {tonight.place.name}</p>
           {#if tonight.place.local_address}
-            <p class="today-stay-local" lang="zh" data-testid="today-local-address">{tonight.place.local_address}</p>
+            <p class="today-stay-local" lang={addressLang(tonight.place.local_address, tonight.place.country_code)} data-testid="today-local-address">{tonight.place.local_address}</p>
           {/if}
           {#if tonight.place.address}<p class="today-stay-address">{tonight.place.address}</p>{/if}
           <p class="today-stay-out">
@@ -235,7 +268,7 @@
           </p>
           <div class="today-stay-actions">
             {#if tonight.place.local_address || tonight.place.address}
-              <button class="btn btn-primary btn-sm" type="button" data-testid="show-driver" onclick={() => (driverCard = true)}>
+              <button class="btn btn-primary btn-sm" type="button" data-testid="show-driver" bind:this={driverButton} onclick={() => (driverCard = true)}>
                 🚕 {$t('today.show_driver')}
               </button>
             {/if}
@@ -268,11 +301,11 @@
             tabindex="-1"
             data-testid="driver-card"
             onclick={() => (driverCard = false)}
-            onkeydown={(e) => { if (e.key === 'Escape') driverCard = false; }}
+            onkeydown={driverKeydown}
             use:focusNode
           >
             <p class="driver-hint">{$t('today.driver_hint')}</p>
-            <p class="driver-address" lang={tonight.place.local_address ? 'zh' : undefined}>
+            <p class="driver-address" lang={addressLang(tonight.place.local_address, tonight.place.country_code)}>
               {tonight.place.local_address || tonight.place.address}
             </p>
             <p class="driver-name">{tonight.place.name}</p>
@@ -315,6 +348,17 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-md);
+  }
+  .today-partial {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-sm);
+    margin: 0;
+    padding: var(--space-sm) var(--space-md);
+    border: 1px solid var(--warning);
+    border-radius: var(--radius-md, 8px);
+    color: var(--text-secondary);
   }
   .today-head h1 {
     margin: 0;

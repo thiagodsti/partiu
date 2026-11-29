@@ -17,10 +17,13 @@ test.use({ serviceWorkers: 'block' });
 const { username: USER, password: PASS } = ACCOUNTS.todayUser;
 const ZONE = 'Europe/Lisbon';
 
-function lisbonDate(offsetDays: number): string {
-  const d = new Date(Date.now() + offsetDays * 86_400_000);
-  return new Intl.DateTimeFormat('en-CA', { timeZone: ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+/** Today in `zone` plus `offsetDays` calendar days (not 24-hour steps). */
+function zoneDate(zone: string, offsetDays: number): string {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const [y, m, d] = today.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + offsetDays)).toISOString().slice(0, 10);
 }
+const lisbonDate = (offsetDays: number) => zoneDate(ZONE, offsetDays);
 
 async function tripAroundToday(page: Page): Promise<string> {
   const [yesterday, today, tomorrow, after] = [-1, 0, 1, 2].map(lisbonDate);
@@ -99,10 +102,7 @@ test('the trip page offers Today only while the trip is on', async ({ page }) =>
 
 test('in China the stay reads in Chinese, opens big for the driver, and maps with Amap', async ({ page }) => {
   await signInPage(page, USER, PASS);
-  const day = (o: number) =>
-    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(
-      new Date(Date.now() + o * 86_400_000),
-    );
+  const day = (o: number) => zoneDate('Asia/Shanghai', o);
   const trip = await page.request.post('/api/trips', {
     data: { name: 'E2E Chengdu', planned_start_date: day(-1), planned_end_date: day(2) },
   });

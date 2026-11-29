@@ -13,6 +13,7 @@
  * when nothing says otherwise).
  */
 import type { Flight, PlanItem, TripCarRental, TripSegment, TripStay } from '../api/types';
+import { isFlightCancelled } from './utils';
 
 export type TodayKind = 'flight' | 'segment' | 'check_in' | 'check_out' | 'pickup' | 'dropoff' | 'item';
 
@@ -94,6 +95,40 @@ export function zoneOfDay(stays: TripStay[], date: string): string | null {
   return leaving?.place.timezone ?? null;
 }
 
+/** Today where the traveller is. The device's date can be a day off (a phone
+ * still on home time), so each stay's zone is asked for its own date there,
+ * and the first stay whose night it is — or whose check-out morning — wins;
+ * with none, the device's date. */
+export function todayAt(stays: TripStay[], now: Date): string {
+  for (const s of stays) {
+    const tz = s.place.timezone;
+    if (!tz) continue;
+    const there = dateKeyIn(now, tz);
+    if (s.check_in_date <= there && there < s.check_out_date) return there;
+  }
+  for (const s of stays) {
+    const tz = s.place.timezone;
+    if (!tz) continue;
+    const there = dateKeyIn(now, tz);
+    if (s.check_out_date === there) return there;
+  }
+  return dateKeyIn(now);
+}
+
+/** A real YYYY-MM-DD calendar date (no 2026-02-30). */
+export function isCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  const back = new Date(Date.UTC(y, m - 1, d));
+  return back.getUTCFullYear() === y && back.getUTCMonth() === m - 1 && back.getUTCDate() === d;
+}
+
+/** Labels the page translates; English by default. */
+export interface DayLabels {
+  gate: string;
+  seat: string;
+}
+
 interface DayData {
   tripId: string;
   flights: Flight[];
@@ -101,15 +136,17 @@ interface DayData {
   stays: TripStay[];
   rentals: TripCarRental[];
   items: PlanItem[];
+  labels?: DayLabels;
 }
 
 /** Everything that happens on `date`, timed things first in time order. */
 export function eventsOn(date: string, data: DayData): TodayEvent[] {
   const out: TodayEvent[] = [];
   const zone = zoneOfDay(data.stays, date);
+  const labels = data.labels ?? { gate: 'Gate', seat: 'Seat' };
 
   for (const f of data.flights) {
-    if (f.status === 'cancelled' || !f.departure_datetime) continue;
+    if (isFlightCancelled(f) || !f.departure_datetime) continue;
     const dep = new Date(f.departure_datetime);
     const arr = f.arrival_datetime ? new Date(f.arrival_datetime) : null;
     if (dateKeyIn(dep, f.departure_timezone) === date) {
@@ -119,7 +156,7 @@ export function eventsOn(date: string, data: DayData): TodayEvent[] {
         at: dep,
         time: timeIn(dep, f.departure_timezone),
         title: `✈️ ${f.flight_number} ${f.departure_airport} → ${f.arrival_airport}`,
-        detail: [f.departure_terminal && `T${f.departure_terminal}`, f.departure_gate && `Gate ${f.departure_gate}`, f.seat && `Seat ${f.seat}`]
+        detail: [f.departure_terminal && `T${f.departure_terminal}`, f.departure_gate && `${labels.gate} ${f.departure_gate}`, f.seat && `${labels.seat} ${f.seat}`]
           .filter(Boolean)
           .join(' · ') || undefined,
         href: `#/trips/${data.tripId}/flights/${f.id}`,
@@ -193,9 +230,16 @@ export function eventsOn(date: string, data: DayData): TodayEvent[] {
   });
 }
 
-/** The first timed event still ahead of `now`. */
+/** The earliest timed event still ahead of `now`, whatever order the list is
+ * in (today's and tomorrow's lists are each sorted, but an overnight flight's
+ * arrival can sort before a departure that comes first). */
 export function nextEvent(events: TodayEvent[], now: Date): TodayEvent | undefined {
-  return events.find((e) => e.at && e.at.getTime() > now.getTime());
+  let next: TodayEvent | undefined;
+  for (const e of events) {
+    if (!e.at || e.at.getTime() <= now.getTime()) continue;
+    if (!next || e.at.getTime() < next.at!.getTime()) next = e;
+  }
+  return next;
 }
 
 /** "in 2 h 15 min" style, as hours and minutes. */
@@ -240,4 +284,19 @@ export function mapLinks(stay: TripStay): { app: MapApp; href: string }[] {
         { app: 'google', href: google },
         { app: 'apple', href: apple },
       ];
+}
+
+/** The language of a local-script address, for `lang`: kana is Japanese and
+ * hangul Korean whatever else is there; Han alone follows the country (Japan's
+ * addresses can be all kanji), defaulting to Chinese. Undefined when unsure. */
+export function addressLang(text: string | null | undefined, country?: string | null): string | undefined {
+  if (!text) return undefined;
+  if (/[\u3040-\u30ff]/.test(text)) return 'ja';
+  if (/[\uac00-\ud7af\u1100-\u11ff]/.test(text)) return 'ko';
+  if (/[\u4e00-\u9fff]/.test(text)) {
+    if (country === 'JP') return 'ja';
+    if (country === 'TW' || country === 'HK' || country === 'MO') return 'zh-Hant';
+    return 'zh';
+  }
+  return undefined;
 }
