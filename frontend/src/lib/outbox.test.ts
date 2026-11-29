@@ -154,4 +154,13 @@ describe('outbox', () => {
     const list = await readOffline<{ checked: boolean }[]>('/api/trips/t1/packing');
     expect(list?.map((i) => i.checked)).toEqual([true, true]);
   });
+
+  it('an edit still waiting its turn when the account changes is dropped', async () => {
+    const first = enqueue('PATCH', '/api/trips/t1/packing/p1', { checked: true });
+    const second = enqueue('PATCH', '/api/trips/t1/plan/items/i1', { status: 'done' });
+    clearOutbox(); // signed out before they ran
+    await expect(first).rejects.toThrow();
+    await expect(second).rejects.toThrow();
+    expect(get(pendingCount)).toBe(0);
+  });
 });

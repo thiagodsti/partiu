@@ -220,7 +220,7 @@ async function syncTripInto(cache: Cache, tripId: string, run: Run): Promise<boo
   await storeAll(cache, urls, run);
   if (run.epoch !== epoch) return false;
   await offlineHooks.afterTripStored(tripId);
-  return true;
+  return run.epoch === epoch;
 }
 
 let running: Promise<void> | null = null;
@@ -249,6 +249,7 @@ export function syncAll(force = false): Promise<void> {
           if (!run.kept.has(url.pathname + url.search)) await cache.delete(req);
         }
       }
+      if (run.epoch !== epoch) return;
       lastFull = Date.now();
       writeSyncedAt(new Date().toISOString());
     } catch {
@@ -276,7 +277,7 @@ export function scheduleTripSync(tripId: string): void {
         const cache = await caches.open(OFFLINE_CACHE);
         const run: Run = { kept: new Set(), incomplete: false, epoch };
         // "Updated at" moves only when the trip really came down.
-        if ((await syncTripInto(cache, tripId, run)) && !run.incomplete) {
+        if ((await syncTripInto(cache, tripId, run)) && !run.incomplete && run.epoch === epoch) {
           writeSyncedAt(new Date().toISOString());
         }
       } catch {

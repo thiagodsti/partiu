@@ -458,3 +458,27 @@ class TestCreateIsIdempotent:
         trip_id = auth_client.post("/api/trips", json={"name": "Bad"}).json()["id"]
         body = {"description": "Taxi", "amount": 12.0, "currency": "EUR", "client_ref": "a b"}
         assert auth_client.post(f"/api/trips/{trip_id}/expenses", json=body).status_code == 422
+
+
+class TestConcurrentRepeat:
+    def test_a_repeat_that_loses_the_race_returns_the_winner(self, auth_client):
+        """Both copies pass the lookup; the second hits the unique index."""
+        from unittest.mock import patch
+
+        from backend.expenses.repository import ExpenseRepository
+
+        trip_id = auth_client.post("/api/trips", json={"name": "Race"}).json()["id"]
+        body = {"description": "Taxi", "amount": 12.0, "currency": "EUR", "client_ref": "race"}
+        first = auth_client.post(f"/api/trips/{trip_id}/expenses", json=body).json()["id"]
+        real_find = ExpenseRepository.find_by_client_ref
+        calls = {"n": 0}
+
+        def blind_then_real(self, t, ref):
+            calls["n"] += 1
+            return None if calls["n"] == 1 else real_find(self, t, ref)
+
+        with patch.object(ExpenseRepository, "find_by_client_ref", blind_then_real):
+            again = auth_client.post(f"/api/trips/{trip_id}/expenses", json=body)
+        assert again.status_code == 201
+        assert again.json()["id"] == first
+        assert len(auth_client.get(f"/api/trips/{trip_id}/expenses").json()) == 1

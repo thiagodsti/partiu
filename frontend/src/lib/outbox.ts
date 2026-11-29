@@ -170,7 +170,11 @@ function serially<T>(task: () => Promise<T>): Promise<T> {
  * caller what the server would have answered. Throws when the edit could not
  * be kept, so the page does not show as saved what will never be sent. */
 export function enqueue(method: string, path: string, body: unknown): Promise<unknown> {
+  const mine = epoch;
   return serially(async () => {
+    // Made before the account changed, still waiting its turn: not the next
+    // person's edit to keep.
+    if (mine !== epoch) throw new Error('The account changed');
     const m = match(method, path);
     if (!m) throw new Error('Not queueable');
     const entry: Queued = {
@@ -181,7 +185,14 @@ export function enqueue(method: string, path: string, body: unknown): Promise<un
       at: new Date().toISOString(),
     };
     if (!save([...load(), entry])) throw new Error('This edit could not be kept offline');
-    await applyToCopy(entry);
+    // From here the edit is kept and will be sent: a failure showing it in
+    // the copy must not reach the page as a failed save (a retry would be a
+    // second edit).
+    try {
+      await applyToCopy(entry);
+    } catch {
+      // The next sync shows it from the server.
+    }
     // `applyToCopy` filled in the label and the values before the edit.
     save(load().map((e) => (e.id === entry.id ? entry : e)));
     if (m.kind === 'expense') return { id: `offline-${entry.id}`, ok: true };

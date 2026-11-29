@@ -1,6 +1,7 @@
 """Use cases for trip expenses: trip-access checks, validation, paid_by/participants
 resolution and balance computation."""
 
+import sqlite3
 import uuid
 
 from .domain import (
@@ -146,18 +147,28 @@ class ExpenseService:
         )
 
         expense_id = str(uuid.uuid4())
-        self._repository.create(
-            expense_id,
-            trip_id,
-            clean_description,
-            amount,
-            clean_currency,
-            user_id,
-            paid_by_id if paid_by_type == "user" else None,
-            paid_by_id if paid_by_type == "guest" else None,
-            resolved_participants,
-            client_ref=client_ref,
-        )
+        try:
+            self._repository.create(
+                expense_id,
+                trip_id,
+                clean_description,
+                amount,
+                clean_currency,
+                user_id,
+                paid_by_id if paid_by_type == "user" else None,
+                paid_by_id if paid_by_type == "guest" else None,
+                resolved_participants,
+                client_ref=client_ref,
+            )
+        except sqlite3.IntegrityError:
+            # Two copies of one create arrived together: the other one won
+            # the unique (trip, client_ref) index, and its expense is this one.
+            existing = (
+                self._repository.find_by_client_ref(trip_id, client_ref) if client_ref else None
+            )
+            if existing is None:
+                raise
+            return existing
         return expense_id
 
     def update_expense(
