@@ -548,3 +548,15 @@ class TestRegions:
             auth_client.post("/api/suggestions/trip-draft/destinations", json=body).status_code
             == 422
         )
+
+
+class TestLongAnswers:
+    def test_drafts_and_revisions_may_answer_long_and_take_their_time(self, auth_client, ai_on):
+        from backend.suggestions.trip_draft import DRAFT_MAX_TOKENS, DRAFT_TIMEOUT_SECONDS
+
+        ask, _ = ai_on
+        auth_client.post("/api/suggestions/trip-draft", json=REQUEST)
+        assert ask.call_args.kwargs["max_tokens"] == DRAFT_MAX_TOKENS
+        assert ask.call_args.args[0].timeout >= DRAFT_TIMEOUT_SECONDS
+        auth_client.post("/api/suggestions/trip-draft/refine", json=TestRefine.BODY)
+        assert ask.call_args.kwargs["max_tokens"] == DRAFT_MAX_TOKENS

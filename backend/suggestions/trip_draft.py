@@ -22,6 +22,7 @@ traveller's consent (``ai_suggestion_prefs``). Everything typed travels as
 JSON data and the system prompt says to treat it as such.
 """
 
+import dataclasses
 import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
@@ -166,6 +167,14 @@ in the requested language. Never state opening hours or prices as facts."""
 
 
 DESTINATION_OPTIONS = 4
+
+# A whole trip is a long answer: 60 nights at three ideas a day, each with
+# its reason, runs well past the 4,000 tokens the suggestions are capped at,
+# and a cut-off answer is a failed request. 12,000 covers the longest trip
+# the form allows and stays below what the Anthropic SDK accepts without
+# streaming. The longer answer also takes longer, hence _patient.
+DRAFT_MAX_TOKENS = 12_000
+DRAFT_TIMEOUT_SECONDS = 180.0
 
 _DESTINATIONS_SCHEMA = {
     "type": "object",
@@ -333,10 +342,11 @@ def propose(
     }
     _add_history(request, repository, user_id)
     answer = complete_json(
-        config,
+        _patient(config),
         system=_SYSTEM,
         user=json.dumps(request, ensure_ascii=False),
         schema=_SCHEMA,
+        max_tokens=DRAFT_MAX_TOKENS,
     )
     return _placed(_usable(_checked(answer, nights)))
 
@@ -378,12 +388,18 @@ def refine(
     }
     _add_history(request, repository, user_id)
     answer = complete_json(
-        config,
+        _patient(config),
         system=_REFINE_SYSTEM,
         user=json.dumps(request, ensure_ascii=False),
         schema=_SCHEMA,
+        max_tokens=DRAFT_MAX_TOKENS,
     )
     return _placed(_usable(_checked(answer, None)))
+
+
+def _patient(config):
+    """The configured client, given time for a long answer."""
+    return dataclasses.replace(config, timeout=max(config.timeout, DRAFT_TIMEOUT_SECONDS))
 
 
 def _regions(keys: list[str] | None) -> list[str] | None:
