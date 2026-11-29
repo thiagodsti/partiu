@@ -1,80 +1,90 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-const beat = vi.fn();
-const leave = vi.fn();
-vi.mock('../api/client', () => ({ presenceApi: { beat: (...a: unknown[]) => beat(...a), leave: (...a: unknown[]) => leave(...a) } }));
+vi.mock('../api/client', () => ({
+  liveUrl: (tripId: string, page: string, last: string | null) => `/api/trips/${tripId}/live?page=${page}${last ? `&last_event_id=${last}` : ''}`,
+}));
 
 import { initialOf, watchTrip } from './presence';
 
-const answer = (over: Record<string, unknown> = {}) => ({
-  viewers: [],
-  revision: 0,
-  generation: 'g1',
-  changed_by_others: false,
-  changed_by: null,
-  heartbeat_seconds: 15,
-  ...over,
-});
+/** A stand-in EventSource the test drives by hand. */
+class FakeSource {
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static CLOSED = 2;
+  static all: FakeSource[] = [];
+  readyState = 1;
+  onmessage: ((e: MessageEvent) => void) | null = null;
+  onerror: (() => void) | null = null;
+  listeners: Record<string, () => void> = {};
+  constructor(public url: string) {
+    FakeSource.all.push(this);
+  }
+  addEventListener(type: string, fn: () => void) {
+    this.listeners[type] = fn;
+  }
+  close() {
+    this.readyState = 2;
+  }
+  send(data: unknown, id = '') {
+    this.onmessage?.(new MessageEvent('message', { data: JSON.stringify(data), lastEventId: id }));
+  }
+}
+
+const barbara = { user_id: 2, username: 'barbara', page: 'plan' as const };
 
 describe('presence', () => {
   beforeEach(() => {
-    vi.useFakeTimers();
-    beat.mockReset();
-    leave.mockReset();
+    FakeSource.all = [];
+    vi.stubGlobal('EventSource', FakeSource);
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => vi.unstubAllGlobals());
 
-  it('reports viewers, then a change by someone else since the last read', async () => {
+  it('shows who is there, and tells a change by someone else but not your own', () => {
     const onViewers = vi.fn();
     const onChange = vi.fn();
-    beat.mockResolvedValueOnce(answer({ viewers: [{ user_id: 2, username: 'barbara', page: 'plan' }], revision: 3 }));
-    beat.mockResolvedValueOnce(answer({ revision: 4, changed_by_others: true, changed_by: 'barbara' }));
     const stop = watchTrip('t1', 'plan', { onViewers, onChange });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(onViewers).toHaveBeenCalledWith([{ user_id: 2, username: 'barbara', page: 'plan' }]);
-    expect(beat).toHaveBeenLastCalledWith('t1', expect.any(String), 'plan', null, null);
-    expect(onChange).not.toHaveBeenCalled(); // the first answer is the baseline
+    const es = FakeSource.all[0];
+    expect(es.url).toBe('/api/trips/t1/live?page=plan');
+    es.send({ type: 'hello', viewers: [barbara], revision: 3, changed: false, changed_by: null }, 'g:3');
+    expect(onViewers).toHaveBeenLastCalledWith([barbara]);
+    expect(onChange).not.toHaveBeenCalled();
+    es.send({ type: 'change', revision: 4, by: 'thiago', mine: true }, 'g:4');
+    expect(onChange).not.toHaveBeenCalled();
+    es.send({ type: 'change', revision: 5, by: 'barbara', mine: false }, 'g:5');
+    expect(onChange).toHaveBeenCalledWith('barbara');
+    es.send({ type: 'presence', viewers: [] }, 'g:5');
+    expect(onViewers).toHaveBeenLastCalledWith([]);
+    stop();
+    expect(es.readyState).toBe(FakeSource.CLOSED);
+  });
 
-    await vi.advanceTimersByTimeAsync(15_000);
-    expect(beat).toHaveBeenLastCalledWith('t1', expect.any(String), 'plan', 3, 'g1');
+  it('a hidden tab closes its stream and reopens it from the last event', () => {
+    const stop = watchTrip('t1', 'trip', { onViewers: vi.fn() });
+    FakeSource.all[0].send({ type: 'hello', viewers: [], revision: 7, changed: false, changed_by: null }, 'g:7');
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(FakeSource.all[0].readyState).toBe(FakeSource.CLOSED);
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(FakeSource.all).toHaveLength(2);
+    expect(FakeSource.all[1].url).toBe('/api/trips/t1/live?page=trip&last_event_id=g:7');
+    stop();
+  });
+
+  it('a reconnect that missed someone else\'s change reports it', () => {
+    const onChange = vi.fn();
+    const stop = watchTrip('t1', 'plan', { onViewers: vi.fn(), onChange });
+    FakeSource.all[0].send({ type: 'hello', viewers: [], revision: 9, changed: true, changed_by: 'barbara' }, 'g:9');
     expect(onChange).toHaveBeenCalledWith('barbara');
     stop();
-    expect(leave).toHaveBeenCalledWith('t1', expect.any(String));
   });
 
-  it('stops beating once stopped', async () => {
-    beat.mockResolvedValue(answer());
-    const stop = watchTrip('t1', 'trip', { onViewers: vi.fn() });
-    await vi.advanceTimersByTimeAsync(0);
-    stop();
-    const calls = beat.mock.calls.length;
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(beat.mock.calls.length).toBe(calls);
-  });
-
-  it('a failed heartbeat shows nobody and tries again', async () => {
+  it('taken off the trip, it stops for good', () => {
     const onViewers = vi.fn();
-    beat.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(answer());
-    const stop = watchTrip('t1', 'today', { onViewers });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(onViewers).toHaveBeenCalledWith([]);
-    await vi.advanceTimersByTimeAsync(15_000);
-    expect(beat).toHaveBeenCalledTimes(2);
-    stop();
-  });
-
-  it('one heartbeat at a time, even when the tab comes back mid-request', async () => {
-    let release!: (v: unknown) => void;
-    beat.mockImplementationOnce(() => new Promise((r) => (release = r)));
-    beat.mockResolvedValue(answer());
-    const stop = watchTrip('t1', 'plan', { onViewers: vi.fn() });
-    document.dispatchEvent(new Event('visibilitychange')); // visible again
-    expect(beat).toHaveBeenCalledTimes(1); // the second waits for the first
-    release(answer());
-    await vi.advanceTimersByTimeAsync(0);
-    expect(beat).toHaveBeenCalledTimes(2); // then runs once, not as a second loop
-    await vi.advanceTimersByTimeAsync(15_000);
-    expect(beat).toHaveBeenCalledTimes(3);
+    const stop = watchTrip('t1', 'plan', { onViewers });
+    FakeSource.all[0].listeners.gone();
+    expect(FakeSource.all[0].readyState).toBe(FakeSource.CLOSED);
+    expect(onViewers).toHaveBeenLastCalledWith([]);
     stop();
   });
 

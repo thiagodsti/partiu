@@ -343,7 +343,6 @@ test('the car rental section and the planner banding render on the trip page', a
   await signInPage(page, OWNER_USER, OWNER_PASS);
 
   await page.goto(`${BASE}/#/trips/${tripId}`);
-  await page.waitForLoadState('networkidle');
   await expect(page.getByRole('heading', { name: 'Car rental', exact: true })).toBeVisible({ timeout: 15000 });
 
   const row = page.locator('.rental-row', { hasText: 'Hertz' });

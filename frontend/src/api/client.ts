@@ -438,29 +438,17 @@ export interface TripViewer {
   page: PresencePage;
 }
 
-export interface TripPresence {
-  viewers: TripViewer[];
-  revision: number;
-  /** The server process `revision` belongs to; sent back with `since`. */
-  generation: string;
-  /** Someone else wrote after `since`; `changed_by` names the latest. */
-  changed_by_others: boolean;
-  changed_by: string | null;
-  heartbeat_seconds: number;
-}
+/** Events on a trip's live stream (backend/presence/dto.py). */
+export type LiveEvent =
+  | { type: 'hello'; viewers: TripViewer[]; revision: number; changed: boolean; changed_by: string | null }
+  | { type: 'presence'; viewers: TripViewer[] }
+  | { type: 'change'; revision: number; by: string | null; mine: boolean };
 
-export const presenceApi = {
-  beat: (tripId: string, tab: string, page: PresencePage, since: number | null, generation: string | null) =>
-    _request<TripPresence>('POST', `/api/trips/${tripId}/presence`, { tab, page, since, generation }),
-  /** On leaving the page. `keepalive` lets it finish while the page unloads;
-   * a lost one only means the viewer lingers until their presence expires. */
-  leave: (tripId: string, tab: string) =>
-    fetch(`${BASE}/api/trips/${tripId}/presence?tab=${encodeURIComponent(tab)}`, {
-      method: 'DELETE',
-      credentials: 'include',
-      keepalive: true,
-    }).catch(() => undefined),
-};
+export function liveUrl(tripId: string, page: PresencePage, lastEventId: string | null): string {
+  const q = new URLSearchParams({ page });
+  if (lastEventId) q.set('last_event_id', lastEventId);
+  return `${BASE}/api/trips/${tripId}/live?${q}`;
+}
 
 export interface ExpenseWriteData {
   description: string;

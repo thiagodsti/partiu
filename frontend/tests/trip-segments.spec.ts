@@ -310,7 +310,6 @@ test('the ground transport section renders on the trip page', async ({ page }) =
   await signInPage(page, OWNER_USER, OWNER_PASS);
 
   await page.goto(`${BASE}/#/trips/${tripId}`);
-  await page.waitForLoadState('networkidle');
   await expect(page.getByRole('heading', { name: 'Transport', exact: true })).toBeVisible({ timeout: 15000 });
 
   // The ground leg renders as a row in the same list as the flights, not in a
@@ -357,7 +356,6 @@ test('a round trip groups its legs into outbound, getting around, and return', a
   await signInPage(page, OWNER_USER, OWNER_PASS);
 
   await page.goto(`${BASE}/#/trips/${tripId}`);
-  await page.waitForLoadState('networkidle');
   await expect(page.getByRole('heading', { name: 'Transport', exact: true })).toBeVisible({ timeout: 15000 });
 
   // Three dividers in order, with the train in the middle one. The round trip

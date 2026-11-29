@@ -1,49 +1,95 @@
-"""Presence on a trip.
+"""Live presence and changes on a trip, as Server-Sent Events.
 
-POST   /api/trips/{trip_id}/presence   — heartbeat; answers who else is here and the trip's revision
-DELETE /api/trips/{trip_id}/presence?tab=…   — leaving the page
+GET /api/trips/{trip_id}/live?page=plan|trip|today   — the stream (see dto.py)
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+import asyncio
+import json
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 
 from ..auth import can_access_trip, get_current_user
 from ..database import db_conn
-from .dto import HeartbeatDTO, PresenceDTO, ViewerDTO
-from .service import HEARTBEAT_SECONDS, presence_service
+from .service import TooManyStreamsError, presence_service
 
 router = APIRouter(tags=["presence"])
-_PATH = "/api/trips/{trip_id}/presence"
+
+# A comment line this often keeps proxies from closing an idle stream, and is
+# also when a closed client and a revoked share are noticed.
+KEEPALIVE_SECONDS = 20.0
+# A stream is closed after this long and the browser reconnects on its own,
+# sending its Last-Event-ID, so nothing is missed: half-open connections a
+# proxy or a sleeping phone left behind do not live for ever.
+MAX_STREAM_SECONDS = 1800.0
 
 
-def _check(trip_id: str, user: dict) -> None:
+def _allowed(trip_id: str, user_id: int) -> bool:
     with db_conn() as conn:
-        if not can_access_trip(trip_id, user["id"], conn):
-            raise HTTPException(status_code=404, detail="Trip not found")
+        return can_access_trip(trip_id, user_id, conn)
 
 
-@router.post(_PATH, response_model=PresenceDTO)
-def heartbeat(trip_id: str, body: HeartbeatDTO, user: dict = Depends(get_current_user)):
-    _check(trip_id, user)
-    presence_service.beat(trip_id, user["id"], user["username"], body.tab, body.page)
-    rev = presence_service.revision(trip_id)
-    changed, by = presence_service.changed_by_others(
-        trip_id, user["id"], body.since, body.generation
-    )
-    return PresenceDTO(
-        viewers=[ViewerDTO(**v) for v in presence_service.others(trip_id, user["id"])],
-        revision=rev.number,
-        generation=presence_service.generation,
-        changed_by_others=changed,
-        changed_by=by,
-        heartbeat_seconds=HEARTBEAT_SECONDS,
-    )
+def _frame(event: dict, revision: int) -> str:
+    return f"id: {presence_service.event_id(revision)}\ndata: {json.dumps(event)}\n\n"
 
 
-@router.delete(_PATH, status_code=204)
-def leave(
+@router.get("/api/trips/{trip_id}/live")
+async def live(
     trip_id: str,
-    tab: str = Query(min_length=1, max_length=64),
+    request: Request,
+    page: Literal["trip", "plan", "today"] = Query(),
+    # A page that closed its stream itself (tab hidden) and opens a new one has
+    # no Last-Event-ID header to send; it passes the id here instead.
+    last_event_id: str | None = Query(default=None, max_length=64),
     user: dict = Depends(get_current_user),
 ):
-    # No access check needed to forget oneself; nothing is revealed.
-    presence_service.leave(trip_id, user["id"], tab)
+    if not await asyncio.to_thread(_allowed, trip_id, user["id"]):
+        raise HTTPException(status_code=404, detail="Trip not found")
+    try:
+        sub = presence_service.subscribe(trip_id, user["id"], user["username"], page)
+    except TooManyStreamsError:
+        raise HTTPException(status_code=429, detail="Too many open pages")
+
+    last_id = request.headers.get("last-event-id") or last_event_id
+
+    async def stream():
+        try:
+            revision = presence_service.revision(trip_id)
+            changed, by = presence_service.changed_by_others(trip_id, user["id"], last_id)
+            hello = {
+                "type": "hello",
+                "viewers": presence_service.others(trip_id, user["id"]),
+                "revision": revision,
+                "changed": changed,
+                "changed_by": by,
+            }
+            yield "retry: 3000\n" + _frame(hello, revision)
+            ends = asyncio.get_running_loop().time() + MAX_STREAM_SECONDS
+            while True:
+                left = ends - asyncio.get_running_loop().time()
+                if left <= 0:
+                    return
+                try:
+                    event = await asyncio.wait_for(sub.queue.get(), min(KEEPALIVE_SECONDS, left))
+                except TimeoutError:
+                    event = None
+                if await request.is_disconnected():
+                    return
+                # Access is checked again before anything is told: someone
+                # taken off the trip stops hearing about it at once.
+                if not await asyncio.to_thread(_allowed, trip_id, user["id"]):
+                    yield "event: gone\ndata: {}\n\n"
+                    return
+                if event is None:
+                    yield ": keepalive\n\n"
+                    continue
+                yield _frame(event, event.get("revision", presence_service.revision(trip_id)))
+        finally:
+            presence_service.unsubscribe(sub)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+    )

@@ -1,11 +1,13 @@
 /**
- * Being on a trip page, told to the server, and the server's answer: who else
- * is here, and whether someone else changed the trip since this page last read
- * it. One heartbeat per `heartbeat_seconds` (15), paused while the tab is
- * hidden — a phone in a pocket is not "looking" — and sent again the moment
- * it comes back, which is also when a change made meanwhile is noticed.
+ * A trip page's live stream: who else has the trip open, and when someone
+ * else changes it (backend/presence). Server-Sent Events: the open stream is
+ * the presence, so there is no heartbeat. The browser reconnects a dropped
+ * stream by itself and sends the last event id, from which the server tells
+ * it about anything written meanwhile. A hidden tab closes its stream — a
+ * phone in a pocket is not looking — and opens a new one, with that id, when
+ * it comes back.
  */
-import { presenceApi, type PresencePage, type TripViewer } from '../api/client';
+import { liveUrl, type LiveEvent, type PresencePage, type TripViewer } from '../api/client';
 
 export interface PresenceHandlers {
   onViewers: (viewers: TripViewer[]) => void;
@@ -13,79 +15,70 @@ export interface PresenceHandlers {
   onChange?: (by: string | null) => void;
 }
 
-function newTab(): string {
-  return Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
-}
-
-/** Starts the heartbeat; the returned function stops it and leaves. */
+/** Opens the stream; the returned function closes it. */
 export function watchTrip(tripId: string, page: PresencePage, handlers: PresenceHandlers): () => void {
-  const tab = newTab();
-  let since: number | null = null;
-  let generation: string | null = null;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  // One heartbeat at a time: a second one started while the first is out
-  // would leave two loops polling and could apply `since` out of order.
-  let inFlight = false;
-  let again = false;
-  let every = 15_000;
+  // No EventSource (a very old browser, a test DOM): the pages work alone.
+  if (typeof EventSource === 'undefined') return () => {};
+  let source: EventSource | null = null;
+  let lastEventId: string | null = null;
   let stopped = false;
 
-  async function beat() {
-    if (stopped) return;
-    if (timer) clearTimeout(timer);
-    timer = null;
-    if (inFlight) {
-      again = true;
+  function onMessage(e: MessageEvent) {
+    if (e.lastEventId) lastEventId = e.lastEventId;
+    let event: LiveEvent;
+    try {
+      event = JSON.parse(e.data);
+    } catch {
       return;
     }
-    inFlight = true;
-    try {
-      const p = await presenceApi.beat(tripId, tab, page, since, generation);
-      if (stopped) return;
-      handlers.onViewers(p.viewers);
-      if (since !== null && p.changed_by_others) handlers.onChange?.(p.changed_by);
-      since = p.revision;
-      generation = p.generation;
-      every = Math.max(1, p.heartbeat_seconds) * 1000;
-    } catch {
-      // Offline or signed out: nobody to show, and try again later.
-      if (!stopped) handlers.onViewers([]);
-    } finally {
-      inFlight = false;
+    if (event.type === 'hello') {
+      handlers.onViewers(event.viewers);
+      if (event.changed) handlers.onChange?.(event.changed_by);
+    } else if (event.type === 'presence') {
+      handlers.onViewers(event.viewers);
+    } else if (event.type === 'change' && !event.mine) {
+      handlers.onChange?.(event.by);
     }
-    if (stopped || document.hidden) return;
-    if (again) {
-      again = false;
-      beat();
-    } else {
-      timer = setTimeout(beat, every);
-    }
+  }
+
+  function close() {
+    source?.close();
+    source = null;
+  }
+
+  function open() {
+    if (stopped || source || document.hidden) return;
+    const es = new EventSource(liveUrl(tripId, page, lastEventId));
+    es.onmessage = onMessage;
+    // No longer on the trip (taken off it while open): stop for good.
+    es.addEventListener('gone', () => {
+      stopped = true;
+      close();
+      handlers.onViewers([]);
+    });
+    es.onerror = () => {
+      // CONNECTING: the browser is retrying by itself. CLOSED: refused
+      // (signed out, not on the trip) — nobody to show, and no retry.
+      if (es.readyState === EventSource.CLOSED) {
+        if (source === es) source = null;
+        handlers.onViewers([]);
+      }
+    };
+    source = es;
   }
 
   function onVisibility() {
-    if (document.hidden) {
-      if (timer) clearTimeout(timer);
-      timer = null;
-      presenceApi.leave(tripId, tab);
-    } else {
-      beat();
-    }
-  }
-
-  function onPageHide() {
-    presenceApi.leave(tripId, tab);
+    if (document.hidden) close();
+    else open();
   }
 
   document.addEventListener('visibilitychange', onVisibility);
-  window.addEventListener('pagehide', onPageHide);
-  beat();
+  open();
 
   return () => {
     stopped = true;
-    if (timer) clearTimeout(timer);
     document.removeEventListener('visibilitychange', onVisibility);
-    window.removeEventListener('pagehide', onPageHide);
-    presenceApi.leave(tripId, tab);
+    close();
   };
 }
 

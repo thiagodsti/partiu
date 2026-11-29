@@ -46,13 +46,13 @@ test('two people on one trip see each other, and a change reaches the other plan
     await owner.goto(`/#/trips/${tripId}/plan`);
     await partner.goto(`/#/trips/${tripId}`);
 
-    // Each sees the other's initial, and only the other's. The owner opened
-    // first, so the partner's arrival reaches them on their next heartbeat.
+    // Each sees the other's initial, and only the other's: the partner's
+    // arrival is pushed to the owner, who was there first.
     const partnerBadge = owner.getByTestId('presence-badge');
-    await expect(partnerBadge).toHaveText('E', { timeout: 10_000 });
+    await expect(partnerBadge).toHaveText('E', { timeout: 5_000 });
     await expect(partnerBadge).toHaveAttribute('aria-label', new RegExp(PARTNER.username));
     await expect(partner.getByTestId('presence-badge')).toHaveAttribute('aria-label', new RegExp(OWNER.username), {
-      timeout: 10_000,
+      timeout: 5_000,
     });
 
     // The partner adds an idea; the owner's planner shows it without a reload.
@@ -60,18 +60,18 @@ test('two people on one trip see each other, and a change reaches the other plan
       data: { title: 'Tram 28 at sunset', status: 'idea' },
     });
     expect(added.ok()).toBeTruthy();
-    await expect(owner.getByText('Tram 28 at sunset').first()).toBeVisible({ timeout: 10_000 });
+    await expect(owner.getByText('Tram 28 at sunset').first()).toBeVisible({ timeout: 5_000 });
 
     // The trip page, whose sections load apart, offers a refresh instead.
     await owner.request.post(`/api/trips/${tripId}/plan/items`, { data: { title: 'Fado', status: 'idea' } });
     const banner = partner.getByTestId('changed-banner');
-    await expect(banner).toContainText(OWNER.username, { timeout: 10_000 });
+    await expect(banner).toContainText(OWNER.username, { timeout: 5_000 });
 
     // Someone not on the trip is refused by the server, never shown to the
     // others, and sees none of them.
     const stranger = await personPage(browser, STRANGER);
     try {
-      const refused = await stranger.request.post(`/api/trips/${tripId}/presence`, { data: { tab: 'x', page: 'plan' } });
+      const refused = await stranger.request.get(`/api/trips/${tripId}/live?page=plan`);
       expect(refused.status()).toBe(404);
       expect((await stranger.request.get(`/api/trips/${tripId}/plan`)).status()).toBe(404);
       await stranger.goto(`/#/trips/${tripId}/plan`);
@@ -85,7 +85,7 @@ test('two people on one trip see each other, and a change reaches the other plan
 
     // Leaving takes you off the other's page.
     await partner.goto('about:blank');
-    await expect(owner.getByTestId('presence-badge')).toHaveCount(0, { timeout: 10_000 });
+    await expect(owner.getByTestId('presence-badge')).toHaveCount(0, { timeout: 5_000 });
   } finally {
     await owner.request.delete(`/api/trips/${tripId}`);
     await owner.context().close();

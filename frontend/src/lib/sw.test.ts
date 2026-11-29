@@ -141,6 +141,19 @@ describe('service worker API routing', () => {
      * worker's JSON 503 — that is what the basemap reads as "blocked". */
     expect(responded).toBe(false);
   });
+  it('leaves a trip\'s live event stream to the browser', () => {
+    loadServiceWorker();
+    let responded = false;
+    fetchHandler({
+      request: new Request('https://partiu.test/api/trips/t1/live?page=plan'),
+      respondWith: () => {
+        responded = true;
+      },
+      waitUntil: () => {},
+    });
+    // Cached or re-wrapped, an endless response would never reach the page.
+    expect(responded).toBe(false);
+  });
   /* An idea added on the phone was missing on the laptop: the write purged only
    * the phone's cache, and the laptop was served its own copy from before. */
   it.each(['/api/trips/t1/plan', '/api/trips/t1/day-notes'])(

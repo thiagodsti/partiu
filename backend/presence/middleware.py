@@ -2,8 +2,7 @@
 
 One place for every feature: the planner, day notes, stays, legs, expenses,
 documents… anything mounted at ``/api/trips/{id}/…`` (or the trip itself)
-counts, including routes added later. The heartbeat is excluded — being on a
-page is not a change.
+counts, including routes added later.
 """
 
 import re
@@ -35,7 +34,7 @@ class RevisionMiddleware(BaseHTTPMiddleware):
         if response.status_code >= 400:
             return response
         m = _TRIP_PATH.match(path)
-        if m and not path.rstrip("/").endswith("/presence"):
+        if m:
             trips.add(m.group(1))
         if flight:
             trips |= _flight_trips(flight.group(1))

@@ -1,87 +1,105 @@
-"""PresenceService: who is here, per person, and for how long."""
+"""PresenceService: subscribers are the presence, writes are pushed to them."""
 
-from backend.presence.service import PRESENT_FOR, PresenceService
+import asyncio
+
+import pytest
+
+from backend.presence.service import (
+    HISTORY,
+    MAX_STREAMS_PER_USER,
+    PresenceService,
+    TooManyStreamsError,
+)
 
 
-class _Clock:
-    def __init__(self):
-        self.now = 1000.0
-
-    def __call__(self):
-        return self.now
+async def _drain(sub) -> list[dict]:
+    await asyncio.sleep(0)  # let call_soon_threadsafe callbacks run
+    out = []
+    while not sub.queue.empty():
+        out.append(sub.queue.get_nowait())
+    return out
 
 
 class TestPresence:
-    def test_others_are_listed_and_you_are_not(self):
-        p = PresenceService()
-        p.beat("t", 1, "thiago", "a", "plan")
-        p.beat("t", 2, "barbara", "b", "trip")
-        assert p.others("t", 1) == [{"user_id": 2, "username": "barbara", "page": "trip"}]
-        assert p.others("t", 2) == [{"user_id": 1, "username": "thiago", "page": "plan"}]
+    def test_arriving_and_leaving_is_told_to_the_others(self):
+        async def run():
+            p = PresenceService()
+            thiago = p.subscribe("t", 1, "thiago", "plan")
+            await _drain(thiago)
+            barbara = p.subscribe("t", 2, "barbara", "trip")
+            assert (await _drain(thiago))[-1] == {
+                "type": "presence",
+                "viewers": [{"user_id": 2, "username": "barbara", "page": "trip"}],
+            }
+            assert p.others("t", 2) == [{"user_id": 1, "username": "thiago", "page": "plan"}]
+            p.unsubscribe(barbara)
+            assert (await _drain(thiago))[-1] == {"type": "presence", "viewers": []}
+
+        asyncio.run(run())
 
     def test_two_tabs_are_one_person_on_their_latest_page(self):
-        clock = _Clock()
-        p = PresenceService(clock)
-        p.beat("t", 2, "barbara", "phone", "today")
-        clock.now += 1
-        p.beat("t", 2, "barbara", "laptop", "plan")
-        assert p.others("t", 1) == [{"user_id": 2, "username": "barbara", "page": "plan"}]
-        p.leave("t", 2, "laptop")
-        assert p.others("t", 1)[0]["page"] == "today"
+        async def run():
+            p = PresenceService()
+            p.subscribe("t", 2, "barbara", "today")
+            laptop = p.subscribe("t", 2, "barbara", "plan")
+            assert p.others("t", 1) == [{"user_id": 2, "username": "barbara", "page": "plan"}]
+            p.unsubscribe(laptop)
+            assert p.others("t", 1)[0]["page"] == "today"
 
-    def test_a_silent_viewer_goes_away(self):
-        clock = _Clock()
-        p = PresenceService(clock)
-        p.beat("t", 2, "barbara", "b", "plan")
-        clock.now += PRESENT_FOR + 1
-        assert p.others("t", 1) == []
+        asyncio.run(run())
 
     def test_trips_are_separate(self):
-        p = PresenceService()
-        p.beat("t1", 2, "barbara", "b", "plan")
-        assert p.others("t2", 1) == []
+        async def run():
+            p = PresenceService()
+            p.subscribe("t1", 2, "barbara", "plan")
+            assert p.others("t2", 1) == []
+
+        asyncio.run(run())
+
+    def test_one_account_cannot_hold_unbounded_streams(self):
+        async def run():
+            p = PresenceService()
+            for _ in range(MAX_STREAMS_PER_USER):
+                p.subscribe("t", 1, "thiago", "plan")
+            with pytest.raises(TooManyStreamsError):
+                p.subscribe("t2", 1, "thiago", "plan")
+
+        asyncio.run(run())
 
 
-class TestRevision:
-    def test_starts_at_zero_and_counts_with_the_author(self):
-        p = PresenceService()
-        assert p.revision("t").number == 0
-        p.bump("t", 2, "barbara")
-        p.bump("t", 1, "thiago")
-        rev = p.revision("t")
-        assert (rev.number, rev.by_user_id, rev.by_username) == (2, 1, "thiago")
-        assert p.revision("other").number == 0
+class TestChanges:
+    def test_a_write_reaches_every_stream_marked_mine_for_the_writer(self):
+        async def run():
+            p = PresenceService()
+            thiago = p.subscribe("t", 1, "thiago", "plan")
+            barbara = p.subscribe("t", 2, "barbara", "plan")
+            await _drain(thiago)
+            await _drain(barbara)
+            p.bump("t", 2, "barbara")
+            assert await _drain(thiago) == [
+                {"type": "change", "revision": 1, "by": "barbara", "mine": False}
+            ]
+            assert (await _drain(barbara))[0]["mine"] is True
 
-    def test_a_change_by_someone_else_is_not_hidden_by_your_own_after_it(self):
+        asyncio.run(run())
+
+    def test_a_reconnect_learns_what_someone_else_wrote_meanwhile(self):
         p = PresenceService()
+        gen = p.generation
         p.bump("t", 2, "barbara")  # 1
         p.bump("t", 1, "thiago")  # 2
-        assert p.changed_by_others("t", 1, since=0) == (True, "barbara")
-        assert p.changed_by_others("t", 1, since=1) == (False, None)
-        assert p.changed_by_others("t", 2, since=1) == (True, "thiago")
-        assert p.changed_by_others("t", 1, since=2) == (False, None)
-        assert p.changed_by_others("t", 1, since=None) == (False, None)
+        assert p.changed_by_others("t", 1, f"{gen}:0") == (True, "barbara")
+        assert p.changed_by_others("t", 1, f"{gen}:1") == (False, None)
+        assert p.changed_by_others("t", 2, f"{gen}:1") == (True, "thiago")
+        assert p.changed_by_others("t", 1, f"{gen}:2") == (False, None)
+        assert p.changed_by_others("t", 1, None) == (False, None)
 
-    def test_a_since_it_cannot_answer_for_counts_as_changed(self):
-        from backend.presence.service import HISTORY
-
+    def test_an_id_it_cannot_answer_for_counts_as_changed(self):
         p = PresenceService()
-        # Ahead of the counter: the server restarted.
-        assert p.changed_by_others("t", 1, since=5) == (True, None)
+        assert p.changed_by_others("t", 1, "other-process:0") == (True, None)
+        assert p.changed_by_others("t", 1, f"{p.generation}:5") == (True, None)
+        assert p.changed_by_others("t", 1, "garbage") == (True, None)
         for _ in range(HISTORY + 5):
             p.bump("t", 1, "thiago")
-        # Older than the history: unknown, so changed.
-        assert p.changed_by_others("t", 1, since=1) == (True, None)
-        assert p.changed_by_others("t", 1, since=HISTORY) == (False, None)
-
-    def test_a_revision_from_before_a_restart_counts_as_changed(self):
-        before = PresenceService()
-        before.bump("t", 2, "barbara")
-        old_generation = before.generation
-        after = PresenceService()  # the process restarted
-        after.bump("t", 1, "thiago")  # the counter is at 1 again
-        assert after.changed_by_others("t", 1, since=1, generation=old_generation) == (True, None)
-        assert after.changed_by_others("t", 1, since=1, generation=after.generation) == (
-            False,
-            None,
-        )
+        assert p.changed_by_others("t", 1, f"{p.generation}:1") == (True, None)
+        assert p.changed_by_others("t", 1, f"{p.generation}:{HISTORY}") == (False, None)

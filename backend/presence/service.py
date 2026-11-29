@@ -1,138 +1,175 @@
-"""Presence and change counters for trips, kept in memory.
+"""Who else has a trip open, and their changes, pushed as they happen.
 
-Two people planning one trip want to see each other there ("T" and "B" over the
-page) and to see each other's edits without reloading. Both are short-lived
-facts about *now*, so nothing here touches the database:
+Two people planning one trip want to see each other there ("T" and "B" over
+the page) and each other's edits without reloading. A trip page opens one
+Server-Sent Events stream (``GET /api/trips/{id}/live``); the open stream *is*
+the presence — opening it is arriving, closing it (leaving the page, hiding
+the tab, losing the network) is leaving — so there is no heartbeat to tune.
 
-- **Presence.** A trip page sends a heartbeat every ``HEARTBEAT_SECONDS``; a
-  viewer is present while their last one is younger than ``PRESENT_FOR``.
-  Keyed per (trip, user, tab) so one person on a phone and a laptop is still
-  one viewer, and closing one tab leaves the other.
-- **Revision.** Every successful write under ``/api/trips/{id}/`` bumps the
-  trip's counter and remembers who made it (``RevisionMiddleware``). A page
-  that sees the counter move past what it last saw, by someone else, re-reads.
+- **Presence**: every subscriber of a trip is told the list of the *other*
+  people on it whenever someone arrives or leaves; one entry per person, their
+  latest page (a phone and a laptop are one viewer).
+- **Revision**: every successful write under the trip bumps its counter and
+  remembers who made it (``RevisionMiddleware``). Each subscriber gets a
+  ``change`` event, flagged ``mine`` for the writer's own streams. Event ids
+  are ``<generation>:<revision>``, so a stream the browser reconnects (it sends
+  ``Last-Event-ID``) is told about anything someone else wrote meanwhile —
+  and a reconnect to a *restarted* server (another generation) always is.
 
-In memory on purpose: the app runs as one process, and losing all of it on a
-restart costs only a fresh heartbeat (and one re-read, since the counter starts
-again from 0, which a page treats as a change).
+In memory on purpose: the app runs as one process, these are facts about
+*now*, and a restart costs one reconnect. Several workers would need a shared
+broker; that is the change to make then, not a table now.
+
+Thread-safety: writes are bumped from the request thread pool and the event
+loop alike, so every queue is fed through its own loop's
+``call_soon_threadsafe``.
 """
 
-import os
+import asyncio
+import itertools
 import secrets
 import threading
-import time
 from collections import deque
 from dataclasses import dataclass, field
 
-# `PRESENCE_HEARTBEAT_SECONDS` exists for the E2E runner, which cannot wait
-# 15 s per step; three missed beats and a viewer is gone.
-HEARTBEAT_SECONDS = max(1, int(os.environ.get("PRESENCE_HEARTBEAT_SECONDS") or 15))
-PRESENT_FOR = HEARTBEAT_SECONDS * 3.0
-PAGES = frozenset({"trip", "plan", "today"})
 # Bumps remembered per trip, to answer "did anyone else change it since N?".
 HISTORY = 100
+# Streams one account may hold open at once (tabs and devices together).
+MAX_STREAMS_PER_USER = 12
+PAGES = frozenset({"trip", "plan", "today"})
 
 
-@dataclass
-class _Seen:
+@dataclass(eq=False)
+class Subscriber:
+    trip_id: str
     user_id: int
     username: str
     page: str
-    at: float
+    loop: asyncio.AbstractEventLoop
+    queue: asyncio.Queue
+    order: int = 0
+
+    def push(self, event: dict) -> None:
+        try:
+            self.loop.call_soon_threadsafe(self.queue.put_nowait, event)
+        except RuntimeError:  # the loop is closed: the stream is gone
+            pass
 
 
 @dataclass
 class Revision:
-    number: int
-    by_user_id: int | None
-    by_username: str | None
+    number: int = 0
     # (number, user_id, username) of the latest bumps, oldest first.
     history: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
 
 
+class TooManyStreamsError(Exception):
+    pass
+
+
 class PresenceService:
-    def __init__(self, clock=time.monotonic) -> None:
-        self._clock = clock
-        # Changes with every process: revision 3 before a restart and revision
-        # 3 after it are different moments, and a page holding the old one
-        # must re-read rather than compare numbers.
-        self.generation = secrets.token_hex(6)
+    def __init__(self) -> None:
         self._lock = threading.Lock()
-        # trip_id -> (user_id, tab) -> _Seen
-        self._seen: dict[str, dict[tuple[int, str], _Seen]] = {}
+        self._subs: dict[str, set[Subscriber]] = {}
         self._revisions: dict[str, Revision] = {}
+        self._order = itertools.count()
+        # Changes with every process: revision 3 before a restart and after it
+        # are different moments.
+        self.generation = secrets.token_hex(6)
 
-    def _prune(self, trip_id: str, now: float) -> dict[tuple[int, str], _Seen]:
-        seen = self._seen.get(trip_id, {})
-        for key in [k for k, v in seen.items() if now - v.at > PRESENT_FOR]:
-            del seen[key]
-        if not seen:
-            self._seen.pop(trip_id, None)
-        return seen
+    # ---- presence -----------------------------------------------------------
 
-    def beat(self, trip_id: str, user_id: int, username: str, tab: str, page: str) -> None:
+    def subscribe(self, trip_id: str, user_id: int, username: str, page: str) -> Subscriber:
+        loop = asyncio.get_running_loop()
+        sub = Subscriber(trip_id, user_id, username, page, loop, asyncio.Queue())
         with self._lock:
-            now = self._clock()
-            self._prune(trip_id, now)
-            self._seen.setdefault(trip_id, {})[(user_id, tab)] = _Seen(user_id, username, page, now)
+            mine = sum(1 for subs in self._subs.values() for s in subs if s.user_id == user_id)
+            if mine >= MAX_STREAMS_PER_USER:
+                raise TooManyStreamsError
+            sub.order = next(self._order)
+            self._subs.setdefault(trip_id, set()).add(sub)
+        self._announce(trip_id)
+        return sub
 
-    def leave(self, trip_id: str, user_id: int, tab: str) -> None:
+    def unsubscribe(self, sub: Subscriber) -> None:
         with self._lock:
-            self._seen.get(trip_id, {}).pop((user_id, tab), None)
-            self._prune(trip_id, self._clock())
+            subs = self._subs.get(sub.trip_id)
+            if subs is None or sub not in subs:
+                return
+            subs.discard(sub)
+            if not subs:
+                del self._subs[sub.trip_id]
+        self._announce(sub.trip_id)
 
     def others(self, trip_id: str, user_id: int) -> list[dict]:
-        """Everyone else present, one entry per person (their latest tab)."""
+        """Everyone else on the trip, one entry per person (their latest tab)."""
         with self._lock:
-            seen = self._prune(trip_id, self._clock())
-            latest: dict[int, _Seen] = {}
-            for s in seen.values():
-                if s.user_id == user_id:
-                    continue
-                if s.user_id not in latest or s.at > latest[s.user_id].at:
-                    latest[s.user_id] = s
+            subs = list(self._subs.get(trip_id, ()))
+        latest: dict[int, Subscriber] = {}
+        for s in subs:
+            if s.user_id != user_id and (
+                s.user_id not in latest or s.order > latest[s.user_id].order
+            ):
+                latest[s.user_id] = s
         return [
             {"user_id": s.user_id, "username": s.username, "page": s.page}
             for s in sorted(latest.values(), key=lambda s: s.username.casefold())
         ]
 
+    def _announce(self, trip_id: str) -> None:
+        with self._lock:
+            subs = list(self._subs.get(trip_id, ()))
+        for s in subs:
+            s.push({"type": "presence", "viewers": self.others(trip_id, s.user_id)})
+
+    # ---- revisions ----------------------------------------------------------
+
     def bump(self, trip_id: str, user_id: int | None, username: str | None) -> None:
         with self._lock:
-            rev = self._revisions.setdefault(trip_id, Revision(0, None, None))
+            rev = self._revisions.setdefault(trip_id, Revision())
             rev.number += 1
-            rev.by_user_id, rev.by_username = user_id, username
             rev.history.append((rev.number, user_id, username))
-
-    def revision(self, trip_id: str) -> Revision:
-        with self._lock:
-            rev = self._revisions.get(trip_id)
-            return (
-                Revision(rev.number, rev.by_user_id, rev.by_username)
-                if rev
-                else Revision(0, None, None)
+            number = rev.number
+            subs = list(self._subs.get(trip_id, ()))
+        for s in subs:
+            s.push(
+                {
+                    "type": "change",
+                    "revision": number,
+                    "by": username,
+                    "mine": user_id is not None and s.user_id == user_id,
+                }
             )
 
-    def changed_by_others(
-        self, trip_id: str, user_id: int, since: int | None, generation: str | None = None
-    ) -> tuple[bool, str | None]:
-        """Whether someone other than ``user_id`` wrote after revision ``since``,
-        and the latest such author's name. A ``since`` the server cannot answer
-        for — ahead of the counter (a restart) or older than the history —
-        counts as changed, with no name: a needless re-read is cheap, a missed
-        change is what this exists to prevent."""
-        if since is None:
-            return False, None
-        if generation is not None and generation != self.generation:
-            return True, None
+    def revision(self, trip_id: str) -> int:
         with self._lock:
             rev = self._revisions.get(trip_id)
-            number = rev.number if rev else 0
-            if since == number:
-                return False, None
-            if since > number or rev is None:
-                return True, None
-            history = list(rev.history)
-        if not history or history[0][0] > since + 1:
+            return rev.number if rev else 0
+
+    def event_id(self, revision: int) -> str:
+        return f"{self.generation}:{revision}"
+
+    def changed_by_others(
+        self, trip_id: str, user_id: int, last_event_id: str | None
+    ) -> tuple[bool, str | None]:
+        """Whether someone other than ``user_id`` wrote after the event the
+        stream last saw, and the latest such author's name. An id the server
+        cannot answer for — another generation (a restart), a revision ahead of
+        the counter or older than the history, or garbage — counts as changed:
+        a needless re-read is cheap, a missed change is what this prevents."""
+        if not last_event_id:
+            return False, None
+        generation, _, number = last_event_id.partition(":")
+        if generation != self.generation or not number.isdigit():
+            return True, None
+        since = int(number)
+        with self._lock:
+            rev = self._revisions.get(trip_id)
+            current = rev.number if rev else 0
+            history = list(rev.history) if rev else []
+        if since == current:
+            return False, None
+        if since > current or not history or history[0][0] > since + 1:
             return True, None
         others = [h for h in history if h[0] > since and h[1] != user_id]
         return (True, others[-1][2]) if others else (False, None)
@@ -140,7 +177,7 @@ class PresenceService:
     def clear(self) -> None:
         """For tests."""
         with self._lock:
-            self._seen.clear()
+            self._subs.clear()
             self._revisions.clear()
             self.generation = secrets.token_hex(6)
 

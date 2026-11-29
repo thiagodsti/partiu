@@ -5,6 +5,7 @@
  *   - GET /api/auth/*      → network-first (session state must always be fresh)
  *   - GET /api/trips/:id/plan, /day-notes → network-first (edited from several devices;
  *                            see the fetch listener)
+ *   - GET /api/trips/:id/live → not handled (a live event stream)
  *   - GET /api/*           → stale-while-revalidate (serve cache instantly, update in background)
  *   - non-GET /api/*       → pass-through, wiping the API cache *before* answering, so the
  *                            re-read that follows a mutation cannot be served a stale copy
@@ -21,6 +22,7 @@ const API_CACHE = `partiu-api-${CACHE_VERSION}`;
 /** Read with network-first: see the fetch listener. */
 const PLANNER_PATH = /^\/api\/trips\/[^/]+\/(plan|day-notes)(\/|$)/;
 
+const LIVE_PATH = /^\/api\/trips\/[^/]+\/live$/;
 const API_CACHE_MAX = 150;   // max cached GET /api/* responses
 const STATIC_CACHE_MAX = 80; // max cached static assets
 
@@ -58,6 +60,11 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (url.pathname.startsWith('/api/')) {
+    // A trip's live stream (Server-Sent Events) never goes through the
+    // worker: caching or re-wrapping it would buffer an endless response, and
+    // the stream is only meaningful live.
+    if (LIVE_PATH.test(url.pathname)) return;
+
     // Mutations pass through unchanged, but any successful one invalidates the
     // whole API cache — otherwise a GET right after a POST/PATCH/DELETE can be
     // served stale-while-revalidate's "stale" copy from before the mutation.
