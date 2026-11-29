@@ -734,12 +734,23 @@ export interface ArrangeResponse {
 
 export type TripPace = 'relaxed' | 'normal' | 'packed';
 
+export type TripRegion =
+  | 'europe'
+  | 'africa'
+  | 'north_america'
+  | 'central_america_caribbean'
+  | 'south_america'
+  | 'asia'
+  | 'oceania';
+
 export interface TripDraftRequest {
   /** What kind of trip ("beach and warm weather"); with no `where` the AI
    * chooses the destination. */
   wish: string | null;
   where: string | null;
   leaving_from: string | null;
+  /** Continents to choose in when `where` is empty. */
+  regions: TripRegion[];
   start_date: string;
   nights: number;
   pace: TripPace;

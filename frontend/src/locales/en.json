@@ -1058,5 +1058,14 @@
   "ai_trip.ask_destinations": "Show me destinations",
   "ai_trip.options_title": "Where could you go",
   "ai_trip.plan_this": "Plan this one",
-  "ai_trip.more_options": "Other options"
+  "ai_trip.more_options": "Other options",
+  "ai_trip.regions": "Continent (optional)",
+  "ai_trip.regions_hint": "Pick one or more, or none to leave it open.",
+  "ai_trip.region_europe": "Europe",
+  "ai_trip.region_africa": "Africa",
+  "ai_trip.region_north_america": "North America",
+  "ai_trip.region_central_america_caribbean": "Central America & Caribbean",
+  "ai_trip.region_south_america": "South America",
+  "ai_trip.region_asia": "Asia",
+  "ai_trip.region_oceania": "Oceania"
 }

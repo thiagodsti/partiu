@@ -76,6 +76,7 @@ describe('PlanTripAiPage', () => {
       wish: 'food and old towns',
       where: 'Portugal',
       leaving_from: null,
+      regions: [],
       start_date: '2027-05-10',
       nights: 7,
       pace: 'normal',
@@ -139,8 +140,12 @@ describe('PlanTripAiPage', () => {
     const r = render(PlanTripAiPage);
     await fireEvent.input(r.getByTestId('ai-trip-wish'), { target: { value: 'beach and warm' } });
     await fireEvent.input(r.getByTestId('ai-trip-start'), { target: { value: '2026-11-20' } });
+    // Continents are offered only while no destination is named.
+    await fireEvent.click(r.getByText('ai_trip.region_central_america_caribbean', { exact: false }));
+    await fireEvent.click(r.getByText('ai_trip.region_asia', { exact: false }));
     await fireEvent.click(r.getByTestId('ai-trip-ask'));
     await waitFor(() => expect(r.getAllByTestId('ai-trip-option')).toHaveLength(2));
+    expect(mockDestinations.mock.calls[0][0].regions).toEqual(['central_america_caribbean', 'asia']);
     expect(mockDraft).not.toHaveBeenCalled();
 
     await fireEvent.click(r.getByTestId('ai-trip-more-options'));
@@ -179,5 +184,12 @@ describe('PlanTripAiPage', () => {
     await fillAndAsk(r);
     const countries = [...r.container.querySelectorAll('.stop-dates .country')].map((e) => e.textContent);
     expect(countries).toEqual(['Portugal', 'Portugal']);
+  });
+
+  it('the continents step aside once a destination is typed', async () => {
+    const r = render(PlanTripAiPage);
+    await waitFor(() => r.getByTestId('ai-trip-regions'));
+    await fireEvent.input(r.getByTestId('ai-trip-where'), { target: { value: 'Japan' } });
+    expect(r.queryByTestId('ai-trip-regions')).toBeNull();
   });
 });

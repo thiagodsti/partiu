@@ -118,6 +118,15 @@ class ArrangeResponseDTO(BaseModel):
 
 _DATE = r"^\d{4}-\d{2}-\d{2}$"
 Pace = Literal["relaxed", "normal", "packed"]
+Region = Literal[
+    "europe",
+    "africa",
+    "north_america",
+    "central_america_caribbean",
+    "south_america",
+    "asia",
+    "oceania",
+]
 Category = Literal["food", "museum", "nature", "nightlife", "kids", "sight", "shopping", "other"]
 BestTime = Literal["morning", "afternoon", "evening", "any"]
 
@@ -132,6 +141,8 @@ class TripDraftRequestDTO(BaseModel):
     nights: int = Field(ge=1, le=60)
     pace: Pace = "normal"
     interests: list[Interest] = Field(default_factory=list, max_length=7)
+    # Continents to choose in, for a trip with no destination.
+    regions: list[Region] = Field(default_factory=list, max_length=7)
 
 
 class DraftIdeaDTO(BaseModel):
@@ -187,6 +198,8 @@ class DestinationsRequestDTO(BaseModel):
     nights: int = Field(ge=1, le=60)
     pace: Pace = "normal"
     interests: list[Interest] = Field(default_factory=list, max_length=7)
+    # Continents to choose in, for a trip with no destination.
+    regions: list[Region] = Field(default_factory=list, max_length=7)
     # Options already shown, so "other options" brings new ones.
     exclude: list[str] = Field(default_factory=list, max_length=20)
 

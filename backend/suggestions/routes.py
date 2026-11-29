@@ -176,6 +176,7 @@ def propose_trip(body: TripDraftRequestDTO, user: dict = Depends(get_current_use
             interests=list(body.interests),
             wish=body.wish,
             leaving_from=body.leaving_from,
+            regions=list(body.regions),
         )
     )
     return TripDraftDTO(**draft)
@@ -218,6 +219,7 @@ def suggest_destinations(body: DestinationsRequestDTO, user: dict = Depends(get_
             pace=body.pace,
             interests=list(body.interests),
             exclude=body.exclude,
+            regions=list(body.regions),
         )
     )
     return DestinationsDTO(options=[DestinationOptionDTO(**o) for o in options])

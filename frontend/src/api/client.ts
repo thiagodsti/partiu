@@ -59,6 +59,7 @@ import type {
   TripDraft,
   TripDraftRequest,
   TripPace,
+  TripRegion,
   SuggestRequest,
   LocatedPlace,
   DayBusy,
@@ -436,6 +437,7 @@ export const suggestionsApi = {
     pace: TripPace;
     interests: SuggestInterest[];
     exclude: string[];
+    regions: TripRegion[];
   }) => post<{ options: DestinationOption[] }>('/api/suggestions/trip-draft/destinations', data),
   /** A whole trip proposed from a description. Writes nothing. */
   tripDraft: (data: TripDraftRequest) => post<TripDraft>('/api/suggestions/trip-draft', data),

@@ -10,12 +10,12 @@
    */
   import { push } from 'svelte-spa-router';
   import { suggestionsApi } from '../api/client';
-  import type { DestinationOption, DraftStop, SuggestInterest, SuggestionsStatus, TripDraft, TripPace } from '../api/types';
+  import type { DestinationOption, DraftStop, SuggestInterest, SuggestionsStatus, TripDraft, TripPace, TripRegion } from '../api/types';
   import TopNav from '../components/TopNav.svelte';
   import FormSection from '../components/FormSection.svelte';
   import { t, locale } from '../lib/i18n';
   import { ideaDate, stopSpans, totalNights } from '../lib/tripDraft';
-  import { INTERESTS, PACES } from '../lib/interests';
+  import { INTERESTS, PACES, REGIONS } from '../lib/interests';
   import { countryName } from '../lib/countries';
   import { PLAN_COLORS } from '../lib/planColors';
   import PlanMap, { type MapCity, type MapLine, type MapPoint } from '../components/PlanMap.svelte';
@@ -42,6 +42,15 @@
   let nights = $state(7);
   let pace = $state<TripPace>('normal');
   let picked = $state(new Set<SuggestInterest>());
+  /** Continents to choose in, used only while no destination is named. */
+  let regions = $state(new Set<TripRegion>());
+
+  function toggleRegion(key: TripRegion) {
+    const next = new Set(regions);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    regions = next;
+  }
   let wish = $state('');
 
   let draft = $state<TripDraft | null>(null);
@@ -130,6 +139,7 @@
         pace,
         interests: [...picked],
         exclude: more ? options.map((o) => o.where) : [],
+        regions: [...regions],
       });
       options = r.options;
       draft = null;
@@ -166,6 +176,7 @@
         wish: wish.trim() || null,
         where: where.trim() || null,
         leaving_from: leavingFrom.trim() || null,
+        regions: where.trim() ? [] : [...regions],
         start_date: askedStart,
         nights,
         pace,
@@ -326,6 +337,19 @@
           </label>
         </div>
         <span class="form-hint">{$t('ai_trip.where_hint')}</span>
+        {#if !where.trim()}
+          <div class="form-field">
+            <span class="form-label">{$t('ai_trip.regions')}</span>
+            <div class="chips" role="group" aria-label={$t('ai_trip.regions')} data-testid="ai-trip-regions">
+              {#each REGIONS as r (r.key)}
+                <button type="button" class="chip" class:on={regions.has(r.key)} aria-pressed={regions.has(r.key)} onclick={() => toggleRegion(r.key)}>
+                  {r.icon} {$t(`ai_trip.region_${r.key}`)}
+                </button>
+              {/each}
+            </div>
+            <span class="form-hint">{$t('ai_trip.regions_hint')}</span>
+          </div>
+        {/if}
         <div class="form-row">
           <label class="form-field">
             <span class="form-label">{$t('ai_trip.start_date')} *</span>

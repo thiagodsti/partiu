@@ -514,3 +514,37 @@ class TestCityLookups:
         ):
             assert _locate_cities([{"city": "Salvador da Bahia", "country_code": None}]) == [None]
         assert search.call_count == 1
+
+
+class TestRegions:
+    def test_the_regions_picked_reach_the_model_by_name(self, auth_client, ai_on):
+        ask, _ = ai_on
+        ask.return_value = {
+            "options": [{"where": "Aruba", "city": "Oranjestad", "country_code": "AW", "why": "x"}]
+        }
+        body = {**TestDestinations.BODY, "regions": ["central_america_caribbean", "south_america"]}
+        assert (
+            auth_client.post("/api/suggestions/trip-draft/destinations", json=body).status_code
+            == 200
+        )
+        sent = json.loads(ask.call_args.kwargs["user"])
+        assert sent["regions"] == ["Central America and the Caribbean", "South America"]
+
+    def test_a_named_destination_ignores_the_regions(self, auth_client, ai_on):
+        ask, _ = ai_on
+        auth_client.post("/api/suggestions/trip-draft", json={**REQUEST, "regions": ["asia"]})
+        assert json.loads(ask.call_args.kwargs["user"])["regions"] is None
+        auth_client.post(
+            "/api/suggestions/trip-draft",
+            json={**REQUEST, "where": None, "wish": "beach", "regions": ["asia"]},
+        )
+        assert json.loads(ask.call_args.kwargs["user"])["regions"] == [
+            "Asia (including the Middle East)"
+        ]
+
+    def test_an_unknown_region_is_refused(self, auth_client, ai_on):
+        body = {**TestDestinations.BODY, "regions": ["antarctica"]}
+        assert (
+            auth_client.post("/api/suggestions/trip-draft/destinations", json=body).status_code
+            == 422
+        )
