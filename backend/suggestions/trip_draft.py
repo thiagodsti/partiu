@@ -193,8 +193,8 @@ long-haul included; only leave out a place whose journey would eat a large part
 of the nights given (a day of flying each way for three nights). A destination is a city, a
 region or a short combination ("Lisbon and the Algarve"), never a whole
 continent. Do not offer anything in "exclude". "where" is the destination as a
-traveller would type it, "city" the one city or town that best stands for it
-on a map, "country_code" the ISO 3166-1 alpha-2 code of its (main) country, and "why" one or two short sentences, in the requested
+traveller would type it, "city" the one city or town that best stands for it,
+by its plain name as on a map, in English ("Salvador", not "Salvador da Bahia"), "country_code" the ISO 3166-1 alpha-2 code of its (main) country, and "why" one or two short sentences, in the requested
 language, on why it fits now. Never state prices or opening hours as facts."""
 
 
@@ -645,23 +645,78 @@ def _write_plan(
 
 
 def _locate_cities(stops: list[dict]) -> list[dict | None]:
-    """Each stop's city on the map, or None. The country the model gave
-    settles a city name shared across countries (Valencia, Venezuela)."""
+    """Each stop's city on the map as ``{lat, lon, country_code}``, or None.
+
+    The country the model gave settles a name shared across countries
+    (Valencia, Venezuela). Photon spells the field ``countrycode``; it is
+    read here once and handed on as ``country_code`` like everywhere else —
+    reading ``country_code`` off the hit found nothing, and every city with a
+    country was refused. A name the map does not know as written ("Salvador
+    da Bahia" is "Salvador" on OpenStreetMap) is tried again shorter, a word
+    at a time, at most ``_SHORTER_TRIES`` more lookups, and only a hit in the
+    right country is taken from those.
+    """
     if not photon.is_configured():
         return [None] * len(stops)
 
-    def one(stop: dict) -> dict | None:
+    def lookup(query: str, want: str) -> dict | None:
         try:
-            hits = photon.search_places(stop["city"], kind="city", limit=5)
+            hits = photon.search_places(query, kind="city", limit=5)
         except Exception as e:  # noqa: BLE001 - a city off the map is still a stop
-            logger.info("City lookup failed for %r: %s", stop["city"], e)
+            logger.info("City lookup failed for %r: %s", query, e)
             return None
-        want = (stop.get("country_code") or "").upper()
         for hit in hits:
-            if not want or (hit.get("country_code") or "").upper() == want:
-                return hit
+            code = str(hit.get("countrycode") or hit.get("country_code") or "").upper()
+            if (not want or code == want) and hit.get("lat") is not None:
+                return {"lat": hit["lat"], "lon": hit["lon"], "country_code": code or None}
         return None
+
+    def one(stop: dict) -> dict | None:
+        name = str(stop.get("city") or "").strip()
+        want = str(stop.get("country_code") or "").upper()
+        if not name:
+            return None
+        found = lookup(name, want)
+        words = name.replace(",", " ").split()
+        tries = 0
+        # Shorter only with a country to check against: "Salvador" alone,
+        # with nothing to confirm it, could be any of several.
+        while found is None and want and len(words) > 1 and tries < _SHORTER_TRIES:
+            words = words[:-1]
+            while words and words[-1].casefold() in _LINKING_WORDS:
+                words = words[:-1]
+            if not words:
+                break
+            tries += 1
+            found = lookup(" ".join(words), want)
+        return found
 
     # Few at a time: on komoot's public instance a burst gets the address refused.
     with ThreadPoolExecutor(max_workers=2) as pool:
         return list(pool.map(one, stops))
+
+
+_SHORTER_TRIES = 2
+# Left dangling when a name is cut a word at a time ("Salvador da").
+_LINKING_WORDS = frozenset(
+    {
+        "da",
+        "de",
+        "do",
+        "das",
+        "dos",
+        "del",
+        "della",
+        "di",
+        "du",
+        "des",
+        "la",
+        "le",
+        "el",
+        "of",
+        "the",
+        "and",
+        "e",
+        "y",
+    }
+)

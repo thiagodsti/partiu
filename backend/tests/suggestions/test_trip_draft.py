@@ -50,11 +50,15 @@ ANSWER = {
     ],
 }
 
+# Shaped as photon.search_places really returns them: the country is
+# `countrycode`. (The first version read `country_code`, matched nothing, and
+# these fakes, written the same wrong way, said all was well.)
 CITIES = {
-    "Lisbon": {"name": "Lisbon", "lat": 38.72, "lon": -9.14, "country_code": "PT"},
-    "Porto": {"name": "Porto", "lat": 41.15, "lon": -8.61, "country_code": "PT"},
+    "Lisbon": {"name": "Lisbon", "lat": 38.72, "lon": -9.14, "countrycode": "PT"},
+    "Porto": {"name": "Porto", "lat": 41.15, "lon": -8.61, "countrycode": "PT"},
     # A namesake in another country is skipped when the model named the country.
-    "Valencia": {"name": "Valencia", "lat": 10.16, "lon": -68.0, "country_code": "VE"},
+    "Valencia": {"name": "Valencia", "lat": 10.16, "lon": -68.0, "countrycode": "VE"},
+    "Salvador": {"name": "Salvador", "lat": -12.98, "lon": -38.48, "countrycode": "BR"},
 }
 
 
@@ -482,3 +486,31 @@ class TestPositionsForTheMap:
             ("Lisbon and Sintra", "Lisbon", 38.72),
             ("Atlantis", "Atlantis", None),
         ]
+
+
+class TestCityLookups:
+    def test_a_name_the_map_writes_shorter_is_found_in_its_country(self):
+        from backend.suggestions.trip_draft import _locate_cities
+
+        with (
+            patch("backend.suggestions.trip_draft.photon.is_configured", return_value=True),
+            patch(
+                "backend.suggestions.trip_draft.photon.search_places", side_effect=fake_search
+            ) as search,
+        ):
+            (found,) = _locate_cities([{"city": "Salvador da Bahia", "country_code": "BR"}])
+        assert found == {"lat": -12.98, "lon": -38.48, "country_code": "BR"}
+        # "Salvador da Bahia", then "Salvador" ("da" is not tried alone).
+        assert [c.args[0] for c in search.call_args_list] == ["Salvador da Bahia", "Salvador"]
+
+    def test_without_a_country_a_name_is_not_shortened(self):
+        from backend.suggestions.trip_draft import _locate_cities
+
+        with (
+            patch("backend.suggestions.trip_draft.photon.is_configured", return_value=True),
+            patch(
+                "backend.suggestions.trip_draft.photon.search_places", side_effect=fake_search
+            ) as search,
+        ):
+            assert _locate_cities([{"city": "Salvador da Bahia", "country_code": None}]) == [None]
+        assert search.call_count == 1
