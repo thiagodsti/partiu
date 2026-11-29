@@ -437,6 +437,17 @@ class TestPositionsForTheMap:
         assert [(s["city"], s["lat"]) for s in stops] == [("Lisbon", 38.72), ("Porto", 41.15)]
         assert search.call_count == 2
 
+    def test_the_maps_country_fills_one_the_model_left_out(self, auth_client, ai_on):
+        ask, _ = ai_on
+        ask.return_value = {
+            "name": "x",
+            "summary": "",
+            "stops": [{"city": "Lisbon", "country_code": "", "nights": 5, "why": "", "ideas": []}],
+        }
+        with patch("backend.suggestions.trip_draft.photon.is_self_hosted", return_value=True):
+            (stop,) = auth_client.post("/api/suggestions/trip-draft", json=REQUEST).json()["stops"]
+        assert stop["country_code"] == "PT"
+
     def test_on_the_public_photon_there_is_no_lookup(self, auth_client, ai_on):
         _, search = ai_on
         stops = auth_client.post("/api/suggestions/trip-draft", json=REQUEST).json()["stops"]

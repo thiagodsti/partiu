@@ -428,6 +428,10 @@ def _placed(draft: dict) -> dict:
     for stop, place in zip(stops, places, strict=True):
         stop["lat"] = place["lat"] if place else None
         stop["lon"] = place["lon"] if place else None
+        # The map's country travels with its position (reused on create),
+        # filling one the model left out.
+        if place and not stop.get("country_code") and place.get("country_code"):
+            stop["country_code"] = str(place["country_code"]).upper()
     return draft
 
 

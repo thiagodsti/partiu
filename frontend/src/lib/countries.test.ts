@@ -11,5 +11,6 @@ describe('countryName', () => {
     expect(countryName(null, 'en')).toBe('');
     expect(countryName('XYZ', 'en')).toBe('');
     expect(countryName('QQ', 'en')).toBe('');
+    expect(countryName('ZZ', 'en')).toBe('');
   });
 });

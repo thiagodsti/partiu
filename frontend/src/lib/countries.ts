@@ -7,7 +7,8 @@
 const cache = new Map<string, Intl.DisplayNames | null>();
 
 export function countryName(code: string | null | undefined, locale: string | null | undefined): string {
-  if (!code || !/^[A-Za-z]{2}$/.test(code)) return '';
+  // ZZ is CLDR's "Unknown Region", not a country.
+  if (!code || !/^[A-Za-z]{2}$/.test(code) || code.toUpperCase() === 'ZZ') return '';
   const lang = locale || 'en';
   if (!cache.has(lang)) {
     try {
