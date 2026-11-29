@@ -13,7 +13,14 @@ export interface PresenceHandlers {
   onViewers: (viewers: TripViewer[]) => void;
   /** Someone else changed the trip; `by` is their username when known. */
   onChange?: (by: string | null) => void;
+  /** The stream first opened. Data a page finished reading *before* this
+   * may predate a write made just before the subscription, which no event
+   * will report: a page that had already loaded re-reads once, quietly. */
+  onOpen?: () => void;
 }
+
+const RETRY_FIRST_MS = 3_000;
+const RETRY_MAX_MS = 60_000;
 
 /** Opens the stream; the returned function closes it. */
 export function watchTrip(tripId: string, page: PresencePage, handlers: PresenceHandlers): () => void {
@@ -22,6 +29,9 @@ export function watchTrip(tripId: string, page: PresencePage, handlers: Presence
   let source: EventSource | null = null;
   let lastEventId: string | null = null;
   let stopped = false;
+  let opened = false;
+  let retryMs = RETRY_FIRST_MS;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   function onMessage(e: MessageEvent) {
     if (e.lastEventId) lastEventId = e.lastEventId;
@@ -32,8 +42,13 @@ export function watchTrip(tripId: string, page: PresencePage, handlers: Presence
       return;
     }
     if (event.type === 'hello') {
+      retryMs = RETRY_FIRST_MS;
       handlers.onViewers(event.viewers);
       if (event.changed) handlers.onChange?.(event.changed_by);
+      if (!opened) {
+        opened = true;
+        handlers.onOpen?.();
+      }
     } else if (event.type === 'presence') {
       handlers.onViewers(event.viewers);
     } else if (event.type === 'change' && !event.mine) {
@@ -42,6 +57,8 @@ export function watchTrip(tripId: string, page: PresencePage, handlers: Presence
   }
 
   function close() {
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = null;
     source?.close();
     source = null;
   }
@@ -59,9 +76,19 @@ export function watchTrip(tripId: string, page: PresencePage, handlers: Presence
     es.onerror = () => {
       // CONNECTING: the browser is retrying by itself. CLOSED: refused
       // (signed out, not on the trip) — nobody to show, and no retry.
+      // A non-200 answer (a proxy's 503, a 404) closes the stream for good
+      // as far as the browser is concerned: try again, backing off to a
+      // minute, so a gateway hiccup does not end live updates for the tab.
       if (es.readyState === EventSource.CLOSED) {
         if (source === es) source = null;
         handlers.onViewers([]);
+        if (!stopped && !retryTimer) {
+          retryTimer = setTimeout(() => {
+            retryTimer = null;
+            open();
+          }, retryMs);
+          retryMs = Math.min(retryMs * 2, RETRY_MAX_MS);
+        }
       }
     };
     source = es;

@@ -30,8 +30,12 @@ def _allowed(trip_id: str, user_id: int) -> bool:
         return can_access_trip(trip_id, user_id, conn)
 
 
-def _frame(event: dict, revision: int) -> str:
-    return f"id: {presence_service.event_id(revision)}\ndata: {json.dumps(event)}\n\n"
+def _frame(event: dict, revision: int | None) -> str:
+    """An event; with an id only when it moves the stream's cursor (hello and
+    changes). A presence event has none, so a reconnect right after it is not
+    taken as having seen a change still on its way."""
+    data = f"data: {json.dumps(event)}\n\n"
+    return data if revision is None else f"id: {presence_service.event_id(revision)}\n{data}"
 
 
 @router.get("/api/trips/{trip_id}/live")
@@ -84,7 +88,7 @@ async def live(
                 if event is None:
                     yield ": keepalive\n\n"
                     continue
-                yield _frame(event, event.get("revision", presence_service.revision(trip_id)))
+                yield _frame(event, event.get("revision"))
         finally:
             presence_service.unsubscribe(sub)
 

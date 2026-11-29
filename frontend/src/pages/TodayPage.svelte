@@ -121,6 +121,9 @@
       watchTrip(id, 'today', {
         onViewers: (v) => (viewers = v),
         onChange: () => load(true),
+        onOpen: () => {
+          if (!loading) load(true);
+        },
       }),
     );
   });

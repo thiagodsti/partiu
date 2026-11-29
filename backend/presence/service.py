@@ -104,7 +104,10 @@ class PresenceService:
     def others(self, trip_id: str, user_id: int) -> list[dict]:
         """Everyone else on the trip, one entry per person (their latest tab)."""
         with self._lock:
-            subs = list(self._subs.get(trip_id, ()))
+            return self._others_locked(trip_id, user_id)
+
+    def _others_locked(self, trip_id: str, user_id: int) -> list[dict]:
+        subs = list(self._subs.get(trip_id, ()))
         latest: dict[int, Subscriber] = {}
         for s in subs:
             if s.user_id != user_id and (
@@ -119,8 +122,8 @@ class PresenceService:
     def _announce(self, trip_id: str) -> None:
         with self._lock:
             subs = list(self._subs.get(trip_id, ()))
-        for s in subs:
-            s.push({"type": "presence", "viewers": self.others(trip_id, s.user_id)})
+            for s in subs:
+                s.push({"type": "presence", "viewers": self._others_locked(trip_id, s.user_id)})
 
     # ---- revisions ----------------------------------------------------------
 
@@ -129,17 +132,18 @@ class PresenceService:
             rev = self._revisions.setdefault(trip_id, Revision())
             rev.number += 1
             rev.history.append((rev.number, user_id, username))
-            number = rev.number
-            subs = list(self._subs.get(trip_id, ()))
-        for s in subs:
-            s.push(
-                {
-                    "type": "change",
-                    "revision": number,
-                    "by": username,
-                    "mine": user_id is not None and s.user_id == user_id,
-                }
-            )
+            # Queued under the lock that numbered it, so two writes from two
+            # threads reach every stream in revision order: a stream that
+            # delivered revision N has delivered everything before it.
+            for s in self._subs.get(trip_id, ()):
+                s.push(
+                    {
+                        "type": "change",
+                        "revision": rev.number,
+                        "by": username,
+                        "mine": user_id is not None and s.user_id == user_id,
+                    }
+                )
 
     def revision(self, trip_id: str) -> int:
         with self._lock:

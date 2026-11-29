@@ -103,3 +103,28 @@ class TestChanges:
             p.bump("t", 1, "thiago")
         assert p.changed_by_others("t", 1, f"{p.generation}:1") == (True, None)
         assert p.changed_by_others("t", 1, f"{p.generation}:{HISTORY}") == (False, None)
+
+
+class TestOrder:
+    def test_writes_from_two_threads_reach_a_stream_in_revision_order(self):
+        import threading
+
+        async def run():
+            p = PresenceService()
+            sub = p.subscribe("t", 9, "watcher", "plan")
+            await _drain(sub)
+
+            def writer(uid):
+                for _ in range(200):
+                    p.bump("t", uid, f"u{uid}")
+
+            threads = [threading.Thread(target=writer, args=(u,)) for u in (1, 2)]
+            for th in threads:
+                th.start()
+            for th in threads:
+                th.join()
+            await asyncio.sleep(0.05)
+            revisions = [e["revision"] for e in await _drain(sub)]
+            assert revisions == sorted(revisions) == list(range(1, 401))
+
+        asyncio.run(run())

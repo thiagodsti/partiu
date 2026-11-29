@@ -88,6 +88,39 @@ describe('presence', () => {
     stop();
   });
 
+  it('reports the first open once, not on reconnects', () => {
+    const onOpen = vi.fn();
+    const stop = watchTrip('t1', 'plan', { onViewers: vi.fn(), onOpen });
+    const hello = { type: 'hello', viewers: [], revision: 1, changed: false, changed_by: null };
+    FakeSource.all[0].send(hello, 'g:1');
+    FakeSource.all[0].send(hello, 'g:1');
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('a stream the server refused is tried again, backing off', () => {
+    vi.useFakeTimers();
+    const stop = watchTrip('t1', 'plan', { onViewers: vi.fn() });
+    const first = FakeSource.all[0];
+    first.readyState = FakeSource.CLOSED;
+    first.onerror?.();
+    vi.advanceTimersByTime(2_999);
+    expect(FakeSource.all).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(FakeSource.all).toHaveLength(2);
+    const second = FakeSource.all[1];
+    second.readyState = FakeSource.CLOSED;
+    second.onerror?.();
+    vi.advanceTimersByTime(5_999);
+    expect(FakeSource.all).toHaveLength(2); // 6 s the second time
+    vi.advanceTimersByTime(1);
+    expect(FakeSource.all).toHaveLength(3);
+    stop();
+    vi.advanceTimersByTime(120_000);
+    expect(FakeSource.all).toHaveLength(3);
+    vi.useRealTimers();
+  });
+
   it('the initial is the first letter, upper-cased', () => {
     expect(initialOf('thiago')).toBe('T');
     expect(initialOf(' bárbara')).toBe('B');

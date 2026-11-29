@@ -153,6 +153,7 @@ class TestRevisionMiddleware:
 class TestRevokedWhileOpen:
     def test_taken_off_the_trip_the_stream_says_gone_and_stops(self, api_app):
         import threading
+        import time
 
         from backend.database import db_write
 
@@ -162,13 +163,30 @@ class TestRevokedWhileOpen:
         _share(trip_id, tid, bid)
 
         def revoke():
+            # Only once the stream is open, so this is revocation mid-stream.
+            for _ in range(200):
+                if presence_service.others(trip_id, tid):
+                    break
+                time.sleep(0.005)
             with db_write() as conn:
                 conn.execute(
                     "DELETE FROM trip_shares WHERE trip_id = ? AND user_id = ?", (trip_id, bid)
                 )
 
-        threading.Timer(0.02, revoke).start()
+        worker = threading.Thread(target=revoke)
+        worker.start()
         with barbara.stream("GET", f"/api/trips/{trip_id}/live?page=plan") as r:
             body = "".join(r.iter_text())
+        worker.join()
         assert "event: gone" in body
         assert presence_service.others(trip_id, tid) == []
+
+
+class TestEventIds:
+    def test_only_cursor_moving_events_carry_an_id(self):
+        from backend.presence.routes import _frame
+
+        assert _frame({"type": "presence", "viewers": []}, None).startswith("data: ")
+        assert _frame({"type": "change", "revision": 3}, 3).startswith(
+            f"id: {presence_service.generation}:3\n"
+        )

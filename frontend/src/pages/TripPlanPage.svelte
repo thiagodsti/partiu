@@ -1225,7 +1225,17 @@
 
   $effect(() => {
     const id = params.id;
-    return untrack(() => watchTrip(id, 'plan', { onViewers: (v) => (viewers = v), onChange: othersChanged }));
+    return untrack(() =>
+      watchTrip(id, 'plan', {
+        onViewers: (v) => (viewers = v),
+        onChange: othersChanged,
+        // Loaded before the stream opened: re-read once, in case of a write
+        // in between.
+        onOpen: () => {
+          if (!loading && trip && !busy()) refreshFromOthers();
+        },
+      }),
+    );
   });
 </script>
 
