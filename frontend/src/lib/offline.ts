@@ -300,6 +300,7 @@ interface ManifestChunk {
 }
 
 let warmed = false;
+let warming = false;
 
 /** Fetch every file of this build once, so the service worker keeps it:
  * pages load their code on first visit, and a page never opened online — the
@@ -308,8 +309,8 @@ let warmed = false;
  * added later is covered without a list to keep. Only once a service worker
  * controls the page: without one nothing would be kept. */
 export async function warmAppFiles(): Promise<void> {
-  if (warmed || typeof navigator === 'undefined' || !navigator.serviceWorker?.controller) return;
-  warmed = true;
+  if (warmed || warming || typeof navigator === 'undefined' || !navigator.serviceWorker?.controller) return;
+  warming = true;
   try {
     const res = await fetch('/asset-manifest.json', { credentials: 'same-origin' });
     if (!res.ok) return;
@@ -320,11 +321,18 @@ export async function warmAppFiles(): Promise<void> {
       for (const f of [...(chunk.css ?? []), ...(chunk.assets ?? [])]) files.add(f);
     }
     const list = [...files].map((f) => `/${f}`);
+    let missed = 0;
     for (let i = 0; i < list.length; i += 4) {
-      await Promise.all(list.slice(i, i + 4).map((f) => fetch(f).catch(() => null)));
+      const got = await Promise.all(list.slice(i, i + 4).map((f) => fetch(f).then((r) => r.ok, () => false)));
+      missed += got.filter((ok) => !ok).length;
     }
+    // Done only when every file came down; otherwise the next chance (the
+    // connection coming back) tries again.
+    warmed = missed === 0;
   } catch {
-    warmed = false; // try again next time
+    // Offline or a bad answer: tried again later.
+  } finally {
+    warming = false;
   }
 }
 
@@ -340,7 +348,10 @@ export function startOfflineSync(): void {
   // A first visit installs the worker only now; warm once it takes control.
   navigator.serviceWorker?.addEventListener?.('controllerchange', () => void warmAppFiles());
   void syncAll(true);
-  window.addEventListener('online', () => void syncAll(true));
+  window.addEventListener('online', () => {
+    void warmAppFiles();
+    void syncAll(true);
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') void syncAll();
   });

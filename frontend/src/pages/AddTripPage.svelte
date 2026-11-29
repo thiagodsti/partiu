@@ -67,13 +67,15 @@
 <TopNav title={$t('add_trip.title')} backHref="#/trips" />
 
 <div class="main-content">
-  {#if aiAvailable}
-    <a class="ai-plan-link" href="#/trips/new/ai" data-testid="plan-with-ai">
-      <strong>✨ {$t('ai_trip.entry')}</strong>
-      <span>{$t('ai_trip.entry_hint')}</span>
-    </a>
-  {/if}
   <form class="page-form" onsubmit={submit}>
+    <!-- Inside the form so it shares its column: outside, it sat at the
+         left of a wide screen while the form was centred. -->
+    {#if aiAvailable}
+      <a class="ai-plan-link" href="#/trips/new/ai" data-testid="plan-with-ai">
+        <strong>✨ {$t('ai_trip.entry')}</strong>
+        <span>{$t('ai_trip.entry_hint')}</span>
+      </a>
+    {/if}
 
     <FormSection title={$t('add_trip.section_info')}>
       <label class="form-field">
@@ -166,9 +168,7 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    max-width: 760px;
     padding: var(--space-md);
-    margin-bottom: var(--space-md);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-md, 8px);
     color: var(--text-primary);
