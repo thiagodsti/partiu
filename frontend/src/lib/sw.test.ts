@@ -156,7 +156,16 @@ describe('service worker API routing', () => {
   });
   /* An idea added on the phone was missing on the laptop: the write purged only
    * the phone's cache, and the laptop was served its own copy from before. */
-  it.each(['/api/trips/t1/plan', '/api/trips/t1/day-notes'])(
+  it.each([
+    '/api/trips/t1/plan',
+    '/api/trips/t1/day-notes',
+    '/api/trips/t1',
+    '/api/trips/t1/stays',
+    '/api/trips/t1/segments',
+    '/api/trips/t1/car-rentals',
+    '/api/trips/t1/expenses/participants',
+    '/api/trips/t1/packing',
+  ])(
     'reads %s from the network even when a copy is cached',
     async (path) => {
       loadServiceWorker();
@@ -196,9 +205,9 @@ describe('service worker API routing', () => {
   it('still serves other reads stale-while-revalidate', async () => {
     loadServiceWorker();
     vi.stubGlobal('fetch', vi.fn(async () => new Response('"fresh"', { status: 200 })));
-    cacheEntries.set('https://partiu.test/api/trips/t1', new Response('"stale"'));
+    cacheEntries.set('https://partiu.test/api/stats', new Response('"stale"'));
 
-    const res = await dispatch(new Request('https://partiu.test/api/trips/t1'));
+    const res = await dispatch(new Request('https://partiu.test/api/stats'));
 
     expect(await res.text()).toBe('"stale"');
   });

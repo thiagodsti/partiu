@@ -1160,10 +1160,16 @@
    * silently until the page is idle. */
   let catchUp = false;
   let refreshSeq = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let unmounted = false;
+  $effect(() => () => {
+    unmounted = true;
+    if (retryTimer) clearTimeout(retryTimer);
+  });
   let pageEl = $state<HTMLElement | null>(null);
 
   function busy(): boolean {
-    if (pendingSaves.size || editing || stayFormOpen || legFormOpen || arranged || dragId || suggestFor) return true;
+    if (loading || pendingSaves.size || editing || stayFormOpen || legFormOpen || arranged || dragId || suggestFor) return true;
     const el = document.activeElement as HTMLElement | null;
     return !!el && !!pageEl?.contains(el) && (el.matches('input, textarea, select') || el.isContentEditable);
   }
@@ -1174,17 +1180,19 @@
     const writesBefore = writesStarted;
     const seq = ++refreshSeq;
     try {
-      const [tr, segs, sts, plan, dn] = await Promise.all([
+      const [tr, segs, sts, plan, dn, ppl] = await Promise.all([
         tripsApi.get(params.id),
         segmentsApi.list(params.id),
         staysApi.list(params.id),
         plannerApi.get(params.id),
         dayNotesApi.list(params.id),
+        // A task can be assigned to a companion someone else just added.
+        expensesApi.participants(params.id),
       ]);
       // Something was saved or started being edited while this was read: the
       // answer may predate it. Keep the banner and read again once idle.
-      // A newer re-read was started meanwhile: its answer wins.
-      if (seq !== refreshSeq) return;
+      // Left the planner, or a newer re-read was started meanwhile.
+      if (unmounted || seq !== refreshSeq) return;
       if (writesStarted !== writesBefore || busy()) {
         catchUp = true;
         retryHeldChange();
@@ -1192,6 +1200,7 @@
       }
       const dirty = new Set(unsavedNotes);
       trip = tr;
+      people = ppl;
       segments = segs;
       stays = sts;
       stops = plan.stops;
@@ -1210,9 +1219,10 @@
     } catch {
       // Keep the banner (or the silent catch-up) and try again shortly: the
       // server or the network may be back by then.
-      if (seq === refreshSeq) {
+      if (!unmounted && seq === refreshSeq) {
         if (!changedBy) catchUp = true;
-        setTimeout(retryHeldChange, 10_000);
+        if (retryTimer) clearTimeout(retryTimer);
+        retryTimer = setTimeout(retryHeldChange, 10_000);
       }
     }
   }
@@ -1225,9 +1235,9 @@
   /** Pull in a held-back change once nothing here is in progress; while
    * something is, the save settling (`track`) or focus leaving calls again. */
   function retryHeldChange() {
-    if (!changedBy && !catchUp) return;
+    if (unmounted || (!changedBy && !catchUp)) return;
     setTimeout(() => {
-      if ((changedBy || catchUp) && !loading && !busy()) refreshFromOthers();
+      if (!unmounted && (changedBy || catchUp) && !busy()) refreshFromOthers();
     }, 0);
   }
 

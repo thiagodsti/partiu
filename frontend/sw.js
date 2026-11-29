@@ -20,7 +20,11 @@ const STATIC_CACHE = `partiu-static-${CACHE_VERSION}`;
 const API_CACHE = `partiu-api-${CACHE_VERSION}`;
 
 /** Read with network-first: see the fetch listener. */
-const PLANNER_PATH = /^\/api\/trips\/[^/]+\/(plan|day-notes)(\/|$)/;
+// One trip and everything under it: another person on it can change any of
+// it while a page is open (the live stream says so), and a re-read — or the
+// trip page's Refresh — made because they did must not be handed the copy
+// from before. Still served from the cache when offline.
+const PLANNER_PATH = /^\/api\/trips\/[^/]+(\/|$)/;
 
 const LIVE_PATH = /^\/api\/trips\/[^/]+\/live$/;
 const API_CACHE_MAX = 150;   // max cached GET /api/* responses

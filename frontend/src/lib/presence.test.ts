@@ -88,6 +88,18 @@ describe('presence', () => {
     stop();
   });
 
+  it('a dropped connection clears the badges until the next hello', () => {
+    const onViewers = vi.fn();
+    const stop = watchTrip('t1', 'plan', { onViewers });
+    const es = FakeSource.all[0];
+    es.send({ type: 'hello', viewers: [barbara], revision: 1, changed: false, changed_by: null }, 'g:1');
+    es.readyState = FakeSource.CONNECTING;
+    es.onerror?.();
+    expect(onViewers).toHaveBeenLastCalledWith([]);
+    expect(FakeSource.all).toHaveLength(1); // the browser retries, not us
+    stop();
+  });
+
   it('reports the first open once, not on reconnects', () => {
     const onOpen = vi.fn();
     const stop = watchTrip('t1', 'plan', { onViewers: vi.fn(), onOpen });

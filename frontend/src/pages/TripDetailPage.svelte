@@ -200,8 +200,8 @@
   let noteTimer: ReturnType<typeof setTimeout> | null = null;
   /** The note as last saved; null until known (then nothing is pending). */
   let savedNote: string | null | undefined = undefined;
-  /** The autosave on its way, if any: its answer decides what is stored. */
-  let activeNoteSave: Promise<unknown> | null = null;
+  /** Every note save, in order; its tail settles once all are done. */
+  let noteQueue: Promise<unknown> = Promise.resolve();
   let leftPage = false;
   onDestroy(() => (leftPage = true));
 
@@ -212,7 +212,11 @@
     if (noteTimer) clearTimeout(noteTimer);
     noteTimer = null;
     try {
-      while (activeNoteSave) await activeNoteSave.catch(() => {});
+      let tail: Promise<unknown>;
+      do {
+        tail = noteQueue;
+        await tail.catch(() => {});
+      } while (tail !== noteQueue);
       while (!leftPage && trip && savedNote !== undefined && (trip.note || null) !== savedNote) {
         const sending = trip.note || null;
         await tripsApi.setNote(trip.id, sending);
@@ -233,13 +237,14 @@
     noteTimer = setTimeout(async () => {
       noteTimer = null;
       noteSaving = true;
-      const saving = tripsApi.setNote(trip!.id, value || null);
-      activeNoteSave = saving;
+      // Saves run one after another, so an older one can never land after
+      // a newer one, and Refresh waits for the whole queue.
+      const saving = noteQueue.catch(() => {}).then(() => tripsApi.setNote(trip!.id, value || null));
+      noteQueue = saving;
       try {
         await saving;
         savedNote = value || null;
       } finally {
-        if (activeNoteSave === saving) activeNoteSave = null;
         noteSaving = false;
       }
       noteSaved = true;

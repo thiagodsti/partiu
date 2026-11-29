@@ -164,7 +164,8 @@ class PresenceService:
         if not last_event_id:
             return False, None
         generation, _, number = last_event_id.partition(":")
-        if generation != self.generation or not number.isdigit():
+        # isascii: "²" passes isdigit() and then fails int().
+        if generation != self.generation or not (number.isascii() and number.isdigit()):
             return True, None
         since = int(number)
         with self._lock:

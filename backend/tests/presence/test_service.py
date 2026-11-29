@@ -99,6 +99,7 @@ class TestChanges:
         assert p.changed_by_others("t", 1, "other-process:0") == (True, None)
         assert p.changed_by_others("t", 1, f"{p.generation}:5") == (True, None)
         assert p.changed_by_others("t", 1, "garbage") == (True, None)
+        assert p.changed_by_others("t", 1, f"{p.generation}:\u00b2") == (True, None)
         for _ in range(HISTORY + 5):
             p.bump("t", 1, "thiago")
         assert p.changed_by_others("t", 1, f"{p.generation}:1") == (True, None)

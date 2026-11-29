@@ -74,6 +74,10 @@ export function watchTrip(tripId: string, page: PresencePage, handlers: Presence
       handlers.onViewers([]);
     });
     es.onerror = () => {
+      // Whatever the browser does next, who was there is no longer known: a
+      // badge must not outlive a connection that cannot see them leave. The
+      // next hello brings them back.
+      handlers.onViewers([]);
       // CONNECTING: the browser is retrying by itself. CLOSED: refused
       // (signed out, not on the trip) — nobody to show, and no retry.
       // A non-200 answer (a proxy's 503, a 404) closes the stream for good
@@ -81,7 +85,6 @@ export function watchTrip(tripId: string, page: PresencePage, handlers: Presence
       // minute, so a gateway hiccup does not end live updates for the tab.
       if (es.readyState === EventSource.CLOSED) {
         if (source === es) source = null;
-        handlers.onViewers([]);
         if (!stopped && !retryTimer) {
           retryTimer = setTimeout(() => {
             retryTimer = null;
