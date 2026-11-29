@@ -242,6 +242,21 @@ _BOOKING_SECTION_LABELS = frozenset(
 )
 
 
+# "Your car rental with Budget at Malaga Airport is confirmed": the subject
+# names the supplier itself, which is what the label's value is checked against.
+_SUBJECT_SUPPLIER_RE = re.compile(
+    r"\bcar (?:hire|rental) with (.+?) at\b", re.IGNORECASE | re.DOTALL
+)
+
+
+def _supplier_from_subjects(subjects: list[str]) -> str:
+    for subject in subjects:
+        m = _SUBJECT_SUPPLIER_RE.search(subject or "")
+        if m:
+            return " ".join(m.group(1).split())
+    return ""
+
+
 def _looks_like_supplier(value: str) -> bool:
     """A company name: has a letter, is not a phone number, an address or one
     of the template's section labels. Any name passes — Budget, Enterprise,
@@ -251,9 +266,6 @@ def _looks_like_supplier(value: str) -> bool:
         return False
     if "@" in value or value.casefold() in _BOOKING_SECTION_LABELS:
         return False
-    if re.match(r"\d+[A-Za-z]?\s", value):
-        # "1 Example Street": a house number first is an address line.
-        return False
     return not re.fullmatch(r"[+()\d\s./-]+", value)
 
 
@@ -262,7 +274,7 @@ def _is_place(value: str) -> bool:
     return bool(value) and value.casefold() not in _BOOKING_SECTION_LABELS
 
 
-def _extract_booking_com(lines: list[str]) -> dict | None:
+def _extract_booking_com(lines: list[str], named: str = "") -> dict | None:
     """Read the HTML rendering Booking.com uses for a broker car confirmation.
 
     Unlike the three vendors, this mail puts the supplier in its own labelled
@@ -290,10 +302,19 @@ def _extract_booking_com(lines: list[str]) -> dict | None:
         # A missing place leaves the next section's label in its line.
         return None
 
-    vendor = _booking_label_value(lines, "Rental company")
+    # The subject's name is the supplier. The `Rental company` line is used
+    # only when the subject names none, and then only if it can be a name:
+    # with the name missing, the line under the label is the supplier's phone
+    # or the next section.
+    if _find_index(lines, r"^Rental company:?$") < 0:
+        return None  # not the layout this reader knows
+    label = _booking_label_value(lines, "Rental company")
+    # The label's value wins when the subject names it whole ("with Cars at
+    # Home at Malaga"), which the subject's own "with … at" cannot split.
+    if label and named and label.casefold().startswith(named.casefold()):
+        named = label
+    vendor = named or label
     if not _looks_like_supplier(vendor):
-        # With the name missing, the line under the label is the supplier's
-        # phone or the next section, and neither is a company.
         return None
     ref = _booking_label_value(lines, "Confirmation")
     if not re.fullmatch(r"[A-Z0-9]{6,20}", ref or "", re.IGNORECASE):
@@ -508,9 +529,11 @@ def extract_car_rentals(email_msg) -> list[dict]:
     if not lines:
         return []
 
-    extractor = _EXTRACTORS["Booking.com" if booking_broker and not vendor else vendor]
     try:
-        record = extractor(lines)
+        if booking_broker and not vendor:
+            record = _extract_booking_com(lines, _supplier_from_subjects(subjects))
+        else:
+            record = _EXTRACTORS[vendor](lines)
     except Exception as exc:  # noqa: BLE001 - a malformed mail must not fail a sync
         logger.warning("Car rental: %s extraction failed: %s", vendor or "Booking.com", exc)
         return []

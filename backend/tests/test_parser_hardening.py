@@ -307,6 +307,16 @@ class TestForwardedCandidates:
         )
         assert _property_name_from(candidate_subjects(msg), []) == "Caf\u00e9 Hotel"
 
+    def test_a_quoted_forward_does_not_read_its_body_as_a_fold(self):
+        from backend.parsers.engine import candidate_subjects
+
+        msg = _email(
+            sender="traveller@example.com",
+            subject="Fwd",
+            body=("> Subject: Your booking is confirmed\n> Thanks for booking with us.\n"),
+        )
+        assert candidate_subjects(msg) == ["Fwd", "Your booking is confirmed"]
+
 
 # ---------------------------------------------------------------------------
 # Subject-keyword coverage

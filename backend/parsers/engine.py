@@ -221,6 +221,7 @@ _FORWARDED_OTHER_HEADER_RE = re.compile(
 )
 _FORWARDED_ADDRESS_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _FORWARDED_VALUE_LINES = 3
+_QUOTE_PREFIX_RE = re.compile(r"^(?:>[ ]?)+")
 
 
 def _forwarded_header_values(
@@ -245,7 +246,8 @@ def _forwarded_header_values(
         # An indented line is a header fold (RFC 5322): certainly more value.
         folded = True
         for follow in lines[index + 1 : index + 1 + _FORWARDED_VALUE_LINES]:
-            unquoted = follow.lstrip(">")
+            # The quote prefix ("> ", "> > ") is not indentation.
+            unquoted = _QUOTE_PREFIX_RE.sub("", follow)
             stripped = unquoted.strip()
             if not stripped or stripped.startswith("---"):
                 break

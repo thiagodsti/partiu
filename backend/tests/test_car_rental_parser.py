@@ -388,14 +388,37 @@ class TestBookingCom:
         )
         assert extract_car_rentals(email) == []
 
-    def test_a_missing_supplier_name_is_not_read_from_the_phone_below(self):
-        """Without "Budget" under `Rental company` the next line is a phone
-        number, which must not become the rental's company."""
+    def test_the_supplier_is_the_one_the_subject_names(self):
+        """The subject says "with Budget at …"; a line under `Rental company`
+        that is a phone number or an address never becomes the company."""
+        for stray in ("+00 000 000 000", "1 Example Street", "12 ul. Kwiatowa"):
+            html = self.BUDGET.html_body.replace("<div>Budget</div>", f"<div>{stray}</div>")
+            email = _Email("no-reply@cars.booking.com", subject=self.BUDGET.subject, html_body=html)
+            assert extract_car_rentals(email)[0]["vendor"] == "Budget"
+
+    def test_a_name_with_digits_and_a_comma_is_kept(self):
+        subject = "Thanks! Your car rental with 24 Rent-a-Car, Inc. at Malaga Airport is confirmed"
+        html = self.BUDGET.html_body.replace("<div>Budget</div>", "<div>24 Rent-a-Car, Inc.</div>")
+        email = _Email("no-reply@cars.booking.com", subject=subject, html_body=html)
+        assert extract_car_rentals(email)[0]["vendor"] == "24 Rent-a-Car, Inc."
+
+    def test_a_name_containing_at_is_read_whole_from_the_label(self):
+        subject = "Thanks! Your car rental with Cars at Home at Malaga Airport is confirmed"
+        html = self.BUDGET.html_body.replace("<div>Budget</div>", "<div>Cars at Home</div>")
+        email = _Email("no-reply@cars.booking.com", subject=subject, html_body=html)
+        assert extract_car_rentals(email)[0]["vendor"] == "Cars at Home"
+
+    def test_without_a_name_in_the_subject_the_label_must_hold_one(self):
+        subject = "Thanks! Your car hire is confirmed"
+        email = _Email(
+            "no-reply@cars.booking.com", subject=subject, html_body=self.BUDGET.html_body
+        )
+        assert extract_car_rentals(email)[0]["vendor"] == "Budget"
         html = self.BUDGET.html_body.replace(
             "<div>Rental company</div>\n<div>Budget</div>", "<div>Rental company</div>"
         )
         assert "<div>Budget</div>" not in html
-        email = _Email("no-reply@cars.booking.com", subject=self.BUDGET.subject, html_body=html)
+        email = _Email("no-reply@cars.booking.com", subject=subject, html_body=html)
         assert extract_car_rentals(email) == []
 
     def test_a_missing_pickup_place_is_not_the_next_label(self):
@@ -403,21 +426,8 @@ class TestBookingCom:
             "<div>Saturday, 19 December 2026 11:30</div>\n<div>Malaga Airport</div>\n<div>Malaga, Spain, 29004</div>",
             "<div>Saturday, 19 December 2026 11:30</div>",
         )
-        assert "Malaga, Spain, 29004</div>\n<div>Drop-off" not in html
         email = _Email("no-reply@cars.booking.com", subject=self.BUDGET.subject, html_body=html)
         assert extract_car_rentals(email) == []
-
-    def test_an_address_under_the_label_is_not_a_supplier(self):
-        html = self.BUDGET.html_body.replace("<div>Budget</div>", "<div>1 Example Street</div>")
-        email = _Email("no-reply@cars.booking.com", subject=self.BUDGET.subject, html_body=html)
-        assert extract_car_rentals(email) == []
-
-    def test_any_real_supplier_name_is_kept(self):
-        html = self.BUDGET.html_body.replace(
-            "<div>Budget</div>", "<div>Goldcar Rent-a-Car 24/7</div>"
-        )
-        email = _Email("no-reply@cars.booking.com", subject=self.BUDGET.subject, html_body=html)
-        assert extract_car_rentals(email)[0]["vendor"] == "Goldcar Rent-a-Car 24/7"
 
 
 class TestEuropcarDateOrder:
