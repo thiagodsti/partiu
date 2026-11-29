@@ -122,7 +122,13 @@
     return totals;
   });
 
+  /** Numbers each read of `participants`, so an older answer — the card's
+   * first load finishing after a roster change already re-read them — never
+   * overwrites a newer one. */
+  let participantsSeq = 0;
+
   async function fetchAll() {
+    const seq = ++participantsSeq;
     // Each call updates its own state slice independently — one endpoint
     // failing (or being transiently slow) must not stop the others from
     // reflecting a mutation that already succeeded on the server.
@@ -132,7 +138,7 @@
       expensesApi.balances(tripId).catch((err) => { console.error(err); return { balances }; }),
     ]);
     expenses = exp;
-    participants = parts;
+    if (seq === participantsSeq) participants = parts;
     balances = bal.balances;
   }
 
@@ -144,8 +150,10 @@
    * `TripBudget.reload` is one: a prop bumped from a callback re-renders the
    * page, which hands back a fresh callback, which bumps it again. */
   export async function reloadParticipants() {
+    const seq = ++participantsSeq;
     try {
-      participants = await expensesApi.participants(tripId);
+      const parts = await expensesApi.participants(tripId);
+      if (seq === participantsSeq) participants = parts;
     } catch (err) {
       console.error(err);
     }

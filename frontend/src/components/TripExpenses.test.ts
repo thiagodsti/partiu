@@ -363,6 +363,18 @@ describe('TripExpenses', () => {
       expect(mockBalances).toHaveBeenCalledTimes(1);
     });
 
+    it('a first load that answers late does not overwrite a newer roster', async () => {
+      let answerFirst!: (v: unknown) => void;
+      mockParticipants.mockImplementationOnce(() => new Promise((r) => (answerFirst = r)));
+      const { container, getByText, component } = render(TripExpenses, { tripId: 't1' });
+      mockParticipants.mockResolvedValueOnce([...PARTICIPANTS, { type: 'guest' as const, id: 7, name: 'Vivian' }]);
+      await component.reloadParticipants();
+      answerFirst(PARTICIPANTS); // the stale first answer arrives last
+      await waitFor(() => getByText('+ expenses.add'));
+      await fireEvent.click(getByText('+ expenses.add'));
+      await waitFor(() => expect(container.textContent).toContain('Vivian'));
+    });
+
     it('keeps the existing list when the refetch fails', async () => {
       const { container, getByText, component } = render(TripExpenses, { tripId: 't1' });
       await waitFor(() => getByText('+ expenses.add'));

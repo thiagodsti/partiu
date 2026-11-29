@@ -64,4 +64,7 @@ EXPOSE 8000 2525
 # the project's default groups first, which include `dev` — so every container
 # start downloaded pytest, ruff, ty and vulture from PyPI (seen in production
 # logs), and a start with PyPI unreachable could fail outright.
-CMD ["uv", "run", "--no-sync", "uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# --timeout-graceful-shutdown: a trip page holds its live stream open, and
+# uvicorn otherwise waits for every connection to end before stopping, so a
+# restart hung until Docker killed it. Browsers reconnect by themselves.
+CMD ["uv", "run", "--no-sync", "uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "3"]
