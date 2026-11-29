@@ -560,3 +560,16 @@ class TestLongAnswers:
         assert ask.call_args.args[0].timeout >= DRAFT_TIMEOUT_SECONDS
         auth_client.post("/api/suggestions/trip-draft/refine", json=TestRefine.BODY)
         assert ask.call_args.kwargs["max_tokens"] == DRAFT_MAX_TOKENS
+
+
+class TestLongStays:
+    def test_every_day_of_a_long_stay_keeps_its_ideas(self):
+        ideas = [
+            {"name": f"Place {d}-{k}", "why": "", "category": "sight", "best_time": "any", "day": d}
+            for d in range(1, 8)
+            for k in range(3)
+        ]
+        answer = {"stops": [{"city": "Lisbon", "country_code": "PT", "nights": 7, "ideas": ideas}]}
+        (stop,) = _checked(answer, 7)["stops"]
+        assert len(stop["ideas"]) == 21
+        assert {i["day"] for i in stop["ideas"]} == set(range(1, 8))

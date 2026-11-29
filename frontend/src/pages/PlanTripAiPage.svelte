@@ -72,7 +72,13 @@
 
   // A wish ("beach and warm weather") or a destination: one is enough.
   const canAsk = $derived(
-    !!(wish.trim() || where.trim()) && !!startDate && nights >= 1 && nights <= 60 && !asking && !refining,
+    !!(wish.trim() || where.trim()) &&
+      !!startDate &&
+      nights >= 1 &&
+      nights <= 60 &&
+      !asking &&
+      !refining &&
+      !creating,
   );
   const spans = $derived(draft && start ? stopSpans(start, draft.stops) : []);
   const nightsNow = $derived(draft ? totalNights(draft.stops) : 0);
@@ -128,6 +134,7 @@
   /** No destination: ask for a few that fit the wish first. `more` keeps
    * the ones shown out of the next answer. */
   async function askDestinations(more = false) {
+    if (asking || refining || creating) return;
     asking = true;
     error = null;
     try {
@@ -162,9 +169,10 @@
 
   /** A destination picked from the options: it becomes "where", and the
    * days are planned for it. */
+  /** The options stay until the draft for the one picked arrives, so a
+   * failed request leaves them there to pick again. */
   function choose(o: DestinationOption) {
     where = o.where;
-    options = [];
     ask();
   }
 
@@ -193,6 +201,7 @@
       draftStart = askedStart;
       dropped = new Set();
       previous = null;
+      options = [];
       if (!draft.stops.length) error = $t('ai_trip.empty');
       // The proposal used one of today's requests: show the count as it is now.
       suggestionsApi.status().then((s) => (status = s)).catch(() => {});
@@ -443,7 +452,13 @@
       <section class="draft" aria-labelledby="draft-title" data-testid="ai-trip-draft">
         <label class="form-field">
           <span class="form-label" id="draft-title">{$t('ai_trip.trip_name')}</span>
-          <input type="text" class="form-input draft-name" bind:value={draft.name} maxlength="120" />
+          <input
+            type="text"
+            class="form-input draft-name"
+            bind:value={draft.name}
+            maxlength="120"
+            disabled={refining || creating}
+          />
         </label>
         {#if draft.summary}<p class="draft-summary">{draft.summary}</p>{/if}
         <p class="draft-total">

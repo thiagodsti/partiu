@@ -197,4 +197,19 @@ describe('PlanTripAiPage', () => {
     await fireEvent.input(r.getByTestId('ai-trip-where'), { target: { value: 'Japan' } });
     expect(r.queryByTestId('ai-trip-regions')).toBeNull();
   });
+
+  it('a failed draft for a picked option keeps the options to pick again', async () => {
+    mockDestinations.mockResolvedValue({
+      options: [{ where: 'Punta Cana', city: 'Punta Cana', country_code: 'DO', why: 'Warm', lat: null, lon: null }],
+    });
+    mockDraft.mockRejectedValue(new Error('ai_unreachable'));
+    const r = render(PlanTripAiPage);
+    await fireEvent.input(r.getByTestId('ai-trip-wish'), { target: { value: 'beach' } });
+    await fireEvent.input(r.getByTestId('ai-trip-start'), { target: { value: '2026-11-20' } });
+    await fireEvent.click(r.getByTestId('ai-trip-ask'));
+    await waitFor(() => r.getByTestId('ai-trip-option'));
+    await fireEvent.click(r.getByText('ai_trip.plan_this'));
+    await waitFor(() => expect(r.getByRole('alert').textContent).toContain('suggest.error_unreachable'));
+    expect(r.getAllByTestId('ai-trip-option')).toHaveLength(1);
+  });
 });

@@ -65,7 +65,9 @@ REGIONS = {
 }
 MAX_NIGHTS = 60
 MAX_STOPS = 10
-MAX_IDEAS_PER_STOP = 12
+# Three ideas a day for thirty nights: a stop's ideas cover all its days.
+# (It was 12, which cut the last days of a long stay at a packed pace.)
+MAX_IDEAS_PER_STOP = 90
 _WHERE_CHARS = 200
 _WISH_CHARS = 300
 # How many ideas per day the model is asked for, by pace.
