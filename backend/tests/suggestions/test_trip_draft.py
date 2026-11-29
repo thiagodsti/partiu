@@ -226,6 +226,7 @@ class TestRefine:
         sent = json.loads(ask.call_args.kwargs["user"])
         assert sent["change"] == "one more day in Lisbon and add Sintra"
         assert sent["current_draft"]["stops"][0]["ideas"][0]["name"] == "Torre de Belém"
+        assert "summary" in sent["current_draft"]
         # Revising is a proposal too: no geocoder, nothing written.
         search.assert_not_called()
 

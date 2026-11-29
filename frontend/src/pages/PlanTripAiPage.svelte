@@ -15,9 +15,8 @@
   import FormSection from '../components/FormSection.svelte';
   import { t, locale } from '../lib/i18n';
   import { ideaDate, stopSpans, totalNights } from '../lib/tripDraft';
+  import { INTERESTS, PACES } from '../lib/interests';
 
-  const INTERESTS: SuggestInterest[] = ['sights', 'food', 'museums', 'nature', 'nightlife', 'kids', 'budget'];
-  const PACES: TripPace[] = ['relaxed', 'normal', 'packed'];
   const ERRORS: Record<string, string> = {
     daily_limit: 'suggest.error_daily_limit',
     ai_unreachable: 'suggest.error_unreachable',
@@ -189,7 +188,7 @@
    * for one Undo. */
   async function refine(e?: SubmitEvent) {
     e?.preventDefault();
-    if (!draft || !change.trim() || refining || asking) return;
+    if (!draft || !change.trim() || refining || asking || creating) return;
     refining = true;
     error = null;
     try {
@@ -221,7 +220,7 @@
   }
 
   async function create() {
-    if (!draft || !draft.stops.length || creating) return;
+    if (!draft || !draft.stops.length || creating || refining || asking) return;
     creating = true;
     error = null;
     const stops = edited(draft);
@@ -304,9 +303,9 @@
         <div class="form-field">
           <span class="form-label">{$t('ai_trip.pace')}</span>
           <div class="chips" role="radiogroup" aria-label={$t('ai_trip.pace')}>
-            {#each PACES as p (p)}
-              <button type="button" class="chip" class:on={pace === p} role="radio" aria-checked={pace === p} onclick={() => (pace = p)}>
-                {$t(`ai_trip.pace_${p}`)}
+            {#each PACES as p (p.key)}
+              <button type="button" class="chip" class:on={pace === p.key} role="radio" aria-checked={pace === p.key} onclick={() => (pace = p.key)}>
+                {p.icon} {$t(`ai_trip.pace_${p.key}`)}
               </button>
             {/each}
           </div>
@@ -314,9 +313,9 @@
         <div class="form-field">
           <span class="form-label">{$t('suggest.interests')}</span>
           <div class="chips" role="group" aria-label={$t('suggest.interests')}>
-            {#each INTERESTS as key (key)}
-              <button type="button" class="chip" class:on={picked.has(key)} aria-pressed={picked.has(key)} onclick={() => toggleInterest(key)}>
-                {$t(`suggest.interest_${key}`)}
+            {#each INTERESTS as it (it.key)}
+              <button type="button" class="chip" class:on={picked.has(it.key)} aria-pressed={picked.has(it.key)} onclick={() => toggleInterest(it.key)}>
+                {it.icon} {$t(`suggest.interest_${it.key}`)}
               </button>
             {/each}
           </div>
@@ -375,6 +374,9 @@
           {#if spans.length}· {shortDate(spans[0].from)} → {shortDate(spans[spans.length - 1].to)}{/if}
         </p>
 
+        <!-- Locked while the AI revises it or the trip is being created: an
+             edit made then would be lost when the answer replaces the draft. -->
+        <fieldset class="draft-edit" disabled={refining || creating}>
         <ol class="draft-stops">
           {#each draft.stops as stop, si (si)}
             <li class="draft-stop" data-testid="ai-trip-stop">
@@ -420,6 +422,7 @@
             </li>
           {/each}
         </ol>
+        </fieldset>
 
         <form class="refine" onsubmit={refine}>
           <label class="form-field">
@@ -439,7 +442,7 @@
                 ↶ {$t('ai_trip.undo')}
               </button>
             {/if}
-            <button type="submit" class="btn btn-secondary btn-sm" disabled={!change.trim() || refining || asking} data-testid="ai-trip-refine">
+            <button type="submit" class="btn btn-secondary btn-sm" disabled={!change.trim() || refining || asking || creating} data-testid="ai-trip-refine">
               {refining ? $t('ai_trip.refining') : `✨ ${$t('ai_trip.refine')}`}
             </button>
           </div>
@@ -447,7 +450,7 @@
 
         <p class="form-hint">{$t('ai_trip.disclaimer')}</p>
         <div class="form-actions">
-          <button type="button" class="btn btn-primary" onclick={create} disabled={creating || asking} data-testid="ai-trip-create">
+          <button type="button" class="btn btn-primary" onclick={create} disabled={creating || asking || refining} data-testid="ai-trip-create">
             {creating ? $t('ai_trip.creating') : $t('ai_trip.create')}
           </button>
         </div>
@@ -543,6 +546,15 @@
     margin: 4px 0 0;
     color: var(--text-secondary);
     font-size: 0.9rem;
+  }
+  .draft-edit {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+  }
+  .draft-edit:disabled {
+    opacity: 0.6;
   }
   .refine {
     display: flex;

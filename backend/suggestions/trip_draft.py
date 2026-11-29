@@ -386,6 +386,7 @@ def _for_model(draft: dict) -> dict:
     """The draft as the model is shown it: only what it needs to revise it."""
     return {
         "name": _clip(draft.get("name"), 120),
+        "summary": _clip(draft.get("summary"), 600),
         "stops": [
             {
                 "city": _clip(s.get("city"), 120),
