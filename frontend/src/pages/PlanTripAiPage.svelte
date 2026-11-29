@@ -80,6 +80,11 @@
       !refining &&
       !creating,
   );
+  /** "Other options" bypasses the form's own validation, so it checks what
+   * the request needs: the wish (it has no destination), a date and nights. */
+  const canAskMore = $derived(
+    !!wish.trim() && !!startDate && nights >= 1 && nights <= 60 && !asking && !refining && !creating,
+  );
   const spans = $derived(draft && start ? stopSpans(start, draft.stops) : []);
   const nightsNow = $derived(draft ? totalNights(draft.stops) : 0);
 
@@ -134,7 +139,7 @@
   /** No destination: ask for a few that fit the wish first. `more` keeps
    * the ones shown out of the next answer. */
   async function askDestinations(more = false) {
-    if (asking || refining || creating) return;
+    if (asking || refining || creating || !wish.trim() || !startDate) return;
     asking = true;
     error = null;
     try {
@@ -442,7 +447,7 @@
             <PlanMap compact cities={[]} points={optionPoints} lines={[]} focus={optionFocus} pointZoom={6} />
           </div>
         {/if}
-        <button type="button" class="btn btn-secondary btn-sm" onclick={() => askDestinations(true)} disabled={asking} data-testid="ai-trip-more-options">
+        <button type="button" class="btn btn-secondary btn-sm" onclick={() => askDestinations(true)} disabled={!canAskMore} data-testid="ai-trip-more-options">
           {$t('ai_trip.more_options')}
         </button>
       </section>
@@ -457,7 +462,7 @@
             class="form-input draft-name"
             bind:value={draft.name}
             maxlength="120"
-            disabled={refining || creating}
+            disabled={refining || creating || asking}
           />
         </label>
         {#if draft.summary}<p class="draft-summary">{draft.summary}</p>{/if}
@@ -468,7 +473,7 @@
 
         <!-- Locked while the AI revises it or the trip is being created: an
              edit made then would be lost when the answer replaces the draft. -->
-        <fieldset class="draft-edit" disabled={refining || creating}>
+        <fieldset class="draft-edit" disabled={refining || creating || asking}>
         <ol class="draft-stops">
           {#each draft.stops as stop, si (si)}
             <li class="draft-stop" data-testid="ai-trip-stop">

@@ -573,3 +573,28 @@ class TestLongStays:
         (stop,) = _checked(answer, 7)["stops"]
         assert len(stop["ideas"]) == 21
         assert {i["day"] for i in stop["ideas"]} == set(range(1, 8))
+
+
+class TestAnswerShapes:
+    def test_the_longest_stay_keeps_ideas_on_every_day(self):
+        ideas = [
+            {"name": f"Place {d}-{k}", "why": "", "category": "sight", "best_time": "any", "day": d}
+            for d in range(1, 61)
+            for k in range(3)
+        ]
+        answer = {"stops": [{"city": "Lisbon", "country_code": "PT", "nights": 60, "ideas": ideas}]}
+        (stop,) = _checked(answer, 60)["stops"]
+        assert len(stop["ideas"]) == 180
+        assert {i["day"] for i in stop["ideas"]} == set(range(1, 61))
+
+    def test_a_draft_whose_stops_are_not_a_list_is_a_bad_answer(self, auth_client, ai_on):
+        ask, _ = ai_on
+        ask.return_value = {"name": "x", "summary": "", "stops": "Lisbon"}
+        r = auth_client.post("/api/suggestions/trip-draft", json=REQUEST)
+        assert (r.status_code, r.json()["detail"]) == (502, "ai_bad_answer")
+
+    def test_options_that_are_not_a_list_are_a_bad_answer(self, auth_client, ai_on):
+        ask, _ = ai_on
+        ask.return_value = {"options": {"where": "Madeira"}}
+        r = auth_client.post("/api/suggestions/trip-draft/destinations", json=TestDestinations.BODY)
+        assert (r.status_code, r.json()["detail"]) == (502, "ai_bad_answer")

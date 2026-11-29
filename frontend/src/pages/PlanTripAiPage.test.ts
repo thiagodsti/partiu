@@ -212,4 +212,17 @@ describe('PlanTripAiPage', () => {
     await waitFor(() => expect(r.getByRole('alert').textContent).toContain('suggest.error_unreachable'));
     expect(r.getAllByTestId('ai-trip-option')).toHaveLength(1);
   });
+
+  it('other options wait for a wish and a date again once they are cleared', async () => {
+    mockDestinations.mockResolvedValue({
+      options: [{ where: 'Punta Cana', city: 'Punta Cana', country_code: 'DO', why: 'Warm', lat: null, lon: null }],
+    });
+    const r = render(PlanTripAiPage);
+    await fireEvent.input(r.getByTestId('ai-trip-wish'), { target: { value: 'beach' } });
+    await fireEvent.input(r.getByTestId('ai-trip-start'), { target: { value: '2026-11-20' } });
+    await fireEvent.click(r.getByTestId('ai-trip-ask'));
+    await waitFor(() => r.getByTestId('ai-trip-option'));
+    await fireEvent.input(r.getByTestId('ai-trip-wish'), { target: { value: ' ' } });
+    expect((r.getByTestId('ai-trip-more-options') as HTMLButtonElement).disabled).toBe(true);
+  });
 });

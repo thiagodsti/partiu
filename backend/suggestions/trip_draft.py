@@ -65,9 +65,10 @@ REGIONS = {
 }
 MAX_NIGHTS = 60
 MAX_STOPS = 10
-# Three ideas a day for thirty nights: a stop's ideas cover all its days.
-# (It was 12, which cut the last days of a long stay at a packed pace.)
-MAX_IDEAS_PER_STOP = 90
+# Three ideas a day for the longest stay the form allows (MAX_NIGHTS): a
+# stop's ideas cover all its days. (It was 12, then 90; each cut the last
+# days of a long stay at a packed pace.)
+MAX_IDEAS_PER_STOP = 180
 _WHERE_CHARS = 200
 _WISH_CHARS = 300
 # How many ideas per day the model is asked for, by pace.
@@ -271,7 +272,11 @@ def destinations(
     )
     seen = {x.casefold() for x in request["exclude"]}
     options: list[dict] = []
-    for raw in answer.get("options") or []:
+    raw_options = answer.get("options") or []
+    if not isinstance(raw_options, list):
+        # A provider without schema support can answer any shape.
+        raise AiBadAnswerError("The destinations answer had no list of options")
+    for raw in raw_options:
         if not isinstance(raw, dict):
             continue
         where = _clip(str(raw.get("where") or ""), 120)
@@ -507,7 +512,10 @@ def _checked(answer: dict, nights: int | None) -> dict:
     ``nights=None`` (a revision, which may change the length on purpose)
     only caps the total at MAX_NIGHTS."""
     stops: list[dict] = []
-    for raw in answer.get("stops") or []:
+    raw_stops = answer.get("stops") or []
+    if not isinstance(raw_stops, list):
+        raise AiBadAnswerError("The draft had no list of stops")
+    for raw in raw_stops:
         if not isinstance(raw, dict):
             continue
         city = _clip(str(raw.get("city") or ""), 120)

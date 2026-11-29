@@ -159,7 +159,7 @@ class DraftStopDTO(BaseModel):
     country_code: str | None = Field(default=None, max_length=2)
     nights: int = Field(ge=1, le=60)
     why: str = Field(default="", max_length=300)
-    ideas: list[DraftIdeaDTO] = Field(default_factory=list, max_length=90)
+    ideas: list[DraftIdeaDTO] = Field(default_factory=list, max_length=180)
     # Found on the map when the draft was proposed (own Photon only); reused
     # on create instead of looking the city up again.
     lat: float | None = Field(default=None, ge=-90, le=90)
