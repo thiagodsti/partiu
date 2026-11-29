@@ -2,7 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import { readable } from 'svelte/store';
 
-const { mockPush, mockStatus, mockDraft, mockCreate } = vi.hoisted(() => ({
+const { mockPush, mockStatus, mockDraft, mockCreate, mockDestinations, mockRefine } = vi.hoisted(() => ({
+  mockDestinations: vi.fn(),
+  mockRefine: vi.fn(),
   mockPush: vi.fn(),
   mockStatus: vi.fn(),
   mockDraft: vi.fn(),
@@ -11,7 +13,13 @@ const { mockPush, mockStatus, mockDraft, mockCreate } = vi.hoisted(() => ({
 
 vi.mock('svelte-spa-router', () => ({ push: mockPush }));
 vi.mock('../api/client', () => ({
-  suggestionsApi: { status: mockStatus, tripDraft: mockDraft, createFromDraft: mockCreate },
+  suggestionsApi: {
+    status: mockStatus,
+    tripDraft: mockDraft,
+    createFromDraft: mockCreate,
+    destinations: mockDestinations,
+    refineDraft: mockRefine,
+  },
 }));
 vi.mock('../lib/i18n', () => ({
   t: readable((key: string) => key),
@@ -39,6 +47,7 @@ const DRAFT = {
 };
 
 async function fillAndAsk(r: { getByTestId: (id: string) => HTMLElement }) {
+  await fireEvent.input(r.getByTestId('ai-trip-wish'), { target: { value: 'food and old towns' } });
   await fireEvent.input(r.getByTestId('ai-trip-where'), { target: { value: 'Portugal' } });
   await fireEvent.input(r.getByTestId('ai-trip-start'), { target: { value: '2027-05-10' } });
   await fireEvent.click(r.getByTestId('ai-trip-ask'));
@@ -64,12 +73,13 @@ describe('PlanTripAiPage', () => {
     const r = render(PlanTripAiPage);
     await fillAndAsk(r);
     expect(mockDraft).toHaveBeenCalledWith({
+      wish: 'food and old towns',
       where: 'Portugal',
+      leaving_from: null,
       start_date: '2027-05-10',
       nights: 7,
       pace: 'normal',
       interests: [],
-      wish: null,
     });
     expect(r.getAllByTestId('ai-trip-stop')).toHaveLength(2);
     expect(mockCreate).not.toHaveBeenCalled();
@@ -117,5 +127,50 @@ describe('PlanTripAiPage', () => {
     await fireEvent.input(r.getByTestId('ai-trip-start'), { target: { value: '2027-04-12' } });
     await fireEvent.click(r.getByTestId('ai-trip-ask'));
     await waitFor(() => expect(r.getByRole('alert').textContent).toContain('suggest.error_daily_limit'));
+  });
+
+  it('with no destination it offers some first, and plans the one picked', async () => {
+    mockDestinations.mockResolvedValue({
+      options: [
+        { where: 'Punta Cana', country_code: 'DO', why: 'Warm in November' },
+        { where: 'Phuket', country_code: 'TH', why: 'Dry season' },
+      ],
+    });
+    const r = render(PlanTripAiPage);
+    await fireEvent.input(r.getByTestId('ai-trip-wish'), { target: { value: 'beach and warm' } });
+    await fireEvent.input(r.getByTestId('ai-trip-start'), { target: { value: '2026-11-20' } });
+    await fireEvent.click(r.getByTestId('ai-trip-ask'));
+    await waitFor(() => expect(r.getAllByTestId('ai-trip-option')).toHaveLength(2));
+    expect(mockDraft).not.toHaveBeenCalled();
+
+    await fireEvent.click(r.getByTestId('ai-trip-more-options'));
+    await waitFor(() => expect(mockDestinations).toHaveBeenCalledTimes(2));
+    expect(mockDestinations.mock.calls[1][0].exclude).toEqual(['Punta Cana', 'Phuket']);
+
+    await fireEvent.click(r.getAllByText('ai_trip.plan_this')[0]);
+    await waitFor(() => expect(mockDraft).toHaveBeenCalled());
+    expect(mockDraft.mock.calls[0][0]).toMatchObject({ where: 'Punta Cana', wish: 'beach and warm' });
+    await waitFor(() => r.getByTestId('ai-trip-draft'));
+  });
+
+  it('a change is asked about the draft as edited, and can be undone', async () => {
+    mockRefine.mockResolvedValue({
+      name: 'Lisbon longer',
+      summary: '',
+      stops: [{ city: 'Lisbon', country_code: 'PT', nights: 6, why: '', ideas: [] }],
+    });
+    const r = render(PlanTripAiPage);
+    await fillAndAsk(r);
+    // Leave an idea out first: the revision must not bring it back.
+    await fireEvent.click(r.container.querySelectorAll<HTMLInputElement>('.idea input[type="checkbox"]')[0]);
+    await fireEvent.input(r.getByTestId('ai-trip-change'), { target: { value: 'one more day in Lisbon' } });
+    await fireEvent.click(r.getByTestId('ai-trip-refine'));
+    await waitFor(() => expect(r.getAllByTestId('ai-trip-stop')).toHaveLength(1));
+    const sent = mockRefine.mock.calls[0][0];
+    expect(sent.change).toBe('one more day in Lisbon');
+    expect(sent.draft.stops[0].ideas.map((i: { title: string }) => i.title)).toEqual(['Tasca do Chico']);
+
+    await fireEvent.click(r.getByTestId('ai-trip-undo'));
+    await waitFor(() => expect(r.getAllByTestId('ai-trip-stop')).toHaveLength(2));
   });
 });

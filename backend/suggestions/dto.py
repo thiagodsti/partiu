@@ -123,12 +123,15 @@ BestTime = Literal["morning", "afternoon", "evening", "any"]
 
 
 class TripDraftRequestDTO(BaseModel):
-    where: str = Field(min_length=1, max_length=200)
+    # What kind of trip ("beach and warm weather"); the destination is
+    # optional — without it the AI chooses one. One of the two is needed.
+    wish: str | None = Field(default=None, max_length=300)
+    where: str | None = Field(default=None, max_length=200)
+    leaving_from: str | None = Field(default=None, max_length=200)
     start_date: str = Field(pattern=_DATE)
     nights: int = Field(ge=1, le=60)
     pace: Pace = "normal"
     interests: list[Interest] = Field(default_factory=list, max_length=7)
-    wish: str | None = Field(default=None, max_length=300)
 
 
 class DraftIdeaDTO(BaseModel):
@@ -161,3 +164,34 @@ class TripDraftCreateDTO(TripDraftDTO):
 
 class TripDraftCreatedDTO(BaseModel):
     trip_id: str
+
+
+class TripDraftRefineDTO(BaseModel):
+    """The draft as it is on screen (edits included) and what to change."""
+
+    draft: TripDraftDTO
+    change: str = Field(min_length=1, max_length=300)
+    start_date: str = Field(pattern=_DATE)
+    pace: Pace = "normal"
+    interests: list[Interest] = Field(default_factory=list, max_length=7)
+
+
+class DestinationsRequestDTO(BaseModel):
+    wish: str = Field(min_length=1, max_length=300)
+    leaving_from: str | None = Field(default=None, max_length=200)
+    start_date: str = Field(pattern=_DATE)
+    nights: int = Field(ge=1, le=60)
+    pace: Pace = "normal"
+    interests: list[Interest] = Field(default_factory=list, max_length=7)
+    # Options already shown, so "other options" brings new ones.
+    exclude: list[str] = Field(default_factory=list, max_length=20)
+
+
+class DestinationOptionDTO(BaseModel):
+    where: str
+    country_code: str | None
+    why: str
+
+
+class DestinationsDTO(BaseModel):
+    options: list[DestinationOptionDTO]

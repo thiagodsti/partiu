@@ -735,12 +735,21 @@ export interface ArrangeResponse {
 export type TripPace = 'relaxed' | 'normal' | 'packed';
 
 export interface TripDraftRequest {
-  where: string;
+  /** What kind of trip ("beach and warm weather"); with no `where` the AI
+   * chooses the destination. */
+  wish: string | null;
+  where: string | null;
+  leaving_from: string | null;
   start_date: string;
   nights: number;
   pace: TripPace;
   interests: SuggestInterest[];
-  wish?: string | null;
+}
+
+export interface DestinationOption {
+  where: string;
+  country_code: string | null;
+  why: string;
 }
 
 export interface DraftIdea {

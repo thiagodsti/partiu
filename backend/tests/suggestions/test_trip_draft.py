@@ -139,14 +139,121 @@ class TestPropose:
         assert (r.status_code, r.json()["detail"]) == (404, "ai_not_configured")
 
     def test_bad_input_is_refused(self, auth_client, ai_on):
-        for bad in ({"nights": 0}, {"nights": 61}, {"start_date": "soon"}, {"where": ""}):
+        for bad in ({"nights": 0}, {"nights": 61}, {"start_date": "soon"}):
             assert (
                 auth_client.post("/api/suggestions/trip-draft", json={**REQUEST, **bad}).status_code
                 == 422
             )
 
+    def test_without_a_destination_the_wish_is_enough(self, auth_client, ai_on):
+        ask, _ = ai_on
+        body = {
+            **REQUEST,
+            "where": None,
+            "wish": "beach and warm weather",
+            "leaving_from": "Stockholm",
+        }
+        assert auth_client.post("/api/suggestions/trip-draft", json=body).status_code == 200
+        sent = json.loads(ask.call_args.kwargs["user"])
+        assert (sent["where"], sent["wish"], sent["leaving_from"]) == (
+            None,
+            "beach and warm weather",
+            "Stockholm",
+        )
+
+    def test_neither_a_wish_nor_a_destination_is_refused(self, auth_client, ai_on):
+        ask, _ = ai_on
+        body = {**REQUEST, "where": "", "wish": " "}
+        assert auth_client.post("/api/suggestions/trip-draft", json=body).status_code == 400
+        ask.assert_not_called()
+
     def test_unauthenticated(self, client):
         assert client.post("/api/suggestions/trip-draft", json=REQUEST).status_code == 401
+
+
+class TestRefine:
+    BODY = {
+        "draft": {
+            "name": "Portugal",
+            "summary": "",
+            "stops": [
+                {
+                    "city": "Lisbon",
+                    "country_code": "PT",
+                    "nights": 3,
+                    "why": "",
+                    "ideas": [
+                        {
+                            "title": "Torre de Belém",
+                            "why": "Icon",
+                            "category": "sight",
+                            "best_time": "morning",
+                            "day": 1,
+                        },
+                    ],
+                },
+            ],
+        },
+        "change": "one more day in Lisbon and add Sintra",
+        "start_date": "2027-05-10",
+        "pace": "normal",
+    }
+
+    def test_the_current_draft_and_the_change_are_sent_and_the_length_may_change(
+        self, auth_client, ai_on
+    ):
+        ask, search = ai_on
+        ask.return_value = {
+            "name": "Portugal",
+            "summary": "",
+            "stops": [
+                {"city": "Lisbon", "country_code": "PT", "nights": 4, "why": "", "ideas": []},
+                {
+                    "city": "Sintra",
+                    "country_code": "PT",
+                    "nights": 1,
+                    "why": "Palaces",
+                    "ideas": [],
+                },
+            ],
+        }
+        r = auth_client.post("/api/suggestions/trip-draft/refine", json=self.BODY)
+        assert r.status_code == 200, r.text
+        assert [(s["city"], s["nights"]) for s in r.json()["stops"]] == [
+            ("Lisbon", 4),
+            ("Sintra", 1),
+        ]
+        sent = json.loads(ask.call_args.kwargs["user"])
+        assert sent["change"] == "one more day in Lisbon and add Sintra"
+        assert sent["current_draft"]["stops"][0]["ideas"][0]["name"] == "Torre de Belém"
+        # Revising is a proposal too: no geocoder, nothing written.
+        search.assert_not_called()
+
+    def test_a_revision_is_capped_and_counts_against_the_limit(
+        self, auth_client, ai_on, monkeypatch
+    ):
+        ask, _ = ai_on
+        ask.return_value = {
+            "name": "x",
+            "summary": "",
+            "stops": [
+                {"city": "A", "country_code": "PT", "nights": 50, "why": "", "ideas": []},
+                {"city": "B", "country_code": "PT", "nights": 50, "why": "", "ideas": []},
+            ],
+        }
+        r = auth_client.post("/api/suggestions/trip-draft/refine", json=self.BODY)
+        assert sum(s["nights"] for s in r.json()["stops"]) == 60
+        monkeypatch.setattr("backend.suggestions.trip_draft.settings.AI_SUGGESTIONS_DAILY_LIMIT", 1)
+        r = auth_client.post("/api/suggestions/trip-draft/refine", json=self.BODY)
+        assert (r.status_code, r.json()["detail"]) == (429, "daily_limit")
+
+    def test_an_empty_change_is_refused(self, auth_client, ai_on):
+        assert (
+            auth_client.post(
+                "/api/suggestions/trip-draft/refine", json={**self.BODY, "change": ""}
+            ).status_code
+            == 422
+        )
 
 
 class TestNightsAddUp:
@@ -263,3 +370,57 @@ class TestFailures:
             with pytest.raises(RuntimeError):
                 auth_client.post("/api/suggestions/trip-draft/create", json=DRAFT)
         assert {t["id"] for t in _trips(auth_client)} == before
+
+
+class TestDestinations:
+    BODY = {
+        "wish": "beach and warm weather",
+        "leaving_from": "Stockholm",
+        "start_date": "2027-02-10",
+        "nights": 7,
+        "exclude": ["Tenerife"],
+    }
+
+    def test_options_come_back_without_repeats_or_what_was_shown(self, auth_client, ai_on):
+        ask, search = ai_on
+        ask.return_value = {
+            "options": [
+                {"where": "Tenerife", "country_code": "ES", "why": "Shown already"},
+                {"where": "Madeira", "country_code": "pt", "why": "Mild in February"},
+                {"where": "madeira", "country_code": "PT", "why": "Twice"},
+                {"where": "Cape Verde", "country_code": "CVV", "why": "Warm"},
+            ]
+        }
+        r = auth_client.post("/api/suggestions/trip-draft/destinations", json=self.BODY)
+        assert r.status_code == 200, r.text
+        assert [(o["where"], o["country_code"]) for o in r.json()["options"]] == [
+            ("Madeira", "PT"),
+            ("Cape Verde", None),
+        ]
+        sent = json.loads(ask.call_args.kwargs["user"])
+        # The month is named: weather is about the month, not the date.
+        assert sent["travel_month"] == "February"
+        assert "Mediterranean beach is not warm in November" in ask.call_args.kwargs["system"]
+        assert (sent["wish"], sent["leaving_from"], sent["exclude"]) == (
+            "beach and warm weather",
+            "Stockholm",
+            ["Tenerife"],
+        )
+        search.assert_not_called()
+
+    def test_nothing_usable_is_the_models_failure(self, auth_client, ai_on):
+        ask, _ = ai_on
+        ask.return_value = {"options": [{"where": " ", "country_code": "", "why": ""}]}
+        r = auth_client.post("/api/suggestions/trip-draft/destinations", json=self.BODY)
+        assert (r.status_code, r.json()["detail"]) == (502, "ai_bad_answer")
+
+    def test_it_counts_against_the_daily_limit(self, auth_client, ai_on, monkeypatch):
+        ask, _ = ai_on
+        ask.return_value = {"options": [{"where": "Madeira", "country_code": "PT", "why": "x"}]}
+        monkeypatch.setattr("backend.suggestions.trip_draft.settings.AI_SUGGESTIONS_DAILY_LIMIT", 1)
+        assert (
+            auth_client.post("/api/suggestions/trip-draft/destinations", json=self.BODY).status_code
+            == 200
+        )
+        r = auth_client.post("/api/suggestions/trip-draft/destinations", json=self.BODY)
+        assert r.status_code == 429

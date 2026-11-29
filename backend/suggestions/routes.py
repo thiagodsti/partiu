@@ -5,7 +5,9 @@ PUT  /api/suggestions/prefs                  — {use_history}
 POST /api/trips/{trip_id}/plan/suggestions   — places for a stop or a day
 POST /api/trips/{trip_id}/plan/suggestions/locate — one picked place on the map
 POST /api/trips/{trip_id}/plan/arrange       — a proposed order and times for a day
+POST /api/suggestions/trip-draft/destinations — where to go, for a wish with no destination
 POST /api/suggestions/trip-draft             — a whole trip proposed from a description
+POST /api/suggestions/trip-draft/refine      — the draft revised as the traveller asks
 POST /api/suggestions/trip-draft/create      — the (edited) draft written as a trip
 
 Suggestions are never written to the plan here: the traveller adds the ones
@@ -21,6 +23,9 @@ from .dto import (
     ArrangedItemDTO,
     ArrangeRequestDTO,
     ArrangeResponseDTO,
+    DestinationOptionDTO,
+    DestinationsDTO,
+    DestinationsRequestDTO,
     LocatedDTO,
     LocateRequestDTO,
     StayPointDTO,
@@ -32,6 +37,7 @@ from .dto import (
     TripDraftCreatedDTO,
     TripDraftCreateDTO,
     TripDraftDTO,
+    TripDraftRefineDTO,
     TripDraftRequestDTO,
 )
 from .service import (
@@ -169,6 +175,23 @@ def propose_trip(body: TripDraftRequestDTO, user: dict = Depends(get_current_use
             pace=body.pace,
             interests=list(body.interests),
             wish=body.wish,
+            leaving_from=body.leaving_from,
+        )
+    )
+    return TripDraftDTO(**draft)
+
+
+@router.post("/api/suggestions/trip-draft/refine", response_model=TripDraftDTO)
+def refine_trip(body: TripDraftRefineDTO, user: dict = Depends(get_current_user)):
+    """Still a proposal: nothing is written."""
+    draft = _ai_errors(
+        lambda: trip_draft.refine(
+            user["id"],
+            draft=body.draft.model_dump(),
+            change=body.change,
+            start_date=body.start_date,
+            pace=body.pace,
+            interests=list(body.interests),
         )
     )
     return TripDraftDTO(**draft)
@@ -180,3 +203,21 @@ def propose_trip(body: TripDraftRequestDTO, user: dict = Depends(get_current_use
 def create_trip_from_draft(body: TripDraftCreateDTO, user: dict = Depends(get_current_user)):
     trip_id = _ai_errors(lambda: trip_draft.create(user["id"], body.model_dump()))
     return TripDraftCreatedDTO(trip_id=trip_id)
+
+
+@router.post("/api/suggestions/trip-draft/destinations", response_model=DestinationsDTO)
+def suggest_destinations(body: DestinationsRequestDTO, user: dict = Depends(get_current_user)):
+    """Options to choose from; nothing is written."""
+    options = _ai_errors(
+        lambda: trip_draft.destinations(
+            user["id"],
+            wish=body.wish,
+            leaving_from=body.leaving_from,
+            start_date=body.start_date,
+            nights=body.nights,
+            pace=body.pace,
+            interests=list(body.interests),
+            exclude=body.exclude,
+        )
+    )
+    return DestinationsDTO(options=[DestinationOptionDTO(**o) for o in options])

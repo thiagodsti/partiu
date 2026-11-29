@@ -10,7 +10,7 @@
    */
   import { push } from 'svelte-spa-router';
   import { suggestionsApi } from '../api/client';
-  import type { DraftStop, SuggestInterest, SuggestionsStatus, TripDraft, TripPace } from '../api/types';
+  import type { DestinationOption, DraftStop, SuggestInterest, SuggestionsStatus, TripDraft, TripPace } from '../api/types';
   import TopNav from '../components/TopNav.svelte';
   import FormSection from '../components/FormSection.svelte';
   import { t, locale } from '../lib/i18n';
@@ -35,6 +35,7 @@
     .finally(() => (statusLoaded = true));
 
   let where = $state('');
+  let leavingFrom = $state('');
   let startDate = $state('');
   let nights = $state(7);
   let pace = $state<TripPace>('normal');
@@ -42,6 +43,8 @@
   let wish = $state('');
 
   let draft = $state<TripDraft | null>(null);
+  /** With no destination, the AI first offers a few to choose from. */
+  let options = $state<DestinationOption[]>([]);
   /** The first day the draft was asked for. The field can be changed (or
    * cleared) afterwards: a real date moves the draft, anything else keeps it. */
   let draftStart = $state('');
@@ -50,9 +53,16 @@
   let dropped = $state(new Set<string>());
   let asking = $state(false);
   let creating = $state(false);
+  /** What to change in the draft, and the version before the last change. */
+  let change = $state('');
+  let refining = $state(false);
+  let previous = $state<{ draft: TripDraft; dropped: Set<string> } | null>(null);
   let error = $state<string | null>(null);
 
-  const canAsk = $derived(!!where.trim() && !!startDate && nights >= 1 && nights <= 60 && !asking);
+  // A wish ("beach and warm weather") or a destination: one is enough.
+  const canAsk = $derived(
+    !!(wish.trim() || where.trim()) && !!startDate && nights >= 1 && nights <= 60 && !asking && !refining,
+  );
   const spans = $derived(draft && start ? stopSpans(start, draft.stops) : []);
   const nightsNow = $derived(draft ? totalNights(draft.stops) : 0);
 
@@ -68,24 +78,64 @@
     return key ? $t(key) : $t('suggest.error_generic');
   }
 
+  /** No destination: ask for a few that fit the wish first. `more` keeps
+   * the ones shown out of the next answer. */
+  async function askDestinations(more = false) {
+    asking = true;
+    error = null;
+    try {
+      const r = await suggestionsApi.destinations({
+        wish: wish.trim(),
+        leaving_from: leavingFrom.trim() || null,
+        start_date: startDate,
+        nights,
+        pace,
+        interests: [...picked],
+        exclude: more ? options.map((o) => o.where) : [],
+      });
+      options = r.options;
+      draft = null;
+      previous = null;
+      suggestionsApi.status().then((s) => (status = s)).catch(() => {});
+    } catch (err) {
+      error = message(err);
+    } finally {
+      asking = false;
+    }
+  }
+
+  /** A destination picked from the options: it becomes "where", and the
+   * days are planned for it. */
+  function choose(o: DestinationOption) {
+    where = o.where;
+    options = [];
+    ask();
+  }
+
   async function ask(e?: SubmitEvent) {
     e?.preventDefault();
     if (!canAsk) return;
+    if (!where.trim()) {
+      await askDestinations();
+      return;
+    }
     asking = true;
     error = null;
     try {
       // The date asked with, not whatever the field holds once the answer is in.
       const askedStart = startDate;
       draft = await suggestionsApi.tripDraft({
-        where: where.trim(),
+        wish: wish.trim() || null,
+        where: where.trim() || null,
+        leaving_from: leavingFrom.trim() || null,
         start_date: askedStart,
         nights,
         pace,
         interests: [...picked],
-        wish: wish.trim() || null,
       });
       draftStart = askedStart;
       dropped = new Set();
+      previous = null;
       if (!draft.stops.length) error = $t('ai_trip.empty');
       // The proposal used one of today's requests: show the count as it is now.
       suggestionsApi.status().then((s) => (status = s)).catch(() => {});
@@ -123,17 +173,58 @@
     dropped = next;
   }
 
+  /** The draft as it is on screen: ideas left out removed, and an idea on a
+   * day a (shortened) stop no longer has moved to its last day. */
+  function edited(d: TripDraft): DraftStop[] {
+    return d.stops.map((s, si) => ({
+      ...s,
+      ideas: s.ideas
+        .filter((_, ii) => !dropped.has(`${si}:${ii}`))
+        .map((idea) => ({ ...idea, day: Math.min(idea.day, s.nights) })),
+    }));
+  }
+
+  /** "One more day in Lisbon", "swap the museum for a beach": the AI revises
+   * the draft as it is on screen, edits included. The version before is kept
+   * for one Undo. */
+  async function refine(e?: SubmitEvent) {
+    e?.preventDefault();
+    if (!draft || !change.trim() || refining || asking) return;
+    refining = true;
+    error = null;
+    try {
+      const current: TripDraft = { ...draft, stops: edited(draft) };
+      const revised = await suggestionsApi.refineDraft({
+        draft: current,
+        change: change.trim(),
+        start_date: start,
+        pace,
+        interests: [...picked],
+      });
+      previous = { draft, dropped };
+      draft = revised;
+      dropped = new Set();
+      change = '';
+      suggestionsApi.status().then((s) => (status = s)).catch(() => {});
+    } catch (err) {
+      error = message(err);
+    } finally {
+      refining = false;
+    }
+  }
+
+  function undo() {
+    if (!previous) return;
+    draft = previous.draft;
+    dropped = previous.dropped;
+    previous = null;
+  }
+
   async function create() {
     if (!draft || !draft.stops.length || creating) return;
     creating = true;
     error = null;
-    const stops: DraftStop[] = draft.stops.map((s, si) => ({
-      ...s,
-      ideas: s.ideas
-        .filter((_, ii) => !dropped.has(`${si}:${ii}`))
-        // An idea on a day the (shortened) stop no longer has moves to its last.
-        .map((idea) => ({ ...idea, day: Math.min(idea.day, s.nights) })),
-    }));
+    const stops = edited(draft);
     try {
       const { trip_id } = await suggestionsApi.createFromDraft({
         name: draft.name.trim(),
@@ -163,17 +254,40 @@
     <form class="page-form" onsubmit={ask}>
       <FormSection title={$t('ai_trip.section_where')}>
         <label class="form-field">
-          <span class="form-label">{$t('ai_trip.where')} *</span>
-          <input
-            type="text"
+          <span class="form-label">{$t('ai_trip.wish')} *</span>
+          <textarea
             class="form-input"
-            bind:value={where}
-            maxlength="200"
-            placeholder={$t('ai_trip.where_placeholder')}
-            data-testid="ai-trip-where"
-            required
-          />
+            rows="2"
+            bind:value={wish}
+            maxlength="300"
+            placeholder={$t('ai_trip.wish_placeholder')}
+            data-testid="ai-trip-wish"
+          ></textarea>
         </label>
+        <div class="form-row">
+          <label class="form-field">
+            <span class="form-label">{$t('ai_trip.where')}</span>
+            <input
+              type="text"
+              class="form-input"
+              bind:value={where}
+              maxlength="200"
+              placeholder={$t('ai_trip.where_placeholder')}
+              data-testid="ai-trip-where"
+            />
+          </label>
+          <label class="form-field">
+            <span class="form-label">{$t('ai_trip.leaving_from')}</span>
+            <input
+              type="text"
+              class="form-input"
+              bind:value={leavingFrom}
+              maxlength="200"
+              placeholder={$t('ai_trip.leaving_from_placeholder')}
+            />
+          </label>
+        </div>
+        <span class="form-hint">{$t('ai_trip.where_hint')}</span>
         <div class="form-row">
           <label class="form-field">
             <span class="form-label">{$t('ai_trip.start_date')} *</span>
@@ -207,10 +321,6 @@
             {/each}
           </div>
         </div>
-        <label class="form-field">
-          <span class="form-label">{$t('ai_trip.wish')}</span>
-          <textarea class="form-input" rows="2" bind:value={wish} maxlength="300" placeholder={$t('ai_trip.wish_placeholder')}></textarea>
-        </label>
       </FormSection>
 
       <div class="form-actions">
@@ -218,12 +328,40 @@
           <span class="usage">{$t('suggest.settings_usage', { values: { used: status.used_today, limit: status.daily_limit } })}</span>
         {/if}
         <button type="submit" class="btn btn-primary" disabled={!canAsk} data-testid="ai-trip-ask">
-          {asking ? $t('ai_trip.thinking') : draft ? $t('ai_trip.ask_again') : `✨ ${$t('ai_trip.ask')}`}
+          {asking
+            ? $t('ai_trip.thinking')
+            : !where.trim()
+              ? `✨ ${$t('ai_trip.ask_destinations')}`
+              : draft
+                ? $t('ai_trip.ask_again')
+                : `✨ ${$t('ai_trip.ask')}`}
         </button>
       </div>
     </form>
 
     {#if error}<p class="form-error" role="alert">{error}</p>{/if}
+
+    {#if options.length && !draft}
+      <section class="options" aria-labelledby="options-title" data-testid="ai-trip-options">
+        <h2 id="options-title">{$t('ai_trip.options_title')}</h2>
+        <ul>
+          {#each options as o (o.where)}
+            <li class="option" data-testid="ai-trip-option">
+              <div>
+                <strong>{o.where}</strong>
+                {#if o.why}<p>{o.why}</p>{/if}
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" onclick={() => choose(o)} disabled={asking}>
+                {$t('ai_trip.plan_this')}
+              </button>
+            </li>
+          {/each}
+        </ul>
+        <button type="button" class="btn btn-secondary btn-sm" onclick={() => askDestinations(true)} disabled={asking} data-testid="ai-trip-more-options">
+          {$t('ai_trip.more_options')}
+        </button>
+      </section>
+    {/if}
 
     {#if draft && draft.stops.length && spans.length}
       <section class="draft" aria-labelledby="draft-title" data-testid="ai-trip-draft">
@@ -232,7 +370,7 @@
           <input type="text" class="form-input draft-name" bind:value={draft.name} maxlength="120" />
         </label>
         {#if draft.summary}<p class="draft-summary">{draft.summary}</p>{/if}
-        <p class="draft-total" class:off={nightsNow !== nights}>
+        <p class="draft-total">
           {$t('ai_trip.total', { values: { n: nightsNow } })}
           {#if spans.length}· {shortDate(spans[0].from)} → {shortDate(spans[spans.length - 1].to)}{/if}
         </p>
@@ -282,6 +420,30 @@
             </li>
           {/each}
         </ol>
+
+        <form class="refine" onsubmit={refine}>
+          <label class="form-field">
+            <span class="form-label">{$t('ai_trip.change')}</span>
+            <textarea
+              class="form-input"
+              rows="2"
+              bind:value={change}
+              maxlength="300"
+              placeholder={$t('ai_trip.change_placeholder')}
+              data-testid="ai-trip-change"
+            ></textarea>
+          </label>
+          <div class="refine-actions">
+            {#if previous}
+              <button type="button" class="btn btn-secondary btn-sm" onclick={undo} disabled={refining} data-testid="ai-trip-undo">
+                ↶ {$t('ai_trip.undo')}
+              </button>
+            {/if}
+            <button type="submit" class="btn btn-secondary btn-sm" disabled={!change.trim() || refining || asking} data-testid="ai-trip-refine">
+              {refining ? $t('ai_trip.refining') : `✨ ${$t('ai_trip.refine')}`}
+            </button>
+          </div>
+        </form>
 
         <p class="form-hint">{$t('ai_trip.disclaimer')}</p>
         <div class="form-actions">
@@ -344,8 +506,56 @@
     font-size: 0.9rem;
     color: var(--text-muted);
   }
-  .draft-total.off {
-    color: var(--warning-text);
+  .options {
+    margin-top: var(--space-lg);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+    align-items: flex-start;
+  }
+  .options h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 1.2rem;
+  }
+  .options ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+  }
+  .option {
+    display: flex;
+    align-items: center;
+    gap: var(--space-md);
+    padding: var(--space-md);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md, 8px);
+  }
+  .option > div {
+    flex: 1;
+    min-width: 0;
+  }
+  .option p {
+    margin: 4px 0 0;
+    color: var(--text-secondary);
+    font-size: 0.9rem;
+  }
+  .refine {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs, 6px);
+    padding: var(--space-md);
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-md, 8px);
+  }
+  .refine-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-sm);
   }
   .draft-stops {
     list-style: none;
