@@ -225,3 +225,19 @@ test('an empty section shows its whole explanation, not an ellipsis', async ({ p
   );
   expect(clipped).toBe(0);
 });
+
+/* Changing only the trip id in the address used to keep showing the first
+ * trip: the router kept the page mounted and it read its data once. */
+test('the trip page follows the trip id in the address', async ({ page }) => {
+  const first = requireSeededTrip();
+  const second = requireStopoverTrip();
+  const nameOf = async (id: string) => ((await (await page.request.get(`/api/trips/${id}`)).json()).name as string);
+  const [firstName, secondName] = [await nameOf(first), await nameOf(second)];
+  expect(firstName).not.toBe(secondName);
+
+  await page.goto(`/#/trips/${first}`);
+  await expect(page.getByRole('heading', { name: firstName })).toBeVisible({ timeout: 15000 });
+  await page.evaluate((id) => (location.hash = `#/trips/${id}`), second);
+  await expect(page.getByRole('heading', { name: secondName })).toBeVisible({ timeout: 15000 });
+  await expect(page.getByRole('heading', { name: firstName })).toHaveCount(0);
+});

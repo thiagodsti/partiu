@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { get } from 'svelte/store';
-  import Router from 'svelte-spa-router';
+  import Router, { location } from 'svelte-spa-router';
   import wrap from 'svelte-spa-router/wrap';
   import TabBar from './components/TabBar.svelte';
   import SideRail from './components/SideRail.svelte';
@@ -163,7 +163,14 @@
     <AnnouncementBanner />
     <svelte:boundary onerror={(error) => console.error("Page failed to render:", error)}>
       <div class="app-content">
-        <Router {routes} on:routeEvent={routeNotFound} />
+        <!-- A fresh page for every path. The router keeps a page mounted when
+             only its parameters change (#/trips/A → #/trips/B), and pages
+             read their data once on mount, so the trip page went on showing
+             trip A. The query string is not part of $location, so Today's
+             ?date= does not remount. -->
+        {#key $location}
+          <Router {routes} on:routeEvent={routeNotFound} />
+        {/key}
       </div>
       {#if showNav}
         <SideRail />
