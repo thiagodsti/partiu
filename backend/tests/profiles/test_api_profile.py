@@ -60,6 +60,14 @@ class TestOwnProfile:
         img = c.get(f"/api/users/{uid}/avatar?v={version}")
         assert img.status_code == 200
         assert img.headers["content-type"] == "image/webp"
+        assert "immutable" in img.headers["cache-control"]
+
+    def test_only_the_current_versions_url_is_cached_for_good(self, api_app):
+        c, uid = _login(api_app, "prof_cache")
+        old = _upload(c, _jpeg()).json()["avatar_version"]
+        _upload(c, _jpeg())
+        for url in (f"/api/users/{uid}/avatar", f"/api/users/{uid}/avatar?v={old}"):
+            assert c.get(url).headers["cache-control"] == "private, no-cache"
 
     def test_a_new_photo_gets_a_new_version_and_removing_it_clears_it(self, api_app):
         c, uid = _login(api_app, "prof_ana")

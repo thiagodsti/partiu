@@ -79,4 +79,17 @@ describe('ProfilePanel', () => {
     expect(screen.queryByLabelText('profile.name')).toBeNull();
     expect(screen.queryByTestId('profile-photo-input')).toBeNull();
   });
+
+  it('a name typed while the save is on its way is kept', async () => {
+    let answer: (p: unknown) => void = () => {};
+    mockUpdate.mockReturnValue(new Promise((r) => (answer = r)));
+    render(ProfilePanel);
+    const input = screen.getByLabelText('profile.name') as HTMLInputElement;
+    await fireEvent.input(input, { target: { value: 'Bea' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'profile.save' }));
+    await fireEvent.input(input, { target: { value: 'Carla' } });
+    answer({ display_name: 'Bea', avatar_version: null });
+    await waitFor(() => expect(get(currentUser)?.display_name).toBe('Bea'));
+    expect(input.value).toBe('Carla');
+  });
 });

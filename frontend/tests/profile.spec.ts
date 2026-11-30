@@ -29,6 +29,10 @@ test('a name and photo set in Settings are what the person you travel with sees'
   const partner = await personPage(browser, PARTNER);
   const stranger = await personPage(browser, STRANGER);
   try {
+    // A clean profile, so a second run against the same server starts alike.
+    expect((await partner.request.patch('/api/profile', { data: { display_name: null } })).ok()).toBeTruthy();
+    expect((await partner.request.delete('/api/profile/avatar')).ok()).toBeTruthy();
+
     // The partner sets a name and a photo.
     await partner.goto('/#/settings');
     const profile = partner.getByTestId('profile');

@@ -33,10 +33,12 @@
     event.preventDefault();
     savingName = true;
     error = null;
+    const sent = name;
     try {
       const profile = await profileApi.update({ display_name: name.trim() || null });
       apply(profile);
-      name = profile.display_name ?? '';
+      // Shown as stored (trimmed) — unless it was edited again meanwhile.
+      if (name === sent) name = profile.display_name ?? '';
       savedName = true;
       setTimeout(() => (savedName = false), 2000);
     } catch (err) {
