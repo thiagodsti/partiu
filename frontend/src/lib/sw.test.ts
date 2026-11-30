@@ -248,6 +248,27 @@ describe('service worker assets', () => {
   });
 });
 
+describe('service worker install', () => {
+  it('keeps the app shell from the start, so a first visit works offline', async () => {
+    const added: string[] = [];
+    const listeners: Record<string, (e: { waitUntil: (p: Promise<unknown>) => void }) => void> = {};
+    let done: Promise<unknown> = Promise.resolve();
+    const self = {
+      addEventListener: (type: string, fn: (e: { waitUntil: (p: Promise<unknown>) => void }) => void) => {
+        listeners[type] = fn;
+      },
+      location: { origin: 'https://partiu.test' },
+      clients: { claim: () => {} },
+      skipWaiting: () => {},
+    };
+    const caches = { open: async () => ({ add: async (url: string) => void added.push(url) }) };
+    new Function('self', 'caches', 'fetch', swSource)(self, caches, () => {});
+    listeners.install({ waitUntil: (p) => (done = p) });
+    await done;
+    expect(added).toEqual(['/']);
+  });
+});
+
 describe('service worker updates', () => {
   it('keep the offline copy when old caches are cleaned up', async () => {
     const deleted: string[] = [];

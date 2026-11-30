@@ -10,10 +10,19 @@ import { mount } from 'svelte';
 
 // Service Worker Registration
 if ('serviceWorker' in navigator) {
-  // Reload once a new service worker takes control, so the tab picks up the
-  // new JS/CSS bundle instead of continuing to run the old one from memory.
+  // Reload once a *new* service worker takes over an already controlled tab,
+  // so it picks up the new JS/CSS bundle instead of running the old one from
+  // memory. Not on the first install: the page is already the latest code,
+  // and the worker taking control for the first time (clients.claim) fired
+  // the same event — every first visit, and every visit after a worker
+  // change, flashed through a pointless reload.
+  let hadController = !!navigator.serviceWorker.controller;
   let reloadingForUpdate = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) {
+      hadController = true; // the next change is an update
+      return;
+    }
     if (reloadingForUpdate) return;
     reloadingForUpdate = true;
     window.location.reload();

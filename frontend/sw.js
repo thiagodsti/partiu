@@ -42,8 +42,18 @@ const STATIC_CACHE_MAX = 200; // max cached static assets (the whole build is ~5
 const trimInProgress = new Set();
 
 // ---- Install: skip waiting immediately ----
-self.addEventListener('install', () => {
+self.addEventListener('install', (event) => {
   self.skipWaiting();
+  // Keep the app shell from the start. It is otherwise stored only when a
+  // page is opened under this worker's control — which on a first visit
+  // happens only after the page has loaded, so an offline start right after
+  // would have no app at all. (A reload on takeover used to do that by
+  // accident; main.ts no longer reloads on a first install.)
+  event.waitUntil(
+    caches.open(STATIC_CACHE)
+      .then((cache) => cache.add('/'))
+      .catch(() => {}) // a failed fetch must not stop the install
+  );
 });
 
 // ---- Activate: clean up old caches ----
