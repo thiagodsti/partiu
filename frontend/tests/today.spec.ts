@@ -88,10 +88,8 @@ test('the trip page offers Today only while the trip is on, and Today follows th
   try {
     await page.goto(`/#/trips/${tripId}`);
     await expect(page.getByTestId('open-today')).toBeVisible({ timeout: 15000 });
-    // A fresh load: the trip page does not re-read when only the id in the
-    // hash changes (a known gap, outside this spec).
-    await page.goto('about:blank');
-    await page.goto(`/#/trips/${pastId}`);
+    // Only the id in the hash changes: the trip page reads the new trip.
+    await page.evaluate((id) => (location.hash = `#/trips/${id}`), pastId);
     await expect(page.getByRole('heading', { name: 'E2E past' })).toBeVisible({ timeout: 15000 });
     await expect(page.getByTestId('open-today')).toHaveCount(0);
 

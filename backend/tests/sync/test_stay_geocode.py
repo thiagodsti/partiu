@@ -6,7 +6,7 @@ instance on 2026-11-28 for the bookings that went wrong.
 
 from unittest.mock import patch
 
-from backend.sync.stay_geocode import geocode_stay, local_street
+from backend.sync.stay_geocode import geocode_stay, local_street, street_and_city
 
 CHENGDU = {
     "name": "IntercityHotel Chengdu Kuanzhai Alley",
@@ -65,7 +65,8 @@ class TestChengdu:
             },
         )
         assert (lat, lon, cc) == (30.6702, 104.0509, "CN")
-        assert asked == [CHENGDU["address"], "小通巷"]
+        # The street with its city is tried before the local street.
+        assert asked == [CHENGDU["address"], "Xiaotong Lane, Chengdu", "小通巷"]
 
     def test_another_hotel_in_the_same_alley_is_not_this_one(self):
         stay = {**CHENGDU, "address": None, "local_address": None}
@@ -172,9 +173,65 @@ class TestWhereChecks:
 def test_nothing_that_fits_leaves_the_stay_off_the_map():
     (lat, lon, cc), asked = _geocode(CHENGDU, {})
     assert (lat, lon, cc) == (None, None, None)
-    assert asked == [CHENGDU["address"], "小通巷", f"{CHENGDU['name']}, Chengdu"]
+    assert asked == [
+        CHENGDU["address"],
+        "Xiaotong Lane, Chengdu",
+        "小通巷",
+        f"{CHENGDU['name']}, Chengdu",
+    ]
 
 
 def test_a_geocoder_outage_is_not_an_error():
     with patch("backend.sync.stay_geocode.photon.search_places", side_effect=OSError("down")):
         assert geocode_stay(CHENGDU) == (None, None, None)
+
+
+CHONGQING = {
+    "name": "IntercityHotel Chongqing Jiefangbei Pedestrian Street",
+    "address": "No. 107 Minquan Road, Yuzhong District, Chongqing, China",
+    "local_address": "重庆渝中区民权路107号",
+    "country_code": None,
+}
+
+
+class TestStreetAndCity:
+    def test_the_street_without_its_number_and_the_city_after_the_districts(self):
+        assert street_and_city(CHONGQING["address"]) == "Minquan Road, Chongqing"
+        assert street_and_city(CHENGDU["address"]) == "Xiaotong Lane, Chengdu"
+        assert (
+            street_and_city(
+                "Unit 1, Building 1, No. 18 West Bangzishi Street, Lianhu District, Xi'an, Shaanxi, China"
+            )
+            == "West Bangzishi Street, Xi'an"
+        )
+
+    def test_no_street_or_no_city_gives_nothing(self):
+        assert street_and_city("Rua das Flores 10, Lisboa") is None  # the street word comes first
+        assert street_and_city("No. 7 Qianjing Hutong, China") is None
+        assert street_and_city(None) is None
+
+
+class TestChongqing:
+    """Recorded on 2026-11-30: the full address answered a Yuzhong *North*
+    Road near Shanghai, and 民权路 is in a dozen cities — Chongqing's was not
+    among the first answers. Street and city together found it."""
+
+    def test_the_street_with_its_city_places_it(self):
+        (lat, lon, cc), asked = _geocode(
+            CHONGQING,
+            {
+                CHONGQING["address"]: [
+                    _hit("Yuzhong North Road", "Chenjia", "CN", 31.5175, 121.8006)
+                ],
+                "Minquan Road, Chongqing": [
+                    _hit("Minquan Road", "Yuzhong", "CN", 29.5559, 106.5706),
+                    _hit("Chongqing North Road Section 2", "Taipei", "TW", 25.0623, 121.5137),
+                ],
+                "民权路": [
+                    _hit("民权路", "Nanning", "CN", 22.8149, 108.3171),
+                    _hit("民权路", "Wuhan", "CN", 30.5726, 114.2881),
+                ],
+            },
+        )
+        assert (lat, lon, cc) == (29.5559, 106.5706, "CN")
+        assert asked == [CHONGQING["address"], "Minquan Road, Chongqing"]

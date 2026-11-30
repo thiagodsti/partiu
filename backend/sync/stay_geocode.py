@@ -100,6 +100,40 @@ def local_street(local_address: str | None) -> str | None:
     return street if len(street) >= 2 and _CJK_RE.search(street) else None
 
 
+_STREET_WORD_RE = re.compile(
+    r"\b(?:road|rd|street|st|lane|ln|avenue|ave|alley|hutong|boulevard|blvd|way|drive|dr|xiang|jie|lu)\b\.?$",
+    re.IGNORECASE,
+)
+_HOUSE_NUMBER_RE = re.compile(r"^(?:no\.?|number)?\s*\d+[a-z]?\s*[,.]?\s*", re.IGNORECASE)
+_NOT_A_CITY_RE = re.compile(
+    r"\b(?:district|county|province|prefecture|subdistrict|town)\b", re.IGNORECASE
+)
+
+
+def street_and_city(address: str | None) -> str | None:
+    """ "Minquan Road, Chongqing" out of "No. 107 Minquan Road, Yuzhong
+    District, Chongqing, China": the street without its number, and the first
+    later part that is neither a district nor the country. The full address
+    can lead the geocoder astray (it answered a Yuzhong *North* Road near
+    Shanghai) and the local-script street is shared by many cities (民权路 is
+    in Wuhan, Nanning, Kunming… and Chongqing was not among the first
+    answers); street and city together find the right one. None when the
+    address has no street part or no city after it."""
+    if not address:
+        return None
+    parts = [p.strip() for p in address.split(",") if p.strip()]
+    for i, part in enumerate(parts):
+        street = _HOUSE_NUMBER_RE.sub("", part).strip()
+        if not street or not _STREET_WORD_RE.search(street):
+            continue
+        # The country is the last part; the city is before it.
+        for later in parts[i + 1 : -1]:
+            if not _NOT_A_CITY_RE.search(later):
+                return f"{street}, {later}"
+        return None
+    return None
+
+
 def _where_fits(hit: dict, stay: dict, booking_text: str) -> bool:
     code = (stay.get("country_code") or "").upper()
     hit_code = (hit.get("countrycode") or "").upper()
@@ -130,6 +164,9 @@ def geocode_stay(stay: dict) -> tuple[float | None, float | None, str | None]:
     queries: list[tuple[str, str]] = []
     if address:
         queries.append((address, first_line))
+    in_city = street_and_city(address)
+    if in_city:
+        queries.append((in_city, in_city.split(",")[0]))
     street = local_street(stay.get("local_address"))
     if street:
         queries.append((street, street))
