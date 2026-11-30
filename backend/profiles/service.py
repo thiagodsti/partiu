@@ -31,8 +31,18 @@ def clean_name(name: str | None) -> str | None:
     return text or None
 
 
-def to_avatar(data: bytes) -> bytes:
-    """Any photo the browser can send → a 256px square WebP, centred.
+Crop = tuple[float, float, float]  # left, top, side — in the upright photo's pixels
+
+
+def to_avatar(data: bytes, crop: Crop | None = None) -> bytes:
+    """Any photo the browser can send → a 256px square WebP.
+
+    `crop` is the square the person framed in the page, in pixels of the
+    photo as shown (the camera's rotation applied, which is also what the
+    browser shows); it is kept inside the photo. Without one, the centre.
+    The page sends the original file and this rectangle instead of cropping
+    in a canvas: privacy-minded browsers return noise from a canvas read,
+    which turned a real photo into a pink square.
 
     Re-encoding is also what strips the camera's metadata (GPS position
     included) and anything that is not an image."""
@@ -47,10 +57,21 @@ def to_avatar(data: bytes) -> bytes:
             image = image.convert("RGB")
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError, ValueError):
         raise ProfileError("That file is not a photo")
+    if crop is not None:
+        image = image.crop(_inside(crop, image.width, image.height))
     square = ImageOps.fit(image, (AVATAR_SIZE, AVATAR_SIZE), Image.Resampling.LANCZOS)
     out = io.BytesIO()
     square.save(out, "WEBP", quality=82, method=4)
     return out.getvalue()
+
+
+def _inside(crop: Crop, width: int, height: int) -> tuple[int, int, int, int]:
+    """The framed square, kept inside the photo and at least a pixel wide."""
+    left, top, side = crop
+    side = max(1.0, min(side, width, height))
+    left = min(max(0.0, left), width - side)
+    top = min(max(0.0, top), height - side)
+    return round(left), round(top), round(left + side), round(top + side)
 
 
 class ProfileService:
@@ -62,8 +83,8 @@ class ProfileService:
         self._repository.set_display_name(user_id, cleaned)
         return cleaned
 
-    def set_avatar(self, user_id: int, data: bytes) -> str:
-        return self._repository.save_avatar(user_id, to_avatar(data))
+    def set_avatar(self, user_id: int, data: bytes, crop: Crop | None = None) -> str:
+        return self._repository.save_avatar(user_id, to_avatar(data, crop))
 
     def delete_avatar(self, user_id: int) -> None:
         self._repository.delete_avatar(user_id)

@@ -2,7 +2,7 @@
 
 import asyncio
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Response, UploadFile
 
 from ..auth import get_current_user, refuse_on_demo
 from .dto import ProfileResponseDTO, UpdateProfileRequestDTO
@@ -36,13 +36,24 @@ def update_profile(body: UpdateProfileRequestDTO, user: dict = Depends(get_curre
 
 
 @router.put("/api/profile/avatar", response_model=ProfileResponseDTO)
-async def upload_avatar(file: UploadFile, user: dict = Depends(get_current_user)):
+async def upload_avatar(
+    file: UploadFile,
+    # The square framed in the page, in pixels of the upright photo (all three or none).
+    crop_x: float | None = Form(default=None, ge=0),
+    crop_y: float | None = Form(default=None, ge=0),
+    crop_size: float | None = Form(default=None, gt=0),
+    user: dict = Depends(get_current_user),
+):
     refuse_on_demo("Changing the profile")
+    framed = (crop_x, crop_y, crop_size)
+    crop = (
+        None if None in framed else (float(crop_x or 0), float(crop_y or 0), float(crop_size or 0))
+    )
     data = await file.read(UPLOAD_MAX_BYTES + 1)
     # Decoding and re-encoding a big photo takes a while: off the event loop,
     # so the other requests (and the live streams) keep moving meanwhile.
     try:
-        await asyncio.to_thread(profile_service.set_avatar, user["id"], data)
+        await asyncio.to_thread(profile_service.set_avatar, user["id"], data, crop)
     except ProfileError as e:
         raise HTTPException(status_code=e.status_code, detail=str(e))
     return await asyncio.to_thread(_current, user["id"])

@@ -8,9 +8,14 @@
   import { get } from 'svelte/store';
   import { profileApi, type Profile } from '../api/client';
   import { currentUser } from '../lib/authStore';
-  import { shrinkPhoto } from '../lib/shrinkPhoto';
+  import type { Crop } from '../lib/avatarCrop';
   import { t } from '../lib/i18n';
   import Avatar from './Avatar.svelte';
+  import AvatarCropper from './AvatarCropper.svelte';
+
+  /** The server's own cap (profiles/service.UPLOAD_MAX_BYTES): refused here
+   * first, before a phone spends the upload. */
+  const PHOTO_MAX_MB = 10;
 
   let { demo = false }: { demo?: boolean } = $props();
 
@@ -21,6 +26,7 @@
   let uploading = $state(false);
   let error = $state<string | null>(null);
   let fileInput = $state<HTMLInputElement | null>(null);
+  let picked = $state<File | null>(null);
 
   const nameChanged = $derived(name.trim() !== (me?.display_name ?? ''));
 
@@ -48,15 +54,26 @@
     }
   }
 
-  async function pickPhoto(event: Event) {
+  function pickPhoto(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
+    error = null;
+    if (file.size > PHOTO_MAX_MB * 1024 * 1024) {
+      error = $t('profile.photo_too_big', { values: { max: PHOTO_MAX_MB } });
+      return;
+    }
+    picked = file;
+  }
+
+  async function savePhoto(crop: Crop) {
+    if (!picked) return;
     uploading = true;
     error = null;
     try {
-      apply(await profileApi.uploadAvatar(await shrinkPhoto(file), file.name || 'photo.jpg'));
+      apply(await profileApi.uploadAvatar(picked, crop));
+      picked = null;
     } catch (err) {
       error = $t('profile.photo_failed', { values: { error: (err as Error).message } });
     } finally {
@@ -76,6 +93,10 @@
     }
   }
 </script>
+
+{#if picked}
+  <AvatarCropper file={picked} busy={uploading} onsave={savePhoto} oncancel={() => (picked = null)} />
+{/if}
 
 {#if me}
   <div class="settings-section" data-testid="profile">
@@ -119,7 +140,7 @@
             class="form-input"
             maxlength="60"
             bind:value={name}
-            placeholder={$t('profile.name_placeholder', { values: { username: me.username } })}
+            placeholder={me.username}
           />
           <button class="btn btn-primary btn-sm" type="submit" disabled={savingName || !nameChanged}>
             {savedName ? $t('profile.saved') : $t('profile.save')}
@@ -130,6 +151,9 @@
     {#if error}
       <p class="form-error" role="alert">{error}</p>
     {/if}
+    {#if !demo}
+      <p class="profile-hint">{$t('profile.photo_hint', { values: { max: PHOTO_MAX_MB } })}</p>
+    {/if}
   </div>
 {/if}
 
@@ -138,6 +162,11 @@
     margin: 0 0 var(--space-md);
     color: var(--text-secondary);
     font-size: 0.9rem;
+  }
+  .profile-hint {
+    margin: var(--space-sm) 0 0;
+    color: var(--text-muted);
+    font-size: 0.8rem;
   }
   .profile-row {
     display: flex;

@@ -21,6 +21,12 @@ def _photo(fmt="JPEG", size=(1200, 800), exif_orientation=None) -> bytes:
     return out.getvalue()
 
 
+def _rgb(img: Image.Image, at: tuple[int, int]) -> tuple[int, int, int]:
+    pixel = img.convert("RGB").getpixel(at)
+    assert isinstance(pixel, tuple)
+    return int(pixel[0]), int(pixel[1]), int(pixel[2])
+
+
 class TestCleanName:
     def test_trimmed_and_inner_spaces_collapsed(self):
         assert clean_name("  Thiago   Silva ") == "Thiago Silva"
@@ -58,3 +64,28 @@ class TestToAvatar:
         with pytest.raises(ProfileError) as e:
             to_avatar(_photo(size=(20, 20)))
         assert e.value.status_code == 413
+
+
+class TestCrop:
+    def _halves(self) -> bytes:
+        """Left half red, right half blue, 400×200."""
+        img = Image.new("RGB", (400, 200), (220, 20, 20))
+        img.paste((20, 20, 220), (200, 0, 400, 200))
+        out = io.BytesIO()
+        img.save(out, "PNG")
+        return out.getvalue()
+
+    def _centre(self, data: bytes) -> tuple[int, int, int]:
+        return _rgb(Image.open(io.BytesIO(data)), (128, 128))
+
+    def test_the_framed_square_is_what_is_kept(self):
+        r, _, b = self._centre(to_avatar(self._halves(), (220, 10, 150)))
+        assert b > 150 and r < 80  # the blue half
+        r, _, b = self._centre(to_avatar(self._halves(), (10, 10, 150)))
+        assert r > 150 and b < 80  # the red half
+
+    def test_a_square_past_the_edge_is_pulled_back_inside(self):
+        out = Image.open(io.BytesIO(to_avatar(self._halves(), (390, 150, 500))))
+        assert out.size == (AVATAR_SIZE, AVATAR_SIZE)
+        r, _, b = _rgb(out, (200, 128))
+        assert b > 150  # pulled back to the right edge: blue

@@ -149,3 +149,24 @@ class TestDemo:
         assert c.patch("/api/profile", json={"display_name": "X"}).status_code == 403
         assert _upload(c, _jpeg()).status_code == 403
         assert c.delete("/api/profile/avatar").status_code == 403
+
+
+class TestCropOverHttp:
+    def test_the_framed_square_is_sent_with_the_photo(self, api_app):
+        c, _ = _login(api_app, "crop_ana")
+        r = c.put(
+            "/api/profile/avatar",
+            files={"file": ("me.jpg", _jpeg(), "image/jpeg")},
+            data={"crop_x": "100", "crop_y": "50", "crop_size": "300"},
+        )
+        assert r.status_code == 200
+        assert r.json()["avatar_version"]
+
+    def test_a_negative_crop_is_refused(self, api_app):
+        c, _ = _login(api_app, "crop_bob")
+        r = c.put(
+            "/api/profile/avatar",
+            files={"file": ("me.jpg", _jpeg(), "image/jpeg")},
+            data={"crop_x": "-5", "crop_y": "0", "crop_size": "100"},
+        )
+        assert r.status_code == 422

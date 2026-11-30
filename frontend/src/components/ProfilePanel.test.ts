@@ -12,7 +12,6 @@ vi.mock('../api/client', () => ({
   profileApi: { update: mockUpdate, uploadAvatar: mockUpload, deleteAvatar: mockDelete },
   avatarUrl: (id: string | number, v: string) => `/api/users/${id}/avatar?v=${v}`,
 }));
-vi.mock('../lib/shrinkPhoto', () => ({ shrinkPhoto: async (f: File) => f }));
 vi.mock('../lib/i18n', async () => {
   const { readable } = await import('svelte/store');
   return {
@@ -53,16 +52,43 @@ describe('ProfilePanel', () => {
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledWith({ display_name: null }));
   });
 
-  it('a picked photo is sent and shown; it can be removed again', async () => {
+  it('a picked photo opens the framing window and is sent with the framed square', async () => {
     mockUpload.mockResolvedValue({ display_name: null, avatar_version: 'v1' });
     mockDelete.mockResolvedValue({ display_name: null, avatar_version: null });
     const { container } = render(ProfilePanel);
     const file = new File(['x'], 'me.jpg', { type: 'image/jpeg' });
     await fireEvent.change(screen.getByTestId('profile-photo-input'), { target: { files: [file] } });
-    await waitFor(() => expect(container.querySelector('img')?.getAttribute('src')).toBe('/api/users/7/avatar?v=v1'));
+    const cropper = await screen.findByTestId('avatar-cropper');
+    const img = cropper.querySelector('img')!;
+    Object.defineProperty(img, 'naturalWidth', { value: 1200 });
+    Object.defineProperty(img, 'naturalHeight', { value: 800 });
+    await fireEvent.load(img);
+    await fireEvent.click(screen.getByRole('button', { name: 'profile.crop_save' }));
+    await waitFor(() => expect(mockUpload).toHaveBeenCalledWith(file, { x: 200, y: 0, size: 800 }));
+    await waitFor(() => expect(screen.queryByTestId('avatar-cropper')).toBeNull());
+    expect(container.querySelector('[data-testid=profile] img')?.getAttribute('src')).toBe('/api/users/7/avatar?v=v1');
     await fireEvent.click(screen.getByRole('button', { name: 'profile.photo_remove' }));
-    await waitFor(() => expect(container.querySelector('img')).toBeNull());
+    await waitFor(() => expect(container.querySelector('[data-testid=profile] img')).toBeNull());
     expect(get(currentUser)?.avatar_version).toBeNull();
+  });
+
+  it('a photo over the limit is refused before anything is sent', async () => {
+    render(ProfilePanel);
+    const big = new File(['x'], 'big.jpg', { type: 'image/jpeg' });
+    Object.defineProperty(big, 'size', { value: 11 * 1024 * 1024 });
+    await fireEvent.change(screen.getByTestId('profile-photo-input'), { target: { files: [big] } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('profile.photo_too_big:10');
+    expect(screen.queryByTestId('avatar-cropper')).toBeNull();
+    expect(mockUpload).not.toHaveBeenCalled();
+  });
+
+  it('cancelling the framing window sends nothing', async () => {
+    render(ProfilePanel);
+    const file = new File(['x'], 'me.jpg', { type: 'image/jpeg' });
+    await fireEvent.change(screen.getByTestId('profile-photo-input'), { target: { files: [file] } });
+    await fireEvent.click(await screen.findByRole('button', { name: 'profile.crop_cancel' }));
+    expect(screen.queryByTestId('avatar-cropper')).toBeNull();
+    expect(mockUpload).not.toHaveBeenCalled();
   });
 
   it('a refused photo says why', async () => {
@@ -70,6 +96,11 @@ describe('ProfilePanel', () => {
     render(ProfilePanel);
     const file = new File(['x'], 'x.jpg', { type: 'image/jpeg' });
     await fireEvent.change(screen.getByTestId('profile-photo-input'), { target: { files: [file] } });
+    const img = (await screen.findByTestId('avatar-cropper')).querySelector('img')!;
+    Object.defineProperty(img, 'naturalWidth', { value: 400 });
+    Object.defineProperty(img, 'naturalHeight', { value: 400 });
+    await fireEvent.load(img);
+    await fireEvent.click(screen.getByRole('button', { name: 'profile.crop_save' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('profile.photo_failed:That file is not a photo');
   });
 

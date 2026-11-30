@@ -40,6 +40,22 @@ test('a name and photo set in Settings are what the person you travel with sees'
     await profile.locator('#profile-name').fill('Bárbara E2E');
     await profile.locator('button[type=submit]').click();
     await partner.getByTestId('profile-photo-input').setInputFiles(PHOTO);
+    // Framed in the window: drag a little, zoom in, use it.
+    const cropper = partner.getByTestId('avatar-cropper');
+    await expect(cropper).toBeVisible();
+    const view = cropper.locator('.cropper-view');
+    const box = (await view.boundingBox())!;
+    await partner.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await partner.mouse.down();
+    await partner.mouse.move(box.x + box.width / 2 - 40, box.y + box.height / 2, { steps: 5 });
+    await partner.mouse.up();
+    await cropper.locator('input[type=range]').fill('2');
+    // (The framed square going out with the file is ProfilePanel.test.ts's:
+    // Playwright does not expose a multipart body that carries a file.)
+    const sent = partner.waitForResponse((r) => r.url().endsWith('/api/profile/avatar') && r.request().method() === 'PUT');
+    await cropper.getByRole('button').last().click();
+    expect((await sent).status()).toBe(200);
+    await expect(cropper).toHaveCount(0);
     await expect(profile.getByTestId('avatar').locator('img')).toBeVisible({ timeout: 10_000 });
     const me = await (await partner.request.get('/api/auth/me')).json();
     expect(me.display_name).toBe('Bárbara E2E');
