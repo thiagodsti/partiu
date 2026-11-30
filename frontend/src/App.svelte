@@ -17,6 +17,10 @@
   import ToastContainer from './components/ToastContainer.svelte';
   import AnnouncementBanner from './components/AnnouncementBanner.svelte';
   import OfflineBanner from './components/OfflineBanner.svelte';
+  import { startOfflineSync } from './lib/offline';
+  import { outboxNotices, startOutbox } from './lib/outbox';
+  import { toasts } from './lib/toastStore';
+  import { t } from './lib/i18n';
 
   const routes = {
     '/': TripsListPage,
@@ -109,6 +113,32 @@
       }
     })();
 
+    // Once someone is signed in (at boot or after signing in — which does not
+    // remount the app): every trip kept for offline use, offline edits sent.
+    // Only when the person changes: the user object is replaced on every
+    // profile save (language, accent), which must not start a download.
+    let syncedFor: string | null = null;
+    const stopOffline = currentUser.subscribe((user) => {
+      if (!user) {
+        syncedFor = null;
+        return;
+      }
+      if (user.id === syncedFor) return;
+      syncedFor = user.id;
+      startOutbox();
+      startOfflineSync();
+    });
+
+    // What sending the offline edits has to say, as toasts.
+    const stopNotices = outboxNotices.subscribe((list) => {
+      if (!list.length) return;
+      for (const n of list) {
+        const key = n.kind === 'conflict' ? 'offline.conflict' : 'offline.refused';
+        toasts.show(get(t)(key, { values: { what: n.label || '—' } }), n.kind === 'refused' ? 'error' : 'info', 8000);
+      }
+      outboxNotices.set([]);
+    });
+
     // Silently restore push subscription if user previously opted in but subscription was lost
     import('./lib/notifications').then(({ restoreIfNeeded }) => restoreIfNeeded()).catch(() => {});;
 
@@ -116,6 +146,8 @@
       window.removeEventListener('hashchange', onHashChange);
       document.removeEventListener('visibilitychange', clearBadge);
       clearInterval(pollInterval);
+      stopNotices();
+      stopOffline();
     };
   });
 </script>

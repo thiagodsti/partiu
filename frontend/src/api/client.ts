@@ -67,6 +67,12 @@ import type {
   SuggestResponse,
 } from './types';
 
+import { scheduleTripSync, tripOfPath } from '../lib/offline';
+import { accountGeneration, enqueue, isQueueable, supersede } from '../lib/outbox';
+
+const newClientRef = () =>
+  typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
 const BASE = ''; // Same origin; Vite proxy handles /api in dev
 
 interface RequestOptions {
@@ -110,7 +116,29 @@ async function _request<T>(method: string, path: string, body: unknown = null): 
     opts.body = JSON.stringify(body);
   }
 
-  const res = await fetch(BASE + path, opts);
+  // The account generation and the moment the request starts (lib/outbox.ts).
+  const generation = method !== 'GET' ? accountGeneration() : 0;
+  const startedAt = Date.now();
+  let res: Response;
+  try {
+    res = await fetch(BASE + path, opts);
+  } catch (err) {
+    // No connection. A trip edit from the short list that can wait is kept
+    // and sent later (lib/outbox.ts); everything else fails as before.
+    if (method !== 'GET' && isQueueable(method, path)) {
+      return (await enqueue(method, path, body, generation)) as T;
+    }
+    throw err;
+  }
+
+  // A write to a trip refreshes that trip's offline copy (lib/offline.ts).
+  if (method !== 'GET' && res.ok) {
+    // A queued edit to the same fields made *before* this request started is
+    // older and must not land after it — only for this account's own write.
+    if (generation === accountGeneration()) supersede(method, path, body, startedAt);
+    const trip = tripOfPath(path);
+    if (trip) scheduleTripSync(trip);
+  }
 
   if (res.status === 204) return null as T;
 
@@ -481,6 +509,8 @@ export function liveUrl(tripId: string, page: PresencePage, lastEventId: string 
 }
 
 export interface ExpenseWriteData {
+  /** Set once per create; see expensesApi.create. */
+  client_ref?: string;
   description: string;
   amount: number;
   currency: string;
@@ -490,8 +520,13 @@ export interface ExpenseWriteData {
 
 export const expensesApi = {
   list: (tripId: string) => get<TripExpense[]>(`/api/trips/${tripId}/expenses`),
+  /** Every create carries a fresh `client_ref`: a retry of it — the offline
+   * outbox sending it again after a lost response — is one expense, not two. */
   create: (tripId: string, data: ExpenseWriteData) =>
-    post<{ id: string; ok: boolean }>(`/api/trips/${tripId}/expenses`, data),
+    post<{ id: string; ok: boolean }>(`/api/trips/${tripId}/expenses`, {
+      ...data,
+      client_ref: data.client_ref ?? newClientRef(),
+    }),
   update: (tripId: string, expenseId: string, data: Partial<ExpenseWriteData>) =>
     patch<{ ok: boolean }>(`/api/trips/${tripId}/expenses/${expenseId}`, data),
   delete: (tripId: string, expenseId: string) =>

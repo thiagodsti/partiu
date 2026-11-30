@@ -91,6 +91,7 @@ def create_expense(trip_id: str, body: CreateExpenseDTO, user: dict = Depends(ge
             body.currency,
             paid_by=_to_tuple(body.paid_by),
             participants=_list_to_tuples(body.participants),
+            client_ref=body.client_ref,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
