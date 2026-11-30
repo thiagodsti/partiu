@@ -2,7 +2,17 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { get } from 'svelte/store';
 import { installFakeCaches } from './test-support/fakeCaches';
 import { OFFLINE_CACHE, readOffline, writeOffline } from './offline';
-import { clearOutbox, enqueue, flush, isQueueable, outboxNotices, pendingCount, reapplyPending } from './outbox';
+import {
+  accountGeneration,
+  clearOutbox,
+  enqueue,
+  flush,
+  isQueueable,
+  outboxNotices,
+  pendingCount,
+  reapplyPending,
+  supersede,
+} from './outbox';
 
 const json = (v: unknown, status = 200) =>
   new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } });
@@ -162,5 +172,42 @@ describe('outbox', () => {
     await expect(first).rejects.toThrow();
     await expect(second).rejects.toThrow();
     expect(get(pendingCount)).toBe(0);
+  });
+
+  it('a write started before the account changed does not join the next queue', async () => {
+    const before = accountGeneration();
+    clearOutbox(); // signed out while the request was failing
+    await expect(enqueue('POST', '/api/trips/t1/expenses', { description: 'Taxi' }, before)).rejects.toThrow();
+    expect(get(pendingCount)).toBe(0);
+  });
+
+  it('a direct write drops the same fields from an older queued edit', async () => {
+    await enqueue('PATCH', '/api/trips/t1/plan/items/i1', { status: 'done', notes: 'x' });
+    supersede('PATCH', '/api/trips/t1/plan/items/i1', { status: 'booked' });
+    const sent: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_p: string, init?: RequestInit) => {
+        if (!init?.method || init.method === 'GET') return json({ items: [{ id: 'i1', status: 'booked', notes: null }] });
+        sent.push(String(init.body));
+        return json({ ok: true });
+      }),
+    );
+    await flush();
+    expect(sent).toEqual(['{"notes":"x"}']); // the older status is not sent over the newer one
+  });
+
+  it('no notice from before the account changed is published', async () => {
+    await enqueue('PATCH', '/api/trips/t1/packing/p1', { checked: true });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_p: string, init?: RequestInit) => {
+        if (!init?.method || init.method === 'GET') return json({});
+        clearOutbox();
+        return json({ detail: 'gone' }, 404);
+      }),
+    );
+    await flush();
+    expect(get(outboxNotices)).toEqual([]);
   });
 });

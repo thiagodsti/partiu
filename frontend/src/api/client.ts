@@ -68,7 +68,7 @@ import type {
 } from './types';
 
 import { scheduleTripSync, tripOfPath } from '../lib/offline';
-import { enqueue, isQueueable } from '../lib/outbox';
+import { accountGeneration, enqueue, isQueueable, supersede } from '../lib/outbox';
 
 const newClientRef = () =>
   typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -116,6 +116,8 @@ async function _request<T>(method: string, path: string, body: unknown = null): 
     opts.body = JSON.stringify(body);
   }
 
+  // The account generation as the request starts (lib/outbox.ts).
+  const generation = method !== 'GET' ? accountGeneration() : 0;
   let res: Response;
   try {
     res = await fetch(BASE + path, opts);
@@ -123,13 +125,15 @@ async function _request<T>(method: string, path: string, body: unknown = null): 
     // No connection. A trip edit from the short list that can wait is kept
     // and sent later (lib/outbox.ts); everything else fails as before.
     if (method !== 'GET' && isQueueable(method, path)) {
-      return (await enqueue(method, path, body)) as T;
+      return (await enqueue(method, path, body, generation)) as T;
     }
     throw err;
   }
 
   // A write to a trip refreshes that trip's offline copy (lib/offline.ts).
   if (method !== 'GET' && res.ok) {
+    // A queued older edit to the same fields must not land after this one.
+    supersede(method, path, body);
     const trip = tripOfPath(path);
     if (trip) scheduleTripSync(trip);
   }

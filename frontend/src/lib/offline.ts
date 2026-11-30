@@ -340,14 +340,17 @@ let started = false;
 
 /** Start keeping the offline copy fresh; call once when signed in. */
 export function startOfflineSync(): void {
-  if (started || typeof window === 'undefined') return;
+  if (typeof window === 'undefined') return;
+  // Every sign-in (the app does not remount on one): the copy was cleared
+  // with the previous account, so the new one is downloaded now.
+  void warmAppFiles();
+  void syncAll(true);
+  if (started) return;
   started = true;
   // Ask the browser not to evict the copy under storage pressure (iOS does).
   navigator.storage?.persist?.().catch(() => {});
-  void warmAppFiles();
   // A first visit installs the worker only now; warm once it takes control.
   navigator.serviceWorker?.addEventListener?.('controllerchange', () => void warmAppFiles());
-  void syncAll(true);
   window.addEventListener('online', () => {
     void warmAppFiles();
     void syncAll(true);

@@ -4,8 +4,11 @@ const { enqueue, scheduleTripSync } = vi.hoisted(() => ({
   enqueue: vi.fn(async () => ({ id: 'offline-1', ok: true })),
   scheduleTripSync: vi.fn(),
 }));
+const { supersede } = vi.hoisted(() => ({ supersede: vi.fn() }));
 vi.mock('../lib/outbox', () => ({
   enqueue,
+  supersede,
+  accountGeneration: () => 7,
   isQueueable: (method: string, path: string) => method === 'POST' && path.endsWith('/expenses'),
 }));
 vi.mock('../lib/offline', () => ({
@@ -27,12 +30,14 @@ describe('the API client without a connection', () => {
     const r = await expensesApi.create('t1', { description: 'Taxi', amount: 12, currency: 'EUR' });
     expect(r).toEqual({ id: 'offline-1', ok: true });
     // With the create's client_ref, so sending it twice is one expense.
-    expect(enqueue).toHaveBeenCalledWith('POST', '/api/trips/t1/expenses', {
-      description: 'Taxi',
-      amount: 12,
-      currency: 'EUR',
-      client_ref: expect.any(String),
-    });
+    // With the create's client_ref (sending it twice is one expense) and the
+    // account generation from before the request started.
+    expect(enqueue).toHaveBeenCalledWith(
+      'POST',
+      '/api/trips/t1/expenses',
+      { description: 'Taxi', amount: 12, currency: 'EUR', client_ref: expect.any(String) },
+      7,
+    );
   });
 
   it('anything else still fails offline', async () => {
@@ -47,5 +52,11 @@ describe('the API client without a connection', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
     await plannerApi.deleteItem('t1', 'i1');
     expect(scheduleTripSync).toHaveBeenCalledWith('t1');
+  });
+
+  it('a direct write supersedes a queued older edit to the same thing', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
+    await plannerApi.updateItem('t1', 'i1', { status: 'booked' });
+    expect(supersede).toHaveBeenCalledWith('PATCH', '/api/trips/t1/plan/items/i1', { status: 'booked' });
   });
 });

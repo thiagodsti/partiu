@@ -105,7 +105,7 @@ interface PackingCopy {
 /** Apply a waiting edit to the offline copy the pages read. Idempotent, so
  * it is also how pending edits are put back after a sync re-downloads a
  * trip (`reapplyPending`). Fills `label` and `base` on first application. */
-async function applyToCopy(entry: Queued): Promise<void> {
+async function applyToCopy(entry: Queued, gen: number = epoch): Promise<void> {
   const m = match(entry.method, entry.path);
   if (!m) return;
   const data = entry.body;
@@ -117,6 +117,7 @@ async function applyToCopy(entry: Queued): Promise<void> {
     entry.base ??= Object.fromEntries(Object.keys(data).map((k) => [k, item[k] ?? null]));
     entry.label ??= String(item.title ?? '');
     Object.assign(item, data);
+    if (gen !== epoch) return; // the account changed while reading
     await writeOffline(`${base}/plan`, plan);
   } else if (m.kind === 'note') {
     const notes = (await readOffline<NoteCopy[]>(`${base}/day-notes`)) ?? [];
@@ -125,6 +126,7 @@ async function applyToCopy(entry: Queued): Promise<void> {
     entry.label ??= m.key;
     if (note) note.content = String(data.content ?? '');
     else notes.push({ date: m.key, content: String(data.content ?? '') });
+    if (gen !== epoch) return;
     await writeOffline(`${base}/day-notes`, notes);
   } else if (m.kind === 'packing') {
     const list = await readOffline<PackingCopy[]>(`${base}/packing`);
@@ -132,6 +134,7 @@ async function applyToCopy(entry: Queued): Promise<void> {
     if (!item) return;
     entry.label ??= String(item.text ?? '');
     Object.assign(item, data);
+    if (gen !== epoch) return;
     await writeOffline(`${base}/packing`, list);
   } else {
     // A new expense, shown under a temporary id until the trip is downloaded
@@ -153,6 +156,7 @@ async function applyToCopy(entry: Queued): Promise<void> {
       created_at: entry.at,
       updated_at: entry.at,
     });
+    if (gen !== epoch) return;
     await writeOffline(`${base}/expenses`, list);
   }
 }
@@ -169,8 +173,11 @@ function serially<T>(task: () => Promise<T>): Promise<T> {
 /** Store an edit made offline, apply it to the offline copy, and give the
  * caller what the server would have answered. Throws when the edit could not
  * be kept, so the page does not show as saved what will never be sent. */
-export function enqueue(method: string, path: string, body: unknown): Promise<unknown> {
-  const mine = epoch;
+export function enqueue(method: string, path: string, body: unknown, gen: number = epoch): Promise<unknown> {
+  // `gen` is the account generation when the request *started* (api/client
+  // reads it before fetching): a write from before a sign-out that fails
+  // after it must not join the next person's queue.
+  const mine = gen;
   return serially(async () => {
     // Made before the account changed, still waiting its turn: not the next
     // person's edit to keep.
@@ -189,7 +196,7 @@ export function enqueue(method: string, path: string, body: unknown): Promise<un
     // the copy must not reach the page as a failed save (a retry would be a
     // second edit).
     try {
-      await applyToCopy(entry);
+      await applyToCopy(entry, mine);
     } catch {
       // The next sync shows it from the server.
     }
@@ -204,11 +211,40 @@ export function enqueue(method: string, path: string, body: unknown): Promise<un
  * sync has just replaced the copy with the server's, which does not have
  * them yet. */
 export function reapplyPending(tripId: string): Promise<void> {
+  const mine = epoch;
   return serially(async () => {
     for (const entry of load()) {
-      if (match(entry.method, entry.path)?.trip === tripId) await applyToCopy(entry);
+      if (mine !== epoch) return;
+      if (match(entry.method, entry.path)?.trip === tripId) await applyToCopy(entry, mine);
     }
   });
+}
+
+/** The current account generation, read by api/client before a write. */
+export function accountGeneration(): number {
+  return epoch;
+}
+
+/** A write to the same thing reached the server directly: a queued edit to
+ * the same fields is older, and sending it later would put an older value
+ * over a newer one. "The last change wins" is the order the traveller made
+ * them in, so the queued fields are dropped (and the entry when none remain). */
+export function supersede(method: string, path: string, body: unknown): void {
+  if (method !== 'PATCH' || !match(method, path)) return;
+  const fields = Object.keys((body ?? {}) as Record<string, unknown>);
+  if (!fields.length) return;
+  const next: Queued[] = [];
+  let changed = false;
+  for (const e of load()) {
+    if (e.method === 'PATCH' && e.path === path) {
+      const rest = Object.fromEntries(Object.entries(e.body).filter(([k]) => !fields.includes(k)));
+      changed = true;
+      if (Object.keys(rest).length) next.push({ ...e, body: rest });
+      continue;
+    }
+    next.push(e);
+  }
+  if (changed) save(next);
 }
 
 async function current(path: string): Promise<unknown> {
@@ -262,6 +298,10 @@ export function flush(): Promise<void> {
           return; // the network went again: keep the rest
         }
         if (mine !== epoch) return;
+        // Superseded by a direct write while the check above was out.
+        const fresh = load().find((e) => e.id === entry.id);
+        if (!fresh) continue;
+        entry.body = fresh.body;
         let res: Response;
         try {
           res = await fetch(entry.path, {
@@ -283,7 +323,9 @@ export function flush(): Promise<void> {
       }
     } finally {
       if (mine === epoch) for (const t of trips) scheduleTripSync(t);
-      if (notices.length) outboxNotices.set([...get(outboxNotices), ...notices]);
+      // Only this account's notices: a label from before a sign-out must not
+      // be shown to the next person.
+      if (notices.length && mine === epoch) outboxNotices.set([...get(outboxNotices), ...notices]);
       flushing = null;
     }
   })();

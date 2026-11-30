@@ -115,11 +115,18 @@
 
     // Once someone is signed in (at boot or after signing in — which does not
     // remount the app): every trip kept for offline use, offline edits sent.
+    // Only when the person changes: the user object is replaced on every
+    // profile save (language, accent), which must not start a download.
+    let syncedFor: string | null = null;
     const stopOffline = currentUser.subscribe((user) => {
-      if (user) {
-        startOutbox();
-        startOfflineSync();
+      if (!user) {
+        syncedFor = null;
+        return;
       }
+      if (user.id === syncedFor) return;
+      syncedFor = user.id;
+      startOutbox();
+      startOfflineSync();
     });
 
     // What sending the offline edits has to say, as toasts.

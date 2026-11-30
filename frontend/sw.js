@@ -155,7 +155,10 @@ async function cacheFirst(request, cacheName) {
     }
     return response;
   } catch {
+    // Not a 200: the page's warm-up (lib/offline.ts) must not count a
+    // missing file as kept, nor a module load take HTML for code.
     return new Response('<h1>Offline</h1>', {
+      status: 503,
       headers: { 'Content-Type': 'text/html' },
     });
   }

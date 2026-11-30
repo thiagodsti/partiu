@@ -237,6 +237,17 @@ describe('service worker API routing', () => {
   });
 });
 
+describe('service worker assets', () => {
+  it('a file it cannot fetch or find is not answered as a success', async () => {
+    loadServiceWorker();
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw new TypeError('offline');
+    }));
+    const res = await dispatch(new Request('https://partiu.test/assets/TripPlanPage-abc.js'));
+    expect(res.ok).toBe(false);
+  });
+});
+
 describe('service worker updates', () => {
   it('keep the offline copy when old caches are cleaned up', async () => {
     const deleted: string[] = [];
