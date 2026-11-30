@@ -116,8 +116,9 @@ async function _request<T>(method: string, path: string, body: unknown = null): 
     opts.body = JSON.stringify(body);
   }
 
-  // The account generation as the request starts (lib/outbox.ts).
+  // The account generation and the moment the request starts (lib/outbox.ts).
   const generation = method !== 'GET' ? accountGeneration() : 0;
+  const startedAt = Date.now();
   let res: Response;
   try {
     res = await fetch(BASE + path, opts);
@@ -132,8 +133,9 @@ async function _request<T>(method: string, path: string, body: unknown = null): 
 
   // A write to a trip refreshes that trip's offline copy (lib/offline.ts).
   if (method !== 'GET' && res.ok) {
-    // A queued older edit to the same fields must not land after this one.
-    supersede(method, path, body);
+    // A queued edit to the same fields made *before* this request started is
+    // older and must not land after it — only for this account's own write.
+    if (generation === accountGeneration()) supersede(method, path, body, startedAt);
     const trip = tripOfPath(path);
     if (trip) scheduleTripSync(trip);
   }

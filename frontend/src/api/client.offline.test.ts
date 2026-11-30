@@ -57,6 +57,7 @@ describe('the API client without a connection', () => {
   it('a direct write supersedes a queued older edit to the same thing', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
     await plannerApi.updateItem('t1', 'i1', { status: 'booked' });
-    expect(supersede).toHaveBeenCalledWith('PATCH', '/api/trips/t1/plan/items/i1', { status: 'booked' });
+    // With the moment the request started: only edits queued before it are older.
+    expect(supersede).toHaveBeenCalledWith('PATCH', '/api/trips/t1/plan/items/i1', { status: 'booked' }, expect.any(Number));
   });
 });

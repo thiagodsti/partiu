@@ -183,7 +183,8 @@ describe('outbox', () => {
 
   it('a direct write drops the same fields from an older queued edit', async () => {
     await enqueue('PATCH', '/api/trips/t1/plan/items/i1', { status: 'done', notes: 'x' });
-    supersede('PATCH', '/api/trips/t1/plan/items/i1', { status: 'booked' });
+    // The direct write started after the edit was queued.
+    supersede('PATCH', '/api/trips/t1/plan/items/i1', { status: 'booked' }, Date.now() + 1);
     const sent: string[] = [];
     vi.stubGlobal(
       'fetch',
@@ -209,5 +210,12 @@ describe('outbox', () => {
     );
     await flush();
     expect(get(outboxNotices)).toEqual([]);
+  });
+
+  it('an edit queued while a direct write was on its way is kept', async () => {
+    const started = Date.now() - 1000; // the direct write began before the edit
+    await enqueue('PATCH', '/api/trips/t1/plan/items/i1', { status: 'done' });
+    supersede('PATCH', '/api/trips/t1/plan/items/i1', { status: 'booked' }, started);
+    expect(get(pendingCount)).toBe(1);
   });
 });

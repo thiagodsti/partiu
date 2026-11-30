@@ -224,13 +224,18 @@ async function syncTripInto(cache: Cache, tripId: string, run: Run): Promise<boo
 }
 
 let running: Promise<void> | null = null;
+let runningEpoch = 0;
 let lastFull = 0;
 
 /** Bring every trip's offline copy up to date. One run at a time. */
 export function syncAll(force = false): Promise<void> {
+  // A run started for the previous account stops at its epoch check without
+  // writing: a forced sync asked meanwhile (the new sign-in) runs after it.
+  if (running && force && runningEpoch !== epoch) return running.then(() => syncAll(true));
   if (running) return running;
   if (!hasCaches() || (typeof navigator !== 'undefined' && !navigator.onLine)) return Promise.resolve();
   if (!force && Date.now() - lastFull < MIN_FULL_SYNC_GAP_MS) return Promise.resolve();
+  runningEpoch = epoch;
   running = (async () => {
     try {
       // Queued edits go first, so the copy downloaded next already has them.

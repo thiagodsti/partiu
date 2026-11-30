@@ -106,4 +106,25 @@ describe('offline copy', () => {
     await syncAll(true);
     expect(fake.paths(OFFLINE_CACHE)).not.toContain('/api/trips/t1');
   });
+
+  it('a sign-in during the previous account\'s sync still gets its own run', async () => {
+    let followUp: Promise<void> | null = null;
+    let first = true;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: string) => {
+        if (path === '/api/trips' && first) {
+          first = false;
+          resetOfflineSync(); // the account changes while the first run is out
+          followUp = syncAll(true); // the new sign-in asks for a sync (not awaited here)
+        }
+        if (path === '/api/trips') return json({ trips: [{ id: 't2' }] });
+        if (path === '/api/trips/t2') return json({ id: 't2', flights: [] });
+        return json([]);
+      }),
+    );
+    await syncAll(true);
+    await followUp;
+    expect(fake.paths(OFFLINE_CACHE)).toContain('/api/trips/t2');
+  });
 });

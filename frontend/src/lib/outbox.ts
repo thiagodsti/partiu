@@ -229,14 +229,16 @@ export function accountGeneration(): number {
  * the same fields is older, and sending it later would put an older value
  * over a newer one. "The last change wins" is the order the traveller made
  * them in, so the queued fields are dropped (and the entry when none remain). */
-export function supersede(method: string, path: string, body: unknown): void {
+export function supersede(method: string, path: string, body: unknown, startedAt = Date.now()): void {
   if (method !== 'PATCH' || !match(method, path)) return;
   const fields = Object.keys((body ?? {}) as Record<string, unknown>);
   if (!fields.length) return;
   const next: Queued[] = [];
   let changed = false;
   for (const e of load()) {
-    if (e.method === 'PATCH' && e.path === path) {
+    // Only edits queued before the direct write started are older: one made
+    // while it was on its way is newer, and was answered as saved.
+    if (e.method === 'PATCH' && e.path === path && Date.parse(e.at) < startedAt) {
       const rest = Object.fromEntries(Object.entries(e.body).filter(([k]) => !fields.includes(k)));
       changed = true;
       if (Object.keys(rest).length) next.push({ ...e, body: rest });
