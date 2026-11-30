@@ -25,6 +25,8 @@ class TripShare:
     username: str
     status: str
     created_at: str
+    display_name: str | None = None
+    avatar_version: str | None = None
 
 
 @dataclass

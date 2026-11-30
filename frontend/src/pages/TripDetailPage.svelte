@@ -4,6 +4,7 @@
   import { watchTrip } from "../lib/presence";
   import { toasts } from "../lib/toastStore";
   import PresenceBadges from "../components/PresenceBadges.svelte";
+  import Avatar from "../components/Avatar.svelte";
   import ChangedBanner from "../components/ChangedBanner.svelte";
   import { location } from "svelte-spa-router";
   import {
@@ -901,7 +902,8 @@
                   <span
                     style="display:flex;align-items:center;gap:var(--space-xs)"
                   >
-                    {collab.username}
+                    <Avatar userId={collab.user_id} name={collab.display_name || collab.username} version={collab.avatar_version} size={24} />
+                    {collab.display_name || collab.username}
                     <span
                       style="font-size:0.75rem;padding:2px 6px;border-radius:10px;background:var(--{collab.status ===
                       'accepted'

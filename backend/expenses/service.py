@@ -56,7 +56,9 @@ class ExpenseService:
         for share in share_repo.list_shares_for_trip(trip_id):
             if share.status == "accepted":
                 participants.append(
-                    ParticipantRef(type="user", id=share.user_id, name=share.username)
+                    ParticipantRef(
+                        type="user", id=share.user_id, name=share.display_name or share.username
+                    )
                 )
 
         for guest in guest_service.list_for_trip(trip_id, user_id):

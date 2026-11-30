@@ -23,6 +23,8 @@ def row_to_trip_share(row: sqlite3.Row) -> TripShare:
         username=row["username"],
         status=row["status"],
         created_at=row["created_at"],
+        display_name=row["display_name"] if "display_name" in row.keys() else None,
+        avatar_version=row["avatar_version"] if "avatar_version" in row.keys() else None,
     )
 
 
@@ -51,6 +53,8 @@ def trip_share_to_dto(share: TripShare) -> TripShareDTO:
         username=share.username,
         status=share.status,
         created_at=share.created_at,
+        display_name=share.display_name,
+        avatar_version=share.avatar_version,
     )
 
 

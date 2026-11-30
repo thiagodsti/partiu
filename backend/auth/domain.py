@@ -36,6 +36,8 @@ class UserSummary:
     totp_enabled: bool
     locale: str
     accent: str = "sky"
+    display_name: str | None = None
+    avatar_version: str | None = None
 
 
 @dataclass

@@ -78,7 +78,10 @@ class ShareRepository:
     def list_shares_for_trip(self, trip_id: str) -> list[TripShare]:
         with db_conn() as conn:
             rows = conn.execute(
-                """SELECT ts.id, ts.user_id, u.username, ts.status, ts.created_at
+                """SELECT ts.id, ts.user_id, u.username, ts.status, ts.created_at,
+                          u.display_name,
+                          (SELECT updated_at FROM user_avatars a WHERE a.user_id = u.id)
+                              AS avatar_version
                    FROM trip_shares ts
                    JOIN users u ON u.id = ts.user_id
                    WHERE ts.trip_id = ? AND ts.status IN ('pending', 'accepted')

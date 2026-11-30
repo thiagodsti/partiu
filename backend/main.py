@@ -37,6 +37,7 @@ from .packing import routes as packing_routes
 from .planner import routes as planner_routes
 from .presence import routes as presence_routes
 from .presence.middleware import RevisionMiddleware
+from .profiles import routes as profile_routes
 from .routes import version as version_routes
 from .scheduler import start_scheduler, stop_scheduler
 from .segments import routes as segments_routes
@@ -195,6 +196,7 @@ app.include_router(version_routes.router)
 app.include_router(trash_routes.router)
 app.include_router(activity_routes.router)
 app.include_router(api_keys_routes.router)
+app.include_router(profile_routes.router)
 
 
 def _resolve_static_file(base: Path, full_path: str) -> Path | None:

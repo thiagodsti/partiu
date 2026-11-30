@@ -80,7 +80,15 @@ class TestLiveStream:
         hello, event_id = _first_event(thiago, trip_id)
         loop.close()
         assert hello["type"] == "hello"
-        assert hello["viewers"] == [{"user_id": bid, "username": "live_barbara", "page": "trip"}]
+        assert hello["viewers"] == [
+            {
+                "user_id": bid,
+                "username": "live_barbara",
+                "display_name": None,
+                "avatar_version": None,
+                "page": "trip",
+            }
+        ]
         assert event_id == f"{presence_service.generation}:{hello['revision']}"
         assert hello["changed"] is False
 

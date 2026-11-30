@@ -30,6 +30,18 @@ def _allowed(trip_id: str, user_id: int) -> bool:
         return can_access_trip(trip_id, user_id, conn)
 
 
+def _profile(user_id: int) -> tuple[str | None, str | None]:
+    """The name others see and the photo's version (migration 0048)."""
+    with db_conn() as conn:
+        row = conn.execute(
+            """SELECT display_name,
+                      (SELECT updated_at FROM user_avatars a WHERE a.user_id = users.id) AS avatar
+                 FROM users WHERE id = ?""",
+            (user_id,),
+        ).fetchone()
+    return (row["display_name"], row["avatar"]) if row else (None, None)
+
+
 def _frame(event: dict, revision: int | None) -> str:
     """An event; with an id only when it moves the stream's cursor (hello and
     changes). A presence event has none, so a reconnect right after it is not
@@ -51,7 +63,10 @@ async def live(
     if not await asyncio.to_thread(_allowed, trip_id, user["id"]):
         raise HTTPException(status_code=404, detail="Trip not found")
     try:
-        sub = presence_service.subscribe(trip_id, user["id"], user["username"], page)
+        name, avatar = await asyncio.to_thread(_profile, user["id"])
+        sub = presence_service.subscribe(
+            trip_id, user["id"], user["username"], page, display_name=name, avatar_version=avatar
+        )
     except TooManyStreamsError:
         raise HTTPException(status_code=429, detail="Too many open pages")
 

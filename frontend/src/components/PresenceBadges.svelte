@@ -1,13 +1,13 @@
 <script lang="ts">
   /**
    * Who else has this trip open right now: one round badge per person with
-   * their initial ("T", "B"), the full name and page in its tooltip and in the
+   * their photo or initial ("T", "B"), the name and page in its tooltip and in the
    * accessible label. Neutral on purpose — colour in this design is status,
    * and someone looking at the trip is not a status. Renders nothing when
    * you are alone.
    */
   import type { TripViewer } from '../api/client';
-  import { initialOf } from '../lib/presence';
+  import Avatar from './Avatar.svelte';
   import { t } from '../lib/i18n';
 
   interface Props {
@@ -16,7 +16,7 @@
   const { viewers }: Props = $props();
 
   function label(v: TripViewer): string {
-    return $t('presence.viewing', { values: { name: v.username, page: $t(`presence.page_${v.page}`) } });
+    return $t('presence.viewing', { values: { name: v.display_name || v.username, page: $t(`presence.page_${v.page}`) } });
   }
 </script>
 
@@ -24,7 +24,7 @@
   <ul class="presence" data-testid="presence" aria-label={$t('presence.here')}>
     {#each viewers as v (v.user_id)}
       <li class="presence-badge" title={label(v)} aria-label={label(v)} data-testid="presence-badge">
-        <span aria-hidden="true">{initialOf(v.username)}</span>
+        <Avatar userId={v.user_id} name={v.display_name || v.username} version={v.avatar_version} size={24} />
       </li>
     {/each}
   </ul>
@@ -44,6 +44,7 @@
     border-radius: 50%;
     display: grid;
     place-items: center;
+    overflow: hidden;
     background: var(--bg-subtle);
     border: 2px solid var(--bg);
     box-shadow: 0 0 0 1px var(--border-strong);

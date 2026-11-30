@@ -1,0 +1,69 @@
+/**
+ * E2E for the profile: a name and a photo set in Settings, then seen by the
+ * person you travel with — on the trip's collaborators list and on the
+ * presence badge — and refused to someone you do not travel with.
+ */
+
+import { fileURLToPath } from 'node:url';
+import { test, expect, type Browser, type Page } from '@playwright/test';
+import { ACCOUNTS } from './support/accounts';
+import { signInPage } from './support/session';
+
+test.use({ serviceWorkers: 'block' });
+
+const OWNER = ACCOUNTS.profileOwner;
+const PARTNER = ACCOUNTS.profilePartner;
+const STRANGER = ACCOUNTS.profileStranger;
+const PHOTO = fileURLToPath(new URL('./fixtures/profile-photo.jpg', import.meta.url));
+
+async function personPage(browser: Browser, who: { username: string; password: string }): Promise<Page> {
+  const ctx = await browser.newContext({ serviceWorkers: 'block' });
+  const page = await ctx.newPage();
+  await signInPage(page, who.username, who.password);
+  return page;
+}
+
+test('a name and photo set in Settings are what the person you travel with sees', async ({ browser }) => {
+  test.setTimeout(60_000);
+  const owner = await personPage(browser, OWNER);
+  const partner = await personPage(browser, PARTNER);
+  const stranger = await personPage(browser, STRANGER);
+  try {
+    // The partner sets a name and a photo.
+    await partner.goto('/#/settings');
+    const profile = partner.getByTestId('profile');
+    await expect(profile).toBeVisible({ timeout: 15_000 });
+    await profile.locator('#profile-name').fill('Bárbara E2E');
+    await profile.locator('button[type=submit]').click();
+    await partner.getByTestId('profile-photo-input').setInputFiles(PHOTO);
+    await expect(profile.getByTestId('avatar').locator('img')).toBeVisible({ timeout: 10_000 });
+    const me = await (await partner.request.get('/api/auth/me')).json();
+    expect(me.display_name).toBe('Bárbara E2E');
+    expect(me.avatar_version).toBeTruthy();
+
+    // A stranger cannot fetch it.
+    expect((await stranger.request.get(`/api/users/${me.id}/avatar`)).status()).toBe(404);
+
+    // The owner shares a trip with the partner, who accepts.
+    const created = await owner.request.post('/api/trips', {
+      data: { name: 'E2E profile', planned_start_date: '2027-06-01', planned_end_date: '2027-06-03' },
+    });
+    const tripId = (await created.json()).id as string;
+    expect((await owner.request.post(`/api/trips/${tripId}/share`, { data: { username: PARTNER.username } })).ok()).toBeTruthy();
+    const invitations = (await (await partner.request.get('/api/trips/invitations')).json()) as { id: number; trip_id: string }[];
+    const invitation = invitations.find((i) => i.trip_id === tripId)!;
+    expect((await partner.request.post(`/api/trips/invitations/${invitation.id}/accept`)).ok()).toBeTruthy();
+
+    // Now the owner sees the photo (the fetch is allowed) and the name.
+    expect((await owner.request.get(`/api/users/${me.id}/avatar`)).status()).toBe(200);
+    await partner.goto(`/#/trips/${tripId}/plan`);
+    await owner.goto(`/#/trips/${tripId}`);
+    const badge = owner.getByTestId('presence-badge');
+    await expect(badge).toHaveAttribute('aria-label', /Bárbara E2E/, { timeout: 10_000 });
+    await expect(badge.locator('img')).toBeVisible();
+  } finally {
+    await owner.context().close();
+    await partner.context().close();
+    await stranger.context().close();
+  }
+});

@@ -48,8 +48,11 @@ class TripRepository:
         if user_id is None:
             return None
         with db_conn() as conn:
-            row = conn.execute("SELECT username FROM users WHERE id = ?", (user_id,)).fetchone()
-        return row["username"] if row else None
+            row = conn.execute(
+                "SELECT username, display_name FROM users WHERE id = ?", (user_id,)
+            ).fetchone()
+        # The name others see (migration 0048) when there is one.
+        return (row["display_name"] or row["username"]) if row else None
 
     # -- Bulk "attach extras" queries for the list endpoint -------------------
 

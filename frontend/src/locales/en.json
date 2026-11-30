@@ -1073,5 +1073,18 @@
   "offline.pending": "{n, plural, one {# change} other {# changes}} to send",
   "offline.sending": "Sending {n, plural, one {# change} other {# changes}} made offline…",
   "offline.conflict": "Someone else also changed “{what}” while you were offline; your change was kept.",
-  "offline.refused": "A change made offline to “{what}” could not be saved (it may have been deleted)."
+  "offline.refused": "A change made offline to “{what}” could not be saved (it may have been deleted).",
+  "profile.title": "Profile",
+  "profile.intro": "How the people you travel with see you: on the trip, in the planner and in expenses.",
+  "profile.name": "Name",
+  "profile.name_placeholder": "Your name (otherwise: {username})",
+  "profile.save": "Save name",
+  "profile.saved": "Saved",
+  "profile.photo_add": "Add a photo",
+  "profile.photo_change": "Change photo",
+  "profile.photo_remove": "Remove photo",
+  "profile.photo_uploading": "Sending…",
+  "profile.photo_alt": "Your photo",
+  "profile.photo_failed": "The photo could not be saved: {error}",
+  "profile.demo": "The profile cannot be changed on the demo: everyone shares this account."
 }

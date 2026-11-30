@@ -1,0 +1,80 @@
+"""Rules for the profile: what a name may be, what a photo becomes, who sees it."""
+
+import io
+
+from PIL import Image, ImageOps, UnidentifiedImageError
+
+from .repository import ProfileRepository, profile_repository
+
+NAME_MAX = 60
+# What the browser may send. The page shrinks a photo before sending it, so a
+# real upload is far below this; the cap bounds what the server will decode.
+UPLOAD_MAX_BYTES = 10 * 1024 * 1024
+# A decoded image this large is a decompression bomb, not a portrait.
+MAX_PIXELS = 50_000_000
+AVATAR_SIZE = 256
+
+
+class ProfileError(Exception):
+    def __init__(self, message: str, status_code: int = 422):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def clean_name(name: str | None) -> str | None:
+    """The name as stored: trimmed, inner whitespace collapsed, '' → None."""
+    if name is None:
+        return None
+    text = " ".join(name.split())
+    if len(text) > NAME_MAX:
+        raise ProfileError(f"The name can be at most {NAME_MAX} characters")
+    return text or None
+
+
+def to_avatar(data: bytes) -> bytes:
+    """Any photo the browser can send → a 256px square WebP, centred.
+
+    Re-encoding is also what strips the camera's metadata (GPS position
+    included) and anything that is not an image."""
+    if len(data) > UPLOAD_MAX_BYTES:
+        raise ProfileError("The photo is too large", 413)
+    try:
+        with Image.open(io.BytesIO(data)) as probe:
+            width, height = probe.size
+            if width * height > MAX_PIXELS:
+                raise ProfileError("The photo is too large", 413)
+            image = ImageOps.exif_transpose(probe)
+            image = image.convert("RGB")
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError, ValueError):
+        raise ProfileError("That file is not a photo")
+    square = ImageOps.fit(image, (AVATAR_SIZE, AVATAR_SIZE), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    square.save(out, "WEBP", quality=82, method=4)
+    return out.getvalue()
+
+
+class ProfileService:
+    def __init__(self, repository: ProfileRepository = profile_repository):
+        self._repository = repository
+
+    def set_display_name(self, user_id: int, name: str | None) -> str | None:
+        cleaned = clean_name(name)
+        self._repository.set_display_name(user_id, cleaned)
+        return cleaned
+
+    def set_avatar(self, user_id: int, data: bytes) -> str:
+        return self._repository.save_avatar(user_id, to_avatar(data))
+
+    def delete_avatar(self, user_id: int) -> None:
+        self._repository.delete_avatar(user_id)
+
+    def avatar_for(self, viewer_id: int, user_id: int) -> tuple[bytes, str] | None:
+        """The photo, when the viewer is that person or travels with them.
+        None otherwise — the same answer as for someone with no photo, so the
+        route never tells a stranger who has one."""
+        if viewer_id != user_id and not self._repository.share_a_trip(viewer_id, user_id):
+            return None
+        return self._repository.get_avatar(user_id)
+
+
+profile_service = ProfileService()

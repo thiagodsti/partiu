@@ -25,6 +25,9 @@ class TripShareDTO(BaseModel):
     username: str
     status: str
     created_at: str
+    # The profile (migration 0048); null shows the username and the initial.
+    display_name: str | None = None
+    avatar_version: str | None = None
 
 
 class TrustedUserDTO(BaseModel):

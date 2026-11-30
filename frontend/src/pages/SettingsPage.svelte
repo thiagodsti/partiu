@@ -11,6 +11,7 @@
   import TrashPanel from "../components/TrashPanel.svelte";
   import ActivityPanel from "../components/ActivityPanel.svelte";
   import ApiKeysPanel from "../components/ApiKeysPanel.svelte";
+  import ProfilePanel from "../components/ProfilePanel.svelte";
   import AiSuggestionsSettings from "../components/AiSuggestionsSettings.svelte";
   import { currentUser } from "../lib/authStore";
   import { theme } from "../lib/themeStore";
@@ -782,6 +783,8 @@
       description={error}
     />
   {:else}
+    <ProfilePanel demo={isDemo} />
+
     <!-- Sync Status Section -->
     <div class="settings-section">
       <div class="settings-section-title">{$t("settings.sync_status")}</div>
