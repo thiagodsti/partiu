@@ -177,6 +177,7 @@
     box-shadow: 0 10px 40px rgb(0 0 0 / 0.35);
     border: none;
     max-height: calc(100% - 32px);
+    overflow-y: auto;
   }
   .cropper-view:focus-visible {
     outline: 3px solid var(--accent);
@@ -192,6 +193,8 @@
     text-align: center;
   }
   .cropper-view {
+    /* Never squeezed: the crop maths assume a VIEW×VIEW square. */
+    flex-shrink: 0;
     position: relative;
     overflow: hidden;
     touch-action: none;
