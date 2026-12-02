@@ -55,7 +55,7 @@ describe('accentStore', () => {
   describe('setAccent', () => {
     it('persists the choice to the user account, not just the browser', async () => {
       const { setAccent } = await load();
-      setAccent('dusk');
+      await setAccent('dusk');
       expect(updateMe).toHaveBeenCalledWith({ accent: 'dusk' });
     });
 

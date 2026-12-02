@@ -1,5 +1,6 @@
-import { get, writable } from 'svelte/store';
+import { writable } from 'svelte/store';
 import { authApi } from '../api/client';
+import { accountChoice } from './accountChoice';
 
 /**
  * The interface wears one hue, and the reader picks it.
@@ -65,21 +66,18 @@ accent.subscribe(apply);
  * the cached one to whoever was here before.
  */
 export function applyUserAccent(value: string | null | undefined) {
-  accent.set(normalize(value));
+  const adopted = normalize(value);
+  accent.set(adopted);
+  choice.confirm(adopted);
 }
+
+const choice = accountChoice(accent, (value) => authApi.updateMe({ accent: value }));
 
 /**
  * Set the accent locally and persist it to the user's account. It paints at
- * once; if the save fails it goes back to the previous colour and rejects, so
- * the page can say so — otherwise the next sign-in would quietly undo it.
+ * once; a failed save rolls back and rejects so the page can say so
+ * (`accountChoice`).
  */
-export async function setAccent(value: Accent): Promise<void> {
-  const previous = get(accent);
-  accent.set(value);
-  try {
-    await authApi.updateMe({ accent: value });
-  } catch (err) {
-    accent.set(previous);
-    throw err;
-  }
+export function setAccent(value: Accent): Promise<void> {
+  return choice.choose(value);
 }

@@ -1,5 +1,6 @@
-import { get, writable } from 'svelte/store';
+import { writable } from 'svelte/store';
 import { authApi } from '../api/client';
+import { accountChoice } from './accountChoice';
 
 /**
  * Light, dark, or whatever the device says ('system').
@@ -52,20 +53,14 @@ export const theme = writable<Theme>(getCachedTheme());
 
 theme.subscribe(apply);
 
+const choice = accountChoice(theme, (value) => authApi.updateMe({ theme: value }));
+
 /**
- * Set the theme here and save it on the account. It paints at once; if the
- * save fails it goes back to the previous theme and rejects, so the page can
- * say so — otherwise the next sign-in would quietly undo it.
+ * Set the theme here and save it on the account. It paints at once; a failed
+ * save rolls back and rejects so the page can say so (`accountChoice`).
  */
-export async function setTheme(value: Theme): Promise<void> {
-  const previous = get(theme);
-  theme.set(value);
-  try {
-    await authApi.updateMe({ theme: value });
-  } catch (err) {
-    theme.set(previous);
-    throw err;
-  }
+export function setTheme(value: Theme): Promise<void> {
+  return choice.choose(value);
 }
 
 /**
@@ -79,6 +74,7 @@ export function applyUserTheme(value: string | null | undefined) {
   const chosen = normalize(value);
   if (chosen) {
     theme.set(chosen);
+    choice.confirm(chosen);
     return;
   }
   const local = getCachedTheme();

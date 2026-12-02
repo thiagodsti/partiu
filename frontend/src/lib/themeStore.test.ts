@@ -49,7 +49,7 @@ describe('theme on the account', () => {
 
   it('choosing in Settings saves it on the account', async () => {
     const { setTheme, theme } = await load();
-    setTheme('light');
+    await setTheme('light');
     expect(get(theme)).toBe('light');
     expect(mockUpdateMe).toHaveBeenCalledWith({ theme: 'light' });
   });
