@@ -20,7 +20,14 @@
   }
   const { file, busy = false, error = null, onsave, oncancel }: Props = $props();
 
-  const VIEW = 260;
+  // The square's side, chosen once when the window opens: 260px, or less on
+  // a narrow phone, so it always fits the dialog (screen − 32px of margin −
+  // 40px of padding). The crop maths use this same number, so what is shown
+  // is what is cut.
+  const VIEW = Math.max(
+    160,
+    Math.min(260, Math.floor((typeof window === 'undefined' ? 360 : window.innerWidth) - 72)),
+  );
   const STEP = 10;
   let dialog = $state<HTMLDialogElement | null>(null);
   let url = $state('');
@@ -203,7 +210,6 @@
     touch-action: none;
     cursor: grab;
     background: var(--bg-subtle);
-    max-width: 100%;
     border-radius: 4px;
   }
   .cropper-view:active {

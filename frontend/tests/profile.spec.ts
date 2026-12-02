@@ -92,3 +92,22 @@ test('a name and photo set in Settings are what the person you travel with sees'
     await stranger.context().close();
   }
 });
+
+test('on a narrow phone the framing window is still a square that fits', async ({ browser }) => {
+  const ctx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 320, height: 640 } });
+  const page = await ctx.newPage();
+  try {
+    await signInPage(page, STRANGER.username, STRANGER.password);
+    await page.goto('/#/settings');
+    await page.getByTestId('profile-photo-input').setInputFiles(PHOTO);
+    const cropper = page.getByTestId('avatar-cropper');
+    await expect(cropper.locator('img')).toBeVisible();
+    const view = (await cropper.locator('.cropper-view').boundingBox())!;
+    expect(Math.abs(view.width - view.height)).toBeLessThan(1);
+    expect(view.x).toBeGreaterThanOrEqual(0);
+    expect(view.x + view.width).toBeLessThanOrEqual(320);
+    await cropper.getByRole('button').first().click();
+  } finally {
+    await ctx.close();
+  }
+});
