@@ -101,7 +101,29 @@ describe('ProfilePanel', () => {
     Object.defineProperty(img, 'naturalHeight', { value: 400 });
     await fireEvent.load(img);
     await fireEvent.click(screen.getByRole('button', { name: 'profile.crop_save' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('profile.photo_failed:That file is not a photo');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('profile.photo_failed:That file is not a photo');
+    // Inside the window, which stays open for a retry.
+    expect(screen.getByTestId('avatar-cropper')).toContainElement(alert);
+  });
+
+  it('the arrows move the photo inside the window', async () => {
+    mockUpload.mockResolvedValue({ display_name: null, avatar_version: 'v1' });
+    render(ProfilePanel);
+    const file = new File(['x'], 'me.jpg', { type: 'image/jpeg' });
+    await fireEvent.change(screen.getByTestId('profile-photo-input'), { target: { files: [file] } });
+    const cropper = await screen.findByTestId('avatar-cropper');
+    const img = cropper.querySelector('img')!;
+    Object.defineProperty(img, 'naturalWidth', { value: 1200 });
+    Object.defineProperty(img, 'naturalHeight', { value: 800 });
+    await fireEvent.load(img);
+    const area = cropper.querySelector('.cropper-view')!;
+    for (let i = 0; i < 3; i++) await fireEvent.keyDown(area, { key: 'ArrowRight' });
+    await fireEvent.click(screen.getByRole('button', { name: 'profile.crop_save' }));
+    // 260px window over an 800px-high photo: 3 × 10px is about 92 photo pixels to the right.
+    await waitFor(() => expect(mockUpload).toHaveBeenCalled());
+    const crop = mockUpload.mock.calls[0][1] as { x: number };
+    expect(crop.x).toBeCloseTo(200 + 30 * (800 / 260), 0);
   });
 
   it('on a demo there is nothing to change', () => {

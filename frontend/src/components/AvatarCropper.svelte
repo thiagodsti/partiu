@@ -1,8 +1,11 @@
 <script lang="ts">
   /**
    * Framing a new photo: drag it inside the round window, zoom with the
-   * slider (or the wheel). Nothing is drawn to a canvas — the page hands the
-   * original file and the framed square (lib/avatarCrop) to the server.
+   * slider (or the wheel); from the keyboard, the arrows move it and +/−
+   * zoom while the window has focus. Nothing is drawn to a canvas — the page
+   * hands the original file and the framed square (lib/avatarCrop) to the
+   * server. A native modal <dialog>: focus moves in, stays in, and Escape
+   * closes it; the caller puts focus back where it was.
    */
   import { cropOf, initialFrame, moveBy, zoomTo, MAX_ZOOM, type Crop, type Frame } from '../lib/avatarCrop';
   import { t } from '../lib/i18n';
@@ -10,12 +13,16 @@
   interface Props {
     file: File;
     busy?: boolean;
+    /** Why the last attempt failed, shown here where the person is looking. */
+    error?: string | null;
     onsave: (crop: Crop) => void;
     oncancel: () => void;
   }
-  const { file, busy = false, onsave, oncancel }: Props = $props();
+  const { file, busy = false, error = null, onsave, oncancel }: Props = $props();
 
   const VIEW = 260;
+  const STEP = 10;
+  let dialog = $state<HTMLDialogElement | null>(null);
   let url = $state('');
   let frame = $state<Frame | null>(null);
   let failed = $state(false);
@@ -56,8 +63,32 @@
     event.preventDefault();
     frame = zoomTo(frame, frame.zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1));
   }
-  function key(event: KeyboardEvent) {
-    if (event.key === 'Escape' && !busy) oncancel();
+  $effect(() => {
+    if (dialog && !dialog.open) dialog.showModal?.();
+  });
+  function cancelled(event: Event) {
+    event.preventDefault(); // the caller unmounts us; never mid-upload
+    if (!busy) oncancel();
+  }
+  function viewKey(event: KeyboardEvent) {
+    if (!frame) return;
+    const moves: Record<string, [number, number]> = {
+      ArrowLeft: [STEP, 0],
+      ArrowRight: [-STEP, 0],
+      ArrowUp: [0, STEP],
+      ArrowDown: [0, -STEP],
+    };
+    if (event.key in moves) {
+      const [dx, dy] = moves[event.key];
+      frame = moveBy(frame, dx, dy);
+    } else if (event.key === '+' || event.key === '=') {
+      frame = zoomTo(frame, frame.zoom * 1.1);
+    } else if (event.key === '-') {
+      frame = zoomTo(frame, frame.zoom / 1.1);
+    } else {
+      return;
+    }
+    event.preventDefault();
   }
   const imgStyle = $derived(
     frame
@@ -66,19 +97,29 @@
   );
 </script>
 
-<svelte:window onkeydown={key} />
-
-<div class="cropper-backdrop">
-  <div class="cropper" role="dialog" aria-modal="true" aria-label={$t('profile.crop_title')} data-testid="avatar-cropper">
+<dialog
+  bind:this={dialog}
+  class="cropper"
+  aria-label={$t('profile.crop_title')}
+  data-testid="avatar-cropper"
+  oncancel={cancelled}
+>
     <h3 class="cropper-title">{$t('profile.crop_title')}</h3>
     {#if failed}
       <p class="form-error" role="alert">{$t('profile.crop_unreadable')}</p>
     {:else}
       <p class="cropper-hint">{$t('profile.crop_hint')}</p>
+      <!-- A two-dimensional pan/zoom area has no native element or widget
+           role; role="application" with its own arrow keys is ARIA's answer
+           for one, which Svelte's checker does not count as interactive. -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
       <div
         class="cropper-view"
         style="width:{VIEW}px;height:{VIEW}px"
-        role="presentation"
+        role="application"
+        aria-label={$t('profile.crop_area')}
+        tabindex="0"
+        onkeydown={viewKey}
         onpointerdown={down}
         onpointermove={move}
         onpointerup={up}
@@ -101,6 +142,9 @@
         />
       </label>
     {/if}
+    {#if error}
+      <p class="form-error" role="alert">{error}</p>
+    {/if}
     <div class="cropper-actions">
       <button type="button" class="btn btn-secondary btn-sm" disabled={busy} onclick={oncancel}>
         {$t('profile.crop_cancel')}
@@ -114,20 +158,13 @@
         {busy ? $t('profile.photo_uploading') : $t('profile.crop_save')}
       </button>
     </div>
-  </div>
-</div>
+</dialog>
 
 <style>
-  .cropper-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 1000;
-    display: grid;
-    place-items: center;
-    padding: 16px;
+  .cropper::backdrop {
     background: rgb(0 0 0 / 0.55);
   }
-  .cropper {
+  .cropper[open] {
     background: var(--bg);
     color: var(--text);
     border-radius: var(--radius-lg, 12px);
@@ -138,6 +175,12 @@
     align-items: center;
     gap: var(--space-sm, 8px);
     box-shadow: 0 10px 40px rgb(0 0 0 / 0.35);
+    border: none;
+    max-height: calc(100% - 32px);
+  }
+  .cropper-view:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
   }
   .cropper-title {
     margin: 0;

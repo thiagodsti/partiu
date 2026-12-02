@@ -5,7 +5,7 @@ import io
 import pytest
 from PIL import Image
 
-from backend.profiles.service import AVATAR_SIZE, ProfileError, clean_name, to_avatar
+from backend.profiles.service import AVATAR_SIZE, ProfileError, _inside, clean_name, to_avatar
 
 
 def _photo(fmt="JPEG", size=(1200, 800), exif_orientation=None) -> bytes:
@@ -89,3 +89,8 @@ class TestCrop:
         assert out.size == (AVATAR_SIZE, AVATAR_SIZE)
         r, _, b = _rgb(out, (200, 128))
         assert b > 150  # pulled back to the right edge: blue
+
+    def test_rounding_never_leaves_an_empty_square(self):
+        assert _inside((1.5, 1.5, 1), 400, 200) == (2, 2, 3, 3)
+        assert _inside((0.4, 0.4, 0.3), 400, 200) == (0, 0, 1, 1)
+        assert _inside((395.0, 0, 50), 400, 200) == (350, 0, 400, 50)

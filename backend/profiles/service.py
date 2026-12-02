@@ -68,10 +68,12 @@ def to_avatar(data: bytes, crop: Crop | None = None) -> bytes:
 def _inside(crop: Crop, width: int, height: int) -> tuple[int, int, int, int]:
     """The framed square, kept inside the photo and at least a pixel wide."""
     left, top, side = crop
-    side = max(1.0, min(side, width, height))
-    left = min(max(0.0, left), width - side)
-    top = min(max(0.0, top), height - side)
-    return round(left), round(top), round(left + side), round(top + side)
+    # The side is rounded once and the corners derived from it, so rounding
+    # can never leave an empty square ((1.5, 1.5, 1) → 2..2 otherwise).
+    size = max(1, min(round(side), width, height))
+    x = min(max(0, round(left)), width - size)
+    y = min(max(0, round(top)), height - size)
+    return x, y, x + size, y + size
 
 
 class ProfileService:

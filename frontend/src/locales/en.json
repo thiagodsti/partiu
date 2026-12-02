@@ -1093,5 +1093,6 @@
   "profile.crop_zoom": "Zoom",
   "profile.crop_cancel": "Cancel",
   "profile.crop_save": "Use this photo",
-  "profile.crop_unreadable": "This browser can't show that file. Try a JPEG or PNG."
+  "profile.crop_unreadable": "This browser can't show that file. Try a JPEG or PNG.",
+  "profile.crop_area": "Photo framing: arrows move it, + and − zoom"
 }

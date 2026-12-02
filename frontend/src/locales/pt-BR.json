@@ -1093,5 +1093,6 @@
   "profile.crop_zoom": "Zoom",
   "profile.crop_cancel": "Cancelar",
   "profile.crop_save": "Usar esta foto",
-  "profile.crop_unreadable": "Este navegador não consegue mostrar esse arquivo. Tente um JPEG ou PNG."
+  "profile.crop_unreadable": "Este navegador não consegue mostrar esse arquivo. Tente um JPEG ou PNG.",
+  "profile.crop_area": "Enquadramento da foto: as setas movem, + e − dão zoom"
 }

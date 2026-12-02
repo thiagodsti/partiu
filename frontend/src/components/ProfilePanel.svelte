@@ -27,6 +27,15 @@
   let error = $state<string | null>(null);
   let fileInput = $state<HTMLInputElement | null>(null);
   let picked = $state<File | null>(null);
+  let photoButton = $state<HTMLButtonElement | null>(null);
+  let cropError = $state<string | null>(null);
+
+  /** The window closed: focus back on the button that opened it. */
+  function closeCropper() {
+    picked = null;
+    cropError = null;
+    queueMicrotask(() => photoButton?.focus());
+  }
 
   const nameChanged = $derived(name.trim() !== (me?.display_name ?? ''));
 
@@ -64,18 +73,20 @@
       error = $t('profile.photo_too_big', { values: { max: PHOTO_MAX_MB } });
       return;
     }
+    cropError = null;
     picked = file;
   }
 
   async function savePhoto(crop: Crop) {
     if (!picked) return;
     uploading = true;
-    error = null;
+    cropError = null;
     try {
       apply(await profileApi.uploadAvatar(picked, crop));
-      picked = null;
+      closeCropper();
     } catch (err) {
-      error = $t('profile.photo_failed', { values: { error: (err as Error).message } });
+      // Shown in the window, which stays open with the photo framed for a retry.
+      cropError = $t('profile.photo_failed', { values: { error: (err as Error).message } });
     } finally {
       uploading = false;
     }
@@ -95,7 +106,7 @@
 </script>
 
 {#if picked}
-  <AvatarCropper file={picked} busy={uploading} onsave={savePhoto} oncancel={() => (picked = null)} />
+  <AvatarCropper file={picked} busy={uploading} error={cropError} onsave={savePhoto} oncancel={closeCropper} />
 {/if}
 
 {#if me}
@@ -116,7 +127,13 @@
             data-testid="profile-photo-input"
             onchange={pickPhoto}
           />
-          <button type="button" class="btn btn-secondary btn-sm" disabled={uploading} onclick={() => fileInput?.click()}>
+          <button
+            bind:this={photoButton}
+            type="button"
+            class="btn btn-secondary btn-sm"
+            disabled={uploading}
+            onclick={() => fileInput?.click()}
+          >
             {uploading
               ? $t('profile.photo_uploading')
               : me.avatar_version
