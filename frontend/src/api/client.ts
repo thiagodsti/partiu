@@ -190,6 +190,40 @@ export const authApi = {
     patch<{ ok: boolean }>('/api/auth/me', data),
 };
 
+// ---- Profile ----
+
+export interface Profile {
+  display_name: string | null;
+  avatar_version: string | null;
+}
+
+/** Someone's photo; the version makes a new photo a new URL, never a cached one. */
+export function avatarUrl(userId: string | number, version: string): string {
+  return `/api/users/${userId}/avatar?v=${encodeURIComponent(version)}`;
+}
+
+export const profileApi = {
+  update: (data: { display_name: string | null }) => patch<Profile>('/api/profile', data),
+  /** The original file and the square framed in the page (in the photo's
+   * pixels); the server crops and shrinks it. */
+  uploadAvatar: async (file: File, crop?: { x: number; y: number; size: number }): Promise<Profile> => {
+    const form = new FormData();
+    form.append('file', file, file.name || 'photo.jpg');
+    if (crop) {
+      form.append('crop_x', String(crop.x));
+      form.append('crop_y', String(crop.y));
+      form.append('crop_size', String(crop.size));
+    }
+    const res = await fetch('/api/profile/avatar', { method: 'PUT', body: form, credentials: 'include' });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { detail?: string };
+      throw new Error(data.detail || `HTTP ${res.status}`);
+    }
+    return res.json();
+  },
+  deleteAvatar: () => del<Profile>('/api/profile/avatar'),
+};
+
 // ---- Users ----
 
 export const usersApi = {
@@ -493,6 +527,8 @@ export type PresencePage = 'trip' | 'plan' | 'today';
 export interface TripViewer {
   user_id: number;
   username: string;
+  display_name?: string | null;
+  avatar_version?: string | null;
   page: PresencePage;
 }
 

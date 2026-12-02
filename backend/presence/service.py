@@ -48,6 +48,10 @@ class Subscriber:
     loop: asyncio.AbstractEventLoop
     queue: asyncio.Queue
     order: int = 0
+    # The profile as it was on arrival (migration 0048): the name others see
+    # and the photo's version, or None for the username and the initial.
+    display_name: str | None = None
+    avatar_version: str | None = None
 
     def push(self, event: dict) -> None:
         try:
@@ -79,9 +83,26 @@ class PresenceService:
 
     # ---- presence -----------------------------------------------------------
 
-    def subscribe(self, trip_id: str, user_id: int, username: str, page: str) -> Subscriber:
+    def subscribe(
+        self,
+        trip_id: str,
+        user_id: int,
+        username: str,
+        page: str,
+        display_name: str | None = None,
+        avatar_version: str | None = None,
+    ) -> Subscriber:
         loop = asyncio.get_running_loop()
-        sub = Subscriber(trip_id, user_id, username, page, loop, asyncio.Queue())
+        sub = Subscriber(
+            trip_id,
+            user_id,
+            username,
+            page,
+            loop,
+            asyncio.Queue(),
+            display_name=display_name,
+            avatar_version=avatar_version,
+        )
         with self._lock:
             mine = sum(1 for subs in self._subs.values() for s in subs if s.user_id == user_id)
             if mine >= MAX_STREAMS_PER_USER:
@@ -115,8 +136,16 @@ class PresenceService:
             ):
                 latest[s.user_id] = s
         return [
-            {"user_id": s.user_id, "username": s.username, "page": s.page}
-            for s in sorted(latest.values(), key=lambda s: s.username.casefold())
+            {
+                "user_id": s.user_id,
+                "username": s.username,
+                "display_name": s.display_name,
+                "avatar_version": s.avatar_version,
+                "page": s.page,
+            }
+            for s in sorted(
+                latest.values(), key=lambda s: (s.display_name or s.username).casefold()
+            )
         ]
 
     def _announce(self, trip_id: str) -> None:

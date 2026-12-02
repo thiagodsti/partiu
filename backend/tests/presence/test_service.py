@@ -29,9 +29,25 @@ class TestPresence:
             barbara = p.subscribe("t", 2, "barbara", "trip")
             assert (await _drain(thiago))[-1] == {
                 "type": "presence",
-                "viewers": [{"user_id": 2, "username": "barbara", "page": "trip"}],
+                "viewers": [
+                    {
+                        "user_id": 2,
+                        "username": "barbara",
+                        "display_name": None,
+                        "avatar_version": None,
+                        "page": "trip",
+                    }
+                ],
             }
-            assert p.others("t", 2) == [{"user_id": 1, "username": "thiago", "page": "plan"}]
+            assert p.others("t", 2) == [
+                {
+                    "user_id": 1,
+                    "username": "thiago",
+                    "display_name": None,
+                    "avatar_version": None,
+                    "page": "plan",
+                }
+            ]
             p.unsubscribe(barbara)
             assert (await _drain(thiago))[-1] == {"type": "presence", "viewers": []}
 
@@ -42,7 +58,15 @@ class TestPresence:
             p = PresenceService()
             p.subscribe("t", 2, "barbara", "today")
             laptop = p.subscribe("t", 2, "barbara", "plan")
-            assert p.others("t", 1) == [{"user_id": 2, "username": "barbara", "page": "plan"}]
+            assert p.others("t", 1) == [
+                {
+                    "user_id": 2,
+                    "username": "barbara",
+                    "display_name": None,
+                    "avatar_version": None,
+                    "page": "plan",
+                }
+            ]
             p.unsubscribe(laptop)
             assert p.others("t", 1)[0]["page"] == "today"
 

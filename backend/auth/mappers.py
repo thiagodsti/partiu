@@ -15,6 +15,8 @@ def row_to_user_summary(row: sqlite3.Row) -> UserSummary:
         totp_enabled=bool(row["totp_enabled"]),
         locale=row["locale"] or "en",
         accent=row["accent"] or "sky",
+        display_name=row["display_name"] if "display_name" in row.keys() else None,
+        avatar_version=row["avatar_version"] if "avatar_version" in row.keys() else None,
     )
 
 
@@ -27,6 +29,8 @@ def user_summary_to_dto(user: UserSummary) -> UserResponseDTO:
         totp_enabled=user.totp_enabled,
         locale=user.locale,
         accent=user.accent,
+        display_name=user.display_name,
+        avatar_version=user.avatar_version,
     )
 
 
@@ -41,6 +45,8 @@ def user_summary_to_me_dto(
         totp_enabled=user.totp_enabled,
         locale=user.locale,
         accent=user.accent,
+        display_name=user.display_name,
+        avatar_version=user.avatar_version,
         announcement=announcement,
         carto_api_key=carto_api_key,
         demo=demo,

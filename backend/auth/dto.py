@@ -49,6 +49,10 @@ class UserResponseDTO(BaseModel):
     # app looks the same on a phone and a laptop. The light/dark theme stays in
     # localStorage on purpose — that one is genuinely about the device.
     accent: str
+    # The profile (migration 0048): the name others see, and the photo's
+    # version for /api/users/{id}/avatar?v=… (null: no photo).
+    display_name: str | None = None
+    avatar_version: str | None = None
 
 
 class MeResponseDTO(UserResponseDTO):

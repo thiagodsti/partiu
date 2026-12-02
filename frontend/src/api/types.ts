@@ -11,6 +11,10 @@ export interface User {
    * looks the same on every device. The light/dark theme is deliberately not
    * here — that one stays per-device in localStorage. */
   accent?: string;
+  /** The name others see (null: they see the username), and the photo's
+   * version for `avatarUrl` (null: no photo). */
+  display_name?: string | null;
+  avatar_version?: string | null;
   announcement?: string;
   /** CARTO basemap key, supplied by the server at runtime (see MeResponseDTO). */
   carto_api_key?: string;
@@ -343,6 +347,8 @@ export interface TripShare {
   username: string;
   status: string;
   created_at: string;
+  display_name?: string | null;
+  avatar_version?: string | null;
 }
 
 export interface TripInvitation {

@@ -25,7 +25,7 @@ class AuthRepository:
         """
         with db_conn() as conn:
             row = conn.execute(
-                "SELECT id, username, password_hash, is_admin, smtp_recipient_address, totp_enabled, locale, accent FROM users WHERE LOWER(username) = ?",
+                "SELECT id, username, password_hash, is_admin, smtp_recipient_address, totp_enabled, locale, accent, display_name, (SELECT updated_at FROM user_avatars a WHERE a.user_id = users.id) AS avatar_version FROM users WHERE LOWER(username) = ?",
                 (normalize_username(username),),
             ).fetchone()
         if row is None:
@@ -44,7 +44,7 @@ class AuthRepository:
     def get_user_with_totp_secret(self, user_id: int) -> AuthUser | None:
         with db_conn() as conn:
             row = conn.execute(
-                "SELECT id, username, is_admin, smtp_recipient_address, totp_secret, totp_enabled, locale, accent FROM users WHERE id = ?",
+                "SELECT id, username, is_admin, smtp_recipient_address, totp_secret, totp_enabled, locale, accent, display_name, (SELECT updated_at FROM user_avatars a WHERE a.user_id = users.id) AS avatar_version FROM users WHERE id = ?",
                 (user_id,),
             ).fetchone()
         if row is None:
@@ -63,7 +63,7 @@ class AuthRepository:
     def get_user_summary(self, user_id: int) -> UserSummary | None:
         with db_conn() as conn:
             row = conn.execute(
-                "SELECT id, username, is_admin, smtp_recipient_address, totp_enabled, locale, accent FROM users WHERE id = ?",
+                "SELECT id, username, is_admin, smtp_recipient_address, totp_enabled, locale, accent, display_name, (SELECT updated_at FROM user_avatars a WHERE a.user_id = users.id) AS avatar_version FROM users WHERE id = ?",
                 (user_id,),
             ).fetchone()
         return row_to_user_summary(row) if row else None
