@@ -15,6 +15,7 @@ const OWNER = ACCOUNTS.profileOwner;
 const PARTNER = ACCOUNTS.profilePartner;
 const STRANGER = ACCOUNTS.profileStranger;
 const FRESH = ACCOUNTS.profileFresh;
+const THEMED = ACCOUNTS.profileTheme;
 const PHOTO = fileURLToPath(new URL('./fixtures/profile-photo.jpg', import.meta.url));
 
 async function personPage(browser: Browser, who: { username: string; password: string }): Promise<Page> {
@@ -144,6 +145,38 @@ test('signing in on a fresh browser shows the profile at once, without a reload'
     await expect(profile.getByTestId('avatar').locator('img')).toBeVisible({ timeout: 10_000 });
     await expect(profile.locator('#profile-name')).toHaveValue('Fresh Login');
   } finally {
+    await ctx.close();
+  }
+});
+
+test('the theme chosen in Settings follows the account to a fresh browser', async ({ browser }) => {
+  test.setTimeout(60_000);
+  const first = await personPage(browser, THEMED);
+  try {
+    await first.goto('/#/settings');
+    await expect(first.getByTestId('profile')).toBeVisible({ timeout: 15_000 });
+    const saved = first.waitForResponse((r) => r.url().endsWith('/api/auth/me') && r.request().method() === 'PATCH');
+    await first.locator('.theme-btn').nth(2).click(); // system, light, dark
+    expect((await saved).ok()).toBeTruthy();
+    await expect(first.locator('html')).toHaveAttribute('data-theme', 'dark');
+  } finally {
+    await first.context().close();
+  }
+
+  // A private window: no stored theme, signing in through the form.
+  const ctx = await browser.newContext({ serviceWorkers: 'block', colorScheme: 'light' });
+  const page = await ctx.newPage();
+  try {
+    await page.goto('/#/login');
+    await expect(page.locator('html')).not.toHaveAttribute('data-theme', 'dark');
+    await page.locator('input[autocomplete="username"]').fill(THEMED.username);
+    await page.locator('input[type="password"]').fill(THEMED.password);
+    await page.locator('button[type="submit"]').first().click();
+    await expect(page).toHaveURL(/#\/trips/, { timeout: 15_000 });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  } finally {
+    // Back to 'system', so the other specs see the default.
+    await page.request.patch('/api/auth/me', { data: { theme: 'system' } });
     await ctx.close();
   }
 });

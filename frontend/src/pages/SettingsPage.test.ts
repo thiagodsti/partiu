@@ -93,6 +93,7 @@ vi.mock('../lib/authStore', () => ({
 
 vi.mock('../lib/themeStore', () => ({
   theme: writable('system'),
+  setTheme: vi.fn(),
 }));
 
 vi.mock('../lib/i18n', () => ({

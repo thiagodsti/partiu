@@ -206,7 +206,7 @@ def public_config():
 @router.patch("/me", response_model=OkDTO)
 def update_me(body: UpdateMeRequestDTO, user: dict = Depends(get_current_user)):
     try:
-        auth_service.update_me(user["id"], body.locale, body.accent)
+        auth_service.update_me(user["id"], body.locale, body.accent, body.theme)
     except AuthError as e:
         raise HTTPException(status_code=e.status_code, detail=str(e))
     return OkDTO(ok=True)

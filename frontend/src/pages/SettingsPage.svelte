@@ -14,7 +14,7 @@
   import ProfilePanel from "../components/ProfilePanel.svelte";
   import AiSuggestionsSettings from "../components/AiSuggestionsSettings.svelte";
   import { currentUser } from "../lib/authStore";
-  import { theme } from "../lib/themeStore";
+  import { theme, setTheme } from "../lib/themeStore";
   import { accent, setAccent, ACCENTS, DEFAULT_ACCENT } from "../lib/accentStore";
   import { t, locale, setLocale, LOCALES } from "../lib/i18n";
 
@@ -1561,7 +1561,7 @@
           <button
             class="theme-btn"
             class:active={$theme === value}
-            onclick={() => theme.set(value as "system" | "light" | "dark")}
+            onclick={() => setTheme(value as "system" | "light" | "dark")}
             >{label}</button
           >
         {/each}

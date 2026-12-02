@@ -11,9 +11,8 @@ import { authApi } from '../api/client';
  * known value, purely so the page can paint the right colour on load instead
  * of flashing the default blue for the length of the auth round-trip.
  *
- * The light/dark theme deliberately stays local-only (see themeStore): wanting
- * dark on a phone at night and light on a desktop is a real preference, and it
- * is about the device's surroundings rather than about the person.
+ * The light/dark theme is on the account too (see themeStore); its 'system'
+ * value is what leaves it to each device.
  */
 export type Accent = 'sky' | 'ocean' | 'dusk' | 'orchid' | 'graphite';
 
