@@ -15,8 +15,9 @@ _EXPENSE_SELECT = """
     SELECT e.id, e.trip_id, e.description, e.amount, e.currency,
            e.created_by, e.created_at, e.updated_at,
            e.paid_by_user_id, e.paid_by_guest_id,
-           u.username AS created_by_username,
-           pu.username AS paid_by_user_name,
+           -- The name others see (migration 0048), else the username.
+           COALESCE(u.display_name, u.username) AS created_by_username,
+           COALESCE(pu.display_name, pu.username) AS paid_by_user_name,
            pg.name AS paid_by_guest_name
     FROM trip_expenses e
     LEFT JOIN users u ON u.id = e.created_by
@@ -44,7 +45,7 @@ class ExpenseRepository:
         placeholders = ",".join("?" * len(expense_ids))
         rows = conn.execute(
             f"""SELECT p.expense_id, p.user_id, p.guest_id,
-                       u.username AS user_name, g.name AS guest_name
+                       COALESCE(u.display_name, u.username) AS user_name, g.name AS guest_name
                 FROM trip_expense_participants p
                 LEFT JOIN users u ON u.id = p.user_id
                 LEFT JOIN guests g ON g.id = p.guest_id
@@ -161,7 +162,7 @@ class BudgetRepository:
         budget to look at."""
         with db_conn() as conn:
             row = conn.execute(
-                """SELECT b.amount, b.currency, b.user_id, u.username
+                """SELECT b.amount, b.currency, b.user_id, COALESCE(u.display_name, u.username) AS username
                      FROM trip_budgets b
                      LEFT JOIN users u ON u.id = b.user_id
                     WHERE b.trip_id = ? AND b.user_id = ?""",
@@ -184,7 +185,7 @@ class BudgetRepository:
             return own
         with db_conn() as conn:
             row = conn.execute(
-                """SELECT b.amount, b.currency, b.user_id, u.username
+                """SELECT b.amount, b.currency, b.user_id, COALESCE(u.display_name, u.username) AS username
                      FROM trip_budgets b
                      JOIN trip_budget_members m
                        ON m.trip_id = b.trip_id AND m.owner_user_id = b.user_id
@@ -277,7 +278,7 @@ class BudgetRepository:
         placeholders = ",".join("?" * len(trip_ids))
         with db_conn() as conn:
             rows = conn.execute(
-                f"""SELECT b.trip_id, b.amount, b.currency, b.user_id, u.username,
+                f"""SELECT b.trip_id, b.amount, b.currency, b.user_id, COALESCE(u.display_name, u.username) AS username,
                            (b.user_id = ?) AS is_own
                       FROM trip_budgets b
                       LEFT JOIN trip_budget_members m

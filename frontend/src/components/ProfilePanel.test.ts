@@ -145,4 +145,25 @@ describe('ProfilePanel', () => {
     await waitFor(() => expect(get(currentUser)?.display_name).toBe('Bea'));
     expect(input.value).toBe('Carla');
   });
+
+  it('a name answer arriving after the photo one does not take the photo away', async () => {
+    let answerName: (p: unknown) => void = () => {};
+    mockUpdate.mockReturnValue(new Promise((r) => (answerName = r)));
+    mockUpload.mockResolvedValue({ display_name: null, avatar_version: 'v1' });
+    render(ProfilePanel);
+    await fireEvent.input(screen.getByLabelText('profile.name'), { target: { value: 'Bea' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'profile.save' }));
+    const file = new File(['x'], 'me.jpg', { type: 'image/jpeg' });
+    await fireEvent.change(screen.getByTestId('profile-photo-input'), { target: { files: [file] } });
+    const img = (await screen.findByTestId('avatar-cropper')).querySelector('img')!;
+    Object.defineProperty(img, 'naturalWidth', { value: 400 });
+    Object.defineProperty(img, 'naturalHeight', { value: 400 });
+    await fireEvent.load(img);
+    await fireEvent.click(screen.getByRole('button', { name: 'profile.crop_save' }));
+    await waitFor(() => expect(get(currentUser)?.avatar_version).toBe('v1'));
+    // The name's answer was sent before the photo existed: no photo in it.
+    answerName({ display_name: 'Bea', avatar_version: null });
+    await waitFor(() => expect(get(currentUser)?.display_name).toBe('Bea'));
+    expect(get(currentUser)?.avatar_version).toBe('v1');
+  });
 });

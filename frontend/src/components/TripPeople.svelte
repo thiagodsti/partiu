@@ -184,7 +184,7 @@
   }
 
   const ownerName = $derived(
-    trip.owner_username ?? $currentUser?.username ?? $t('trip_people.owner'),
+    trip.owner_username ?? ($currentUser?.display_name || $currentUser?.username) ?? $t('trip_people.owner'),
   );
 </script>
 
