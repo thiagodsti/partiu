@@ -43,6 +43,11 @@ test('a name and photo set in Settings are what the person you travel with sees'
     // Framed in the window: drag a little, zoom in, use it.
     const cropper = partner.getByTestId('avatar-cropper');
     await expect(cropper).toBeVisible();
+    // In the middle of the screen (a global margin reset once put it in a corner).
+    const size = partner.viewportSize()!;
+    const at = (await cropper.boundingBox())!;
+    expect(Math.abs(at.x + at.width / 2 - size.width / 2)).toBeLessThan(4);
+    expect(Math.abs(at.y + at.height / 2 - size.height / 2)).toBeLessThan(4);
     const view = cropper.locator('.cropper-view');
     const box = (await view.boundingBox())!;
     await partner.mouse.move(box.x + box.width / 2, box.y + box.height / 2);

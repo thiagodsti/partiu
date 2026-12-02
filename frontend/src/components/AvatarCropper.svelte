@@ -165,11 +165,14 @@
     background: rgb(0 0 0 / 0.55);
   }
   .cropper[open] {
+    /* Centred by the browser's own margin: auto — which app.css's global
+       margin reset (* { margin: 0 }) takes away, leaving it in a corner. */
+    margin: auto;
     background: var(--bg);
     color: var(--text);
     border-radius: var(--radius-lg, 12px);
     padding: var(--space-lg, 20px);
-    max-width: 100%;
+    max-width: calc(100% - 32px);
     display: flex;
     flex-direction: column;
     align-items: center;
