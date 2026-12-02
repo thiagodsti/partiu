@@ -1,4 +1,4 @@
-import { init, register, locale, _ } from 'svelte-i18n';
+import { init, register, locale, waitLocale, _ } from 'svelte-i18n';
 import { authApi } from '../api/client';
 
 const STORAGE_KEY = 'locale';
@@ -21,7 +21,7 @@ init({
   initialLocale: getStoredLocale(),
 });
 
-export { locale, _ as t };
+export { locale, waitLocale, _ as t };
 
 export const LOCALES: { value: string; label: string }[] = [
   { value: 'en', label: 'English' },

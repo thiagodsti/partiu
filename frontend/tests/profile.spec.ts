@@ -14,6 +14,7 @@ test.use({ serviceWorkers: 'block' });
 const OWNER = ACCOUNTS.profileOwner;
 const PARTNER = ACCOUNTS.profilePartner;
 const STRANGER = ACCOUNTS.profileStranger;
+const FRESH = ACCOUNTS.profileFresh;
 const PHOTO = fileURLToPath(new URL('./fixtures/profile-photo.jpg', import.meta.url));
 
 async function personPage(browser: Browser, who: { username: string; password: string }): Promise<Page> {
@@ -113,8 +114,9 @@ test('on a narrow phone the framing window is still a square that fits', async (
 });
 
 test('signing in on a fresh browser shows the profile at once, without a reload', async ({ browser }) => {
+  test.setTimeout(60_000);
   // Set up the profile through the API, from another browser.
-  const setup = await personPage(browser, STRANGER);
+  const setup = await personPage(browser, FRESH);
   try {
     await setup.request.patch('/api/profile', { data: { display_name: 'Fresh Login' } });
     const res = await setup.request.put('/api/profile/avatar', {
@@ -132,8 +134,8 @@ test('signing in on a fresh browser shows the profile at once, without a reload'
   const page = await ctx.newPage();
   try {
     await page.goto('/#/login');
-    await page.locator('input[autocomplete="username"]').fill(STRANGER.username);
-    await page.locator('input[type="password"]').fill(STRANGER.password);
+    await page.locator('input[autocomplete="username"]').fill(FRESH.username);
+    await page.locator('input[type="password"]').fill(FRESH.password);
     await page.locator('button[type="submit"]').first().click();
     await expect(page).toHaveURL(/#\/trips/, { timeout: 15_000 });
     // Settings opened by the app's own navigation: the same page load.

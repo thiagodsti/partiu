@@ -35,6 +35,8 @@ export const ACCOUNTS = {
   profileOwner: { username: 'e2e_profile_owner', password: 'E2eProfileOwner1!' },
   profilePartner: { username: 'e2e_profile_partner', password: 'E2eProfilePartner1!' },
   profileStranger: { username: 'e2e_profile_stranger', password: 'E2eProfileStranger1!' },
+  profileFresh: { username: 'e2e_profile_fresh', password: 'E2eProfileFresh1!' },
+  profileTheme: { username: 'e2e_profile_theme', password: 'E2eProfileTheme1!' },
   cancelUser: { username: 'e2e_cancel_user', password: 'E2eCancelUser1!' },
   docGuest: { username: 'e2e_doc_guest', password: 'E2eDocGuest1!' },
   docOwner: { username: 'e2e_doc_owner', password: 'E2eDocOwner1!' },
