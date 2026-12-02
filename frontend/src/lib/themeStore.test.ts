@@ -53,4 +53,15 @@ describe('theme on the account', () => {
     expect(get(theme)).toBe('light');
     expect(mockUpdateMe).toHaveBeenCalledWith({ theme: 'light' });
   });
+
+  it('a failed save goes back to the previous theme and says so', async () => {
+    mockUpdateMe.mockRejectedValueOnce(new Error('offline'));
+    localStorage.setItem('theme', 'light');
+    const { setTheme, theme } = await load();
+    const saving = setTheme('dark');
+    expect(get(theme)).toBe('dark');
+    await expect(saving).rejects.toThrow('offline');
+    expect(get(theme)).toBe('light');
+    expect(localStorage.getItem('theme')).toBe('light');
+  });
 });

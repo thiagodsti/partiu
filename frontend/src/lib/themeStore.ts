@@ -1,4 +1,4 @@
-import { writable } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import { authApi } from '../api/client';
 
 /**
@@ -52,10 +52,20 @@ export const theme = writable<Theme>(getCachedTheme());
 
 theme.subscribe(apply);
 
-/** Set the theme here and save it on the account. */
-export function setTheme(value: Theme) {
+/**
+ * Set the theme here and save it on the account. It paints at once; if the
+ * save fails it goes back to the previous theme and rejects, so the page can
+ * say so — otherwise the next sign-in would quietly undo it.
+ */
+export async function setTheme(value: Theme): Promise<void> {
+  const previous = get(theme);
   theme.set(value);
-  authApi.updateMe({ theme: value }).catch(() => {});
+  try {
+    await authApi.updateMe({ theme: value });
+  } catch (err) {
+    theme.set(previous);
+    throw err;
+  }
 }
 
 /**

@@ -1,4 +1,4 @@
-import { writable } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import { authApi } from '../api/client';
 
 /**
@@ -68,8 +68,18 @@ export function applyUserAccent(value: string | null | undefined) {
   accent.set(normalize(value));
 }
 
-/** Set the accent locally and persist it to the user's account. */
-export function setAccent(value: Accent) {
+/**
+ * Set the accent locally and persist it to the user's account. It paints at
+ * once; if the save fails it goes back to the previous colour and rejects, so
+ * the page can say so — otherwise the next sign-in would quietly undo it.
+ */
+export async function setAccent(value: Accent): Promise<void> {
+  const previous = get(accent);
   accent.set(value);
-  authApi.updateMe({ accent: value }).catch(() => {});
+  try {
+    await authApi.updateMe({ accent: value });
+  } catch (err) {
+    accent.set(previous);
+    throw err;
+  }
 }
