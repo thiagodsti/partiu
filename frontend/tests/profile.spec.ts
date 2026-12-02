@@ -111,3 +111,37 @@ test('on a narrow phone the framing window is still a square that fits', async (
     await ctx.close();
   }
 });
+
+test('signing in on a fresh browser shows the profile at once, without a reload', async ({ browser }) => {
+  // Set up the profile through the API, from another browser.
+  const setup = await personPage(browser, STRANGER);
+  try {
+    await setup.request.patch('/api/profile', { data: { display_name: 'Fresh Login' } });
+    const res = await setup.request.put('/api/profile/avatar', {
+      multipart: {
+        file: { name: 'me.jpg', mimeType: 'image/jpeg', buffer: (await import('node:fs')).readFileSync(PHOTO) },
+      },
+    });
+    expect(res.ok()).toBeTruthy();
+  } finally {
+    await setup.context().close();
+  }
+
+  // A private window: nothing cached, signing in through the form.
+  const ctx = await browser.newContext({ serviceWorkers: 'block' });
+  const page = await ctx.newPage();
+  try {
+    await page.goto('/#/login');
+    await page.locator('input[autocomplete="username"]').fill(STRANGER.username);
+    await page.locator('input[type="password"]').fill(STRANGER.password);
+    await page.locator('button[type="submit"]').first().click();
+    await expect(page).toHaveURL(/#\/trips/, { timeout: 15_000 });
+    // Settings opened by the app's own navigation: the same page load.
+    await page.evaluate(() => (location.hash = '#/settings'));
+    const profile = page.getByTestId('profile');
+    await expect(profile.getByTestId('avatar').locator('img')).toBeVisible({ timeout: 10_000 });
+    await expect(profile.locator('#profile-name')).toHaveValue('Fresh Login');
+  } finally {
+    await ctx.close();
+  }
+});
