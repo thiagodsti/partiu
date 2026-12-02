@@ -170,3 +170,28 @@ class TestCropOverHttp:
             data={"crop_x": "-5", "crop_y": "0", "crop_size": "100"},
         )
         assert r.status_code == 422
+
+
+class TestProfileNameInExpenses:
+    def test_expenses_budgets_and_the_trip_list_show_the_profile_name(self, api_app):
+        thiago, tid = _login(api_app, "exp_thiago")
+        barbara, bid = _login(api_app, "exp_barbara")
+        thiago.patch("/api/profile", json={"display_name": "Thiago S."})
+        barbara.patch("/api/profile", json={"display_name": "Bárbara"})
+        trip_id = thiago.post("/api/trips", json={"name": "Chile"}).json()["id"]
+        _share(trip_id, tid, bid)
+
+        created = barbara.post(
+            f"/api/trips/{trip_id}/expenses",
+            json={"description": "Taxi", "amount": 30, "currency": "EUR"},
+        )
+        assert created.status_code in (200, 201), created.text
+        expense = barbara.get(f"/api/trips/{trip_id}/expenses").json()[0]
+        assert expense["created_by_username"] == "Bárbara"
+
+        balances = thiago.get(f"/api/trips/{trip_id}/expenses/balances").json()["balances"]
+        names = {b["name"] for entries in balances.values() for b in entries}
+        assert "Bárbara" in names and "Thiago S." in names
+
+        shared = [t for t in barbara.get("/api/trips").json()["trips"] if t["id"] == trip_id][0]
+        assert shared["owner_username"] == "Thiago S."

@@ -73,7 +73,12 @@ except OSError as e:
     sys.exit(f"run_e2e: port {sys.argv[1]} is in use ({e}); stop whatever holds it first.")
 s.listen(128)
 os.set_inheritable(s.fileno(), True)
-os.execvp("uv", ["uv", "run", "uvicorn", "backend.main:app", "--fd", str(s.fileno()), "--timeout-graceful-shutdown", "3"])
+# --timeout-keep-alive: uvicorn drops an idle connection after 5s by default,
+# and a spec's request context that sat idle that long could reuse the
+# connection just as the server closed it — read ECONNRESET, about one full
+# run in three under load (tests/today.spec.ts's cleanup DELETE). Longer
+# than any idle stretch in a spec.
+os.execvp("uv", ["uv", "run", "uvicorn", "backend.main:app", "--fd", str(s.fileno()), "--timeout-graceful-shutdown", "3", "--timeout-keep-alive", "75"])
 PY
 SERVER_PID=$!
 

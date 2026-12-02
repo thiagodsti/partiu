@@ -39,9 +39,13 @@
 
   const nameChanged = $derived(name.trim() !== (me?.display_name ?? ''));
 
-  function apply(profile: Profile) {
+  /** Only the field the answer is about: the name save and the photo upload
+   * each answer with the whole profile, and when both are on their way the
+   * later answer's stale half would undo the other (a name answer arriving
+   * after the photo one took the new photo off the page). */
+  function apply(field: keyof Profile, profile: Profile) {
     const user = get(currentUser);
-    if (user) currentUser.set({ ...user, ...profile });
+    if (user) currentUser.set({ ...user, [field]: profile[field] });
   }
 
   async function saveName(event: SubmitEvent) {
@@ -51,7 +55,7 @@
     const sent = name;
     try {
       const profile = await profileApi.update({ display_name: name.trim() || null });
-      apply(profile);
+      apply('display_name', profile);
       // Shown as stored (trimmed) — unless it was edited again meanwhile.
       if (name === sent) name = profile.display_name ?? '';
       savedName = true;
@@ -82,7 +86,7 @@
     uploading = true;
     cropError = null;
     try {
-      apply(await profileApi.uploadAvatar(picked, crop));
+      apply('avatar_version', await profileApi.uploadAvatar(picked, crop));
       closeCropper();
     } catch (err) {
       // Shown in the window, which stays open with the photo framed for a retry.
@@ -96,7 +100,7 @@
     uploading = true;
     error = null;
     try {
-      apply(await profileApi.deleteAvatar());
+      apply('avatar_version', await profileApi.deleteAvatar());
     } catch (err) {
       error = (err as Error).message;
     } finally {

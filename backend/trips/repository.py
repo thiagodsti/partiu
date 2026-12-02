@@ -168,9 +168,12 @@ class TripRepository:
         placeholders = ",".join("?" * len(user_ids))
         with db_conn() as conn:
             rows = conn.execute(
-                f"SELECT id, username FROM users WHERE id IN ({placeholders})", user_ids
+                f"SELECT id, COALESCE(display_name, username) AS name"
+                f" FROM users WHERE id IN ({placeholders})",
+                user_ids,
             ).fetchall()
-        return {r["id"]: r["username"] for r in rows}
+        # The name others see (migration 0048), else the username.
+        return {r["id"]: r["name"] for r in rows}
 
     def get_expenses_totals(self, trip_ids: list[str]) -> dict[str, dict[str, float]]:
         if not trip_ids:
