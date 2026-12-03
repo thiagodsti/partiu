@@ -5,6 +5,7 @@
   import { refreshInvitationCount } from '../lib/invitationStore';
   import { t, applyUserLocale } from '../lib/i18n';
   import { applyUserAccent } from '../lib/accentStore';
+  import { applyUserTheme } from '../lib/themeStore';
   import { purgeApiCache } from '../lib/apiCache';
   import type { PublicConfig, User } from '../api/types';
 
@@ -86,6 +87,7 @@
         // not remount the app, so without this the next person on a shared
         // browser keeps the previous one's colour until a reload.
         applyUserAccent(user.accent);
+        applyUserTheme(user.theme);
         // Whoever used this install last must not leak into this session.
         await purgeApiCache();
         refreshInvitationCount();
@@ -120,6 +122,7 @@
       currentUser.set(user);
       applyUserLocale(user.locale);
       applyUserAccent(user.accent);
+      applyUserTheme(user.theme);
       // The 2FA path signs in just as completely as the password-only one, so
       // it has to drop the previous account's cache too.
       await purgeApiCache();

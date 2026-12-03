@@ -14,7 +14,7 @@
   import ProfilePanel from "../components/ProfilePanel.svelte";
   import AiSuggestionsSettings from "../components/AiSuggestionsSettings.svelte";
   import { currentUser } from "../lib/authStore";
-  import { theme } from "../lib/themeStore";
+  import { theme, setTheme } from "../lib/themeStore";
   import { accent, setAccent, ACCENTS, DEFAULT_ACCENT } from "../lib/accentStore";
   import { t, locale, setLocale, LOCALES } from "../lib/i18n";
 
@@ -28,6 +28,11 @@
 
   let loading = $state(true);
   let error = $state<string | null>(null);
+
+  /** Theme and accent paint at once and roll back when the account save fails. */
+  function appearanceSaveFailed() {
+    toasts.show($t("settings.appearance_save_error"), "error");
+  }
   let currentSettings = $state<Settings | null>(null);
   let syncStatus = $state<SyncStatus | null>(null);
   let airportCount = $state(0);
@@ -1561,7 +1566,7 @@
           <button
             class="theme-btn"
             class:active={$theme === value}
-            onclick={() => theme.set(value as "system" | "light" | "dark")}
+            onclick={() => setTheme(value as "system" | "light" | "dark").catch(appearanceSaveFailed)}
             >{label}</button
           >
         {/each}
@@ -1578,7 +1583,7 @@
               title={$t(a.label)}
               aria-label={$t(a.label)}
               aria-pressed={$accent === a.value}
-              onclick={() => setAccent(a.value)}
+              onclick={() => setAccent(a.value).catch(appearanceSaveFailed)}
             ></button>
           {/each}
         </div>

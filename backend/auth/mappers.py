@@ -17,6 +17,7 @@ def row_to_user_summary(row: sqlite3.Row) -> UserSummary:
         accent=row["accent"] or "sky",
         display_name=row["display_name"] if "display_name" in row.keys() else None,
         avatar_version=row["avatar_version"] if "avatar_version" in row.keys() else None,
+        theme=row["theme"] if "theme" in row.keys() else None,
     )
 
 
@@ -31,6 +32,7 @@ def user_summary_to_dto(user: UserSummary) -> UserResponseDTO:
         accent=user.accent,
         display_name=user.display_name,
         avatar_version=user.avatar_version,
+        theme=user.theme,
     )
 
 
@@ -47,6 +49,7 @@ def user_summary_to_me_dto(
         accent=user.accent,
         display_name=user.display_name,
         avatar_version=user.avatar_version,
+        theme=user.theme,
         announcement=announcement,
         carto_api_key=carto_api_key,
         demo=demo,

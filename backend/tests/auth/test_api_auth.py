@@ -714,3 +714,28 @@ class TestUpdateMe:
         r = auth_client.get("/api/auth/me")
         assert r.json()["locale"] == "pt-BR"
         assert r.json()["accent"] == "graphite"
+
+    def test_theme_starts_unchosen(self, auth_client):
+        # None: never chosen — the page keeps its own and sends it up once.
+        assert auth_client.get("/api/auth/me").json()["theme"] is None
+
+    def test_theme_follows_the_user_to_another_browser(self, auth_client, api_app):
+        for theme in ("dark", "light", "system"):
+            assert auth_client.patch("/api/auth/me", json={"theme": theme}).status_code == 200
+            assert auth_client.get("/api/auth/me").json()["theme"] == theme
+        auth_client.patch("/api/auth/me", json={"theme": "dark"})
+
+        from fastapi.testclient import TestClient
+
+        with TestClient(api_app, base_url="https://testserver") as c:
+            r = c.post("/api/auth/login", json={"username": "admin", "password": "password123"})
+            assert r.json()["theme"] == "dark"
+
+    def test_update_theme_invalid(self, auth_client):
+        assert auth_client.patch("/api/auth/me", json={"theme": "sepia"}).status_code == 422
+
+    def test_theme_accent_and_locale_are_independent(self, auth_client):
+        auth_client.patch("/api/auth/me", json={"locale": "pt-BR", "accent": "dusk"})
+        auth_client.patch("/api/auth/me", json={"theme": "light"})
+        me = auth_client.get("/api/auth/me").json()
+        assert (me["locale"], me["accent"], me["theme"]) == ("pt-BR", "dusk", "light")

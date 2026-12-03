@@ -400,6 +400,7 @@
   "settings.2fa_loading": "Carregando…",
   "settings.2fa_enabled_badge": "ativada",
   "settings.appearance": "Aparência",
+  "settings.appearance_save_error": "Não foi possível salvar na sua conta. Tente de novo.",
   "settings.theme_system": "Sistema",
   "settings.theme_light": "Claro",
   "settings.theme_dark": "Escuro",

@@ -14,6 +14,7 @@
   import { refreshInvitationCount } from './lib/invitationStore';
   import { applyUserLocale } from './lib/i18n';
   import { applyUserAccent } from './lib/accentStore';
+  import { applyUserTheme } from './lib/themeStore';
   import ToastContainer from './components/ToastContainer.svelte';
   import AnnouncementBanner from './components/AnnouncementBanner.svelte';
   import OfflineBanner from './components/OfflineBanner.svelte';
@@ -86,6 +87,7 @@
         currentUser.set(user);
         applyUserLocale(user.locale);
         applyUserAccent(user.accent);
+        applyUserTheme(user.theme);
         authLoading.set(false);
         refreshInvitationCount();
         // Clear the app badge on load, now that we know someone is signed in

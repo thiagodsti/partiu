@@ -118,7 +118,7 @@ class TestUpdateLocaleAndPassword:
 
         repo = AuthRepository()
         user_id = _seed_user(test_db)
-        repo.update_locale(user_id, "pt-BR")
+        repo.update_preferences(user_id, locale="pt-BR")
 
         summary = repo.get_user_summary(user_id)
         assert summary is not None
@@ -129,11 +129,24 @@ class TestUpdateLocaleAndPassword:
 
         repo = AuthRepository()
         user_id = _seed_user(test_db)
-        repo.update_accent(user_id, "ocean")
+        repo.update_preferences(user_id, accent="ocean")
 
         summary = repo.get_user_summary(user_id)
         assert summary is not None
         assert summary.accent == "ocean"
+
+    def test_several_preferences_in_one_write_and_absent_ones_untouched(self, test_db):
+        from backend.auth.repository import AuthRepository
+
+        repo = AuthRepository()
+        user_id = _seed_user(test_db)
+        repo.update_preferences(user_id, locale="pt-BR", theme="dark")
+        repo.update_preferences(user_id, accent="ocean")
+        repo.update_preferences(user_id)
+
+        summary = repo.get_user_summary(user_id)
+        assert summary is not None
+        assert (summary.locale, summary.accent, summary.theme) == ("pt-BR", "ocean", "dark")
 
     def test_accent_defaults_to_sky_for_a_row_that_never_set_one(self, test_db):
         """Migration 0026 backfills every existing user with 'sky' rather than
@@ -155,7 +168,7 @@ class TestUpdateLocaleAndPassword:
 
         repo = AuthRepository()
         user_id = _seed_user(test_db, username="alice")
-        repo.update_accent(user_id, "dusk")
+        repo.update_preferences(user_id, accent="dusk")
 
         user = repo.find_user_by_username("alice")
         assert user is not None

@@ -38,6 +38,8 @@ class UserSummary:
     accent: str = "sky"
     display_name: str | None = None
     avatar_version: str | None = None
+    # 'system' | 'light' | 'dark', or None when never chosen (migration 0049).
+    theme: str | None = None
 
 
 @dataclass

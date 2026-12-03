@@ -55,7 +55,7 @@ describe('accentStore', () => {
   describe('setAccent', () => {
     it('persists the choice to the user account, not just the browser', async () => {
       const { setAccent } = await load();
-      setAccent('dusk');
+      await setAccent('dusk');
       expect(updateMe).toHaveBeenCalledWith({ accent: 'dusk' });
     });
 
@@ -67,12 +67,16 @@ describe('accentStore', () => {
       expect(document.documentElement.getAttribute('data-accent')).toBe('orchid');
     });
 
-    it('keeps the chosen colour when the save fails', async () => {
+    // Keeping it would only last until the next sign-in, which reads the
+    // account — so go back and let the page say the save failed.
+    it('goes back to the previous colour and rejects when the save fails', async () => {
       updateMe.mockRejectedValueOnce(new Error('offline'));
+      localStorage.setItem('accent', 'dusk');
       const { setAccent, accent } = await load();
-      setAccent('ocean');
-      await Promise.resolve();
+      const saving = setAccent('ocean');
       expect(get(accent)).toBe('ocean');
+      await expect(saving).rejects.toThrow('offline');
+      expect(get(accent)).toBe('dusk');
     });
   });
 

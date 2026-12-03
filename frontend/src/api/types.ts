@@ -15,6 +15,8 @@ export interface User {
    * version for `avatarUrl` (null: no photo). */
   display_name?: string | null;
   avatar_version?: string | null;
+  /** Light/dark on the account (null: never chosen; see lib/themeStore). */
+  theme?: 'system' | 'light' | 'dark' | null;
   announcement?: string;
   /** CARTO basemap key, supplied by the server at runtime (see MeResponseDTO). */
   carto_api_key?: string;

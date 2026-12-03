@@ -1,5 +1,6 @@
 import { writable } from 'svelte/store';
 import { authApi } from '../api/client';
+import { accountChoice } from './accountChoice';
 
 /**
  * The interface wears one hue, and the reader picks it.
@@ -11,9 +12,8 @@ import { authApi } from '../api/client';
  * known value, purely so the page can paint the right colour on load instead
  * of flashing the default blue for the length of the auth round-trip.
  *
- * The light/dark theme deliberately stays local-only (see themeStore): wanting
- * dark on a phone at night and light on a desktop is a real preference, and it
- * is about the device's surroundings rather than about the person.
+ * The light/dark theme is on the account too (see themeStore); its 'system'
+ * value is what leaves it to each device.
  */
 export type Accent = 'sky' | 'ocean' | 'dusk' | 'orchid' | 'graphite';
 
@@ -66,11 +66,18 @@ accent.subscribe(apply);
  * the cached one to whoever was here before.
  */
 export function applyUserAccent(value: string | null | undefined) {
-  accent.set(normalize(value));
+  const adopted = normalize(value);
+  accent.set(adopted);
+  choice.adopt(adopted);
 }
 
-/** Set the accent locally and persist it to the user's account. */
-export function setAccent(value: Accent) {
-  accent.set(value);
-  authApi.updateMe({ accent: value }).catch(() => {});
+const choice = accountChoice(accent, (value) => authApi.updateMe({ accent: value }));
+
+/**
+ * Set the accent locally and persist it to the user's account. It paints at
+ * once; a failed save rolls back and rejects so the page can say so
+ * (`accountChoice`).
+ */
+export function setAccent(value: Accent): Promise<void> {
+  return choice.choose(value);
 }

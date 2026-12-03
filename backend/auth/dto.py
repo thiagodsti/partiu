@@ -36,6 +36,7 @@ class TwoFADisableRequestDTO(BaseModel):
 class UpdateMeRequestDTO(BaseModel):
     locale: str | None = None
     accent: str | None = None
+    theme: str | None = None
 
 
 class UserResponseDTO(BaseModel):
@@ -53,6 +54,9 @@ class UserResponseDTO(BaseModel):
     # version for /api/users/{id}/avatar?v=… (null: no photo).
     display_name: str | None = None
     avatar_version: str | None = None
+    # Light/dark, on the account like the language (migration 0049): 'system'
+    # follows the device. Null: never chosen — the page keeps its own.
+    theme: str | None = None
 
 
 class MeResponseDTO(UserResponseDTO):

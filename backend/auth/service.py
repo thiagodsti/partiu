@@ -24,6 +24,8 @@ VALID_LOCALES = {"en", "pt-BR"}
 # and leaves the page on whatever the cascade fell back to, so it is rejected
 # here rather than stored and puzzled over later.
 VALID_ACCENTS = {"sky", "ocean", "dusk", "orchid", "graphite"}
+# Must match frontend/src/lib/themeStore.ts's THEMES.
+VALID_THEMES = {"system", "light", "dark"}
 
 
 class AuthService:
@@ -164,15 +166,20 @@ class AuthService:
             raise AuthError("User not found", 401)
         return user
 
-    def update_me(self, user_id: int, locale: str | None, accent: str | None = None) -> None:
+    def update_me(
+        self,
+        user_id: int,
+        locale: str | None,
+        accent: str | None = None,
+        theme: str | None = None,
+    ) -> None:
         if locale is not None and locale not in VALID_LOCALES:
             raise AuthError(f"Invalid locale. Valid values: {sorted(VALID_LOCALES)}", 422)
         if accent is not None and accent not in VALID_ACCENTS:
             raise AuthError(f"Invalid accent. Valid values: {sorted(VALID_ACCENTS)}", 422)
-        if locale is not None:
-            self._repository.update_locale(user_id, locale)
-        if accent is not None:
-            self._repository.update_accent(user_id, accent)
+        if theme is not None and theme not in VALID_THEMES:
+            raise AuthError(f"Invalid theme. Valid values: {sorted(VALID_THEMES)}", 422)
+        self._repository.update_preferences(user_id, locale=locale, accent=accent, theme=theme)
 
     # -- Change password -------------------------------------------------------
 
