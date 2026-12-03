@@ -249,9 +249,9 @@ To get bookings from other mailboxes (a partner's, a work account) into Partiu, 
 1. Set up an email routing service for your domain — [Cloudflare Email Routing](https://developers.cloudflare.com/email-routing/) is free if your DNS is on Cloudflare — and route an address such as `trips@yourdomain.com` to the Gmail account Partiu syncs
 2. Forward any booking email to that address
 
-A forward (subject starting with `Fwd:` or `Fw:`) is always picked up by the next sync, and the readers take the original sender and subject from inside it. Two things to know:
+A forward (subject starting with `Fwd:` or `Fw:`) is always picked up by the next sync. Forward **inline** (the usual "Forward" button): the readers take the original sender and subject from the forwarded text in the body, but not from a message attached as a file ("Forward as attachment"). Two more things to know:
 
-- Gmail may keep a message you forward from that **same** Gmail account out of the Inbox (it stays in Sent), and Partiu reads the Inbox — but mail already in that account is synced anyway, so there is nothing to forward
+- Gmail may keep a message you forward from that **same** Gmail account out of the Inbox (it stays in Sent), and Partiu reads the Inbox. Mail already in that account is usually synced anyway — unless its subject and sender look like nothing Partiu knows; for such a booking, upload it as an `.eml` file from the trips list, or forward it from another mailbox
 - Outlook in some languages prefixes forwards differently (`ENC:` in Portuguese); such a forward is still read when its subject looks like a booking (a flight number, "booking confirmation", "e-ticket"…)
 
 ### Inbound SMTP server (advanced, off by default)
