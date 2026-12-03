@@ -231,6 +231,48 @@ class TestSignInCarriesTheServerConfig:
             assert data["demo"] is True
             assert data["username"] == "admin"
 
+    @staticmethod
+    def _profile(client) -> str:
+        import io
+
+        from PIL import Image
+
+        client.patch("/api/profile", json={"display_name": "Thiago"})
+        out = io.BytesIO()
+        Image.new("RGB", (64, 64), (10, 120, 200)).save(out, "JPEG")
+        r = client.put(
+            "/api/profile/avatar", files={"file": ("me.jpg", out.getvalue(), "image/jpeg")}
+        )
+        return r.json()["avatar_version"]
+
+    def test_login_answers_exactly_what_me_answers(self, auth_client, api_app):
+        """The rule, not a field list: a field added to /me later and left out
+        of login is caught here (the profile's name and photo were, at first,
+        so a fresh browser showed neither until a reload)."""
+        from fastapi.testclient import TestClient
+
+        version = self._profile(auth_client)
+        with TestClient(api_app, base_url="https://testserver") as c:
+            data = c.post(
+                "/api/auth/login", json={"username": "admin", "password": "password123"}
+            ).json()
+            assert data == c.get("/api/auth/me").json()
+        assert data["display_name"] == "Thiago"
+        assert data["avatar_version"] == version
+
+    def test_2fa_verify_answers_exactly_what_me_answers(self, auth_client, api_app):
+        import pyotp
+        from fastapi.testclient import TestClient
+
+        version = self._profile(auth_client)
+        secret = auth_client.get("/api/auth/2fa/setup").json()["secret"]
+        auth_client.post("/api/auth/2fa/enable", json={"code": pyotp.TOTP(secret).now()})
+        with TestClient(api_app, base_url="https://testserver") as c:
+            c.post("/api/auth/login", json={"username": "admin", "password": "password123"})
+            data = c.post("/api/auth/2fa/verify", json={"code": pyotp.TOTP(secret).now()}).json()
+            assert data == c.get("/api/auth/me").json()
+        assert data["avatar_version"] == version
+
 
 # ---------------------------------------------------------------------------
 # /api/auth/public-config

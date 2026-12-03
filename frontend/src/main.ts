@@ -4,7 +4,7 @@ import './lib/themeStore'; // apply saved theme before first render
 // who chose a non-default accent would otherwise see the default one on every
 // page until they happened to open Settings again.
 import './lib/accentStore';
-import './lib/i18n';
+import { locale, waitLocale } from './lib/i18n';
 import App from './App.svelte';
 import { mount } from 'svelte';
 
@@ -46,7 +46,15 @@ if ('serviceWorker' in navigator) {
   });
 }
 
-document.getElementById('initial-loader')?.remove();
-const app = mount(App, { target: document.getElementById('app')! });
-
-export default app;
+// The first language must be loaded before anything renders: its strings
+// come in a chunk of their own, and a page that formats a message before it
+// arrives throws ("Cannot format a message without first setting the initial
+// locale"), so a first visit on a slow connection opened on "This page didn't
+// load." instead of the sign-in form. index.html's loader stays up meanwhile.
+// English is bundled (lib/i18n), so a failed load falls back to it.
+waitLocale()
+  .catch(() => locale.set('en'))
+  .finally(() => {
+    document.getElementById('initial-loader')?.remove();
+    mount(App, { target: document.getElementById('app')! });
+  });

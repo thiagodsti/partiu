@@ -1,4 +1,5 @@
-import { init, register, locale, _ } from 'svelte-i18n';
+import { addMessages, init, register, locale, waitLocale, _ } from 'svelte-i18n';
+import en from '../locales/en.json';
 import { authApi } from '../api/client';
 
 const STORAGE_KEY = 'locale';
@@ -13,7 +14,10 @@ export function getStoredLocale(): string {
   return 'en';
 }
 
-register('en', () => import('../locales/en.json'));
+// English is in the main bundle, not a chunk of its own: it is the fallback,
+// and a page that formats a message with no dictionary loaded throws. With it
+// here there is always one, even when a chunk fails on a bad connection.
+addMessages('en', en);
 register('pt-BR', () => import('../locales/pt-BR.json'));
 
 init({
@@ -21,7 +25,7 @@ init({
   initialLocale: getStoredLocale(),
 });
 
-export { locale, _ as t };
+export { locale, waitLocale, _ as t };
 
 export const LOCALES: { value: string; label: string }[] = [
   { value: 'en', label: 'English' },

@@ -48,7 +48,10 @@ class TwoFAService:
 
         audit("login_2fa", user_id=user_id, username=user.username, ip=ip)
         session_token = create_session_cookie(user.id)
-        summary = UserSummary(
+        # The same full summary /api/auth/me answers (profile included):
+        # signing in does not reload the app, so whatever this leaves out is
+        # missing until the next full page load.
+        summary = self._repository.get_user_summary(user.id) or UserSummary(
             id=user.id,
             username=user.username,
             is_admin=user.is_admin,

@@ -14,6 +14,7 @@ test.use({ serviceWorkers: 'block' });
 const OWNER = ACCOUNTS.profileOwner;
 const PARTNER = ACCOUNTS.profilePartner;
 const STRANGER = ACCOUNTS.profileStranger;
+const FRESH = ACCOUNTS.profileFresh;
 const PHOTO = fileURLToPath(new URL('./fixtures/profile-photo.jpg', import.meta.url));
 
 async function personPage(browser: Browser, who: { username: string; password: string }): Promise<Page> {
@@ -107,6 +108,41 @@ test('on a narrow phone the framing window is still a square that fits', async (
     expect(view.x).toBeGreaterThanOrEqual(0);
     expect(view.x + view.width).toBeLessThanOrEqual(320);
     await cropper.getByRole('button').first().click();
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('signing in on a fresh browser shows the profile at once, without a reload', async ({ browser }) => {
+  test.setTimeout(60_000);
+  // Set up the profile through the API, from another browser.
+  const setup = await personPage(browser, FRESH);
+  try {
+    await setup.request.patch('/api/profile', { data: { display_name: 'Fresh Login' } });
+    const res = await setup.request.put('/api/profile/avatar', {
+      multipart: {
+        file: { name: 'me.jpg', mimeType: 'image/jpeg', buffer: (await import('node:fs')).readFileSync(PHOTO) },
+      },
+    });
+    expect(res.ok()).toBeTruthy();
+  } finally {
+    await setup.context().close();
+  }
+
+  // A private window: nothing cached, signing in through the form.
+  const ctx = await browser.newContext({ serviceWorkers: 'block' });
+  const page = await ctx.newPage();
+  try {
+    await page.goto('/#/login');
+    await page.locator('input[autocomplete="username"]').fill(FRESH.username);
+    await page.locator('input[type="password"]').fill(FRESH.password);
+    await page.locator('button[type="submit"]').first().click();
+    await expect(page).toHaveURL(/#\/trips/, { timeout: 15_000 });
+    // Settings opened by the app's own navigation: the same page load.
+    await page.evaluate(() => (location.hash = '#/settings'));
+    const profile = page.getByTestId('profile');
+    await expect(profile.getByTestId('avatar').locator('img')).toBeVisible({ timeout: 10_000 });
+    await expect(profile.locator('#profile-name')).toHaveValue('Fresh Login');
   } finally {
     await ctx.close();
   }
