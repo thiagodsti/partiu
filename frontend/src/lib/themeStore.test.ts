@@ -45,9 +45,16 @@ describe('theme on the account', () => {
   // The migration rides the same queue, so a click right after it goes out second.
   it('a click right after that migration is saved after it, and wins', async () => {
     localStorage.setItem('theme', 'dark');
+    let finishMigration!: () => void;
+    mockUpdateMe.mockReturnValueOnce(new Promise<void>((r) => (finishMigration = r)));
     const { applyUserTheme, setTheme, theme } = await load();
     applyUserTheme(null);
-    await setTheme('light');
+    const choosing = setTheme('light');
+    await new Promise((r) => setTimeout(r, 0));
+    // The click waits behind the migration instead of racing it.
+    expect(mockUpdateMe.mock.calls.map((c) => c[0])).toEqual([{ theme: 'dark' }]);
+    finishMigration();
+    await choosing;
     expect(mockUpdateMe.mock.calls.map((c) => c[0])).toEqual([{ theme: 'dark' }, { theme: 'light' }]);
     expect(get(theme)).toBe('light');
   });
