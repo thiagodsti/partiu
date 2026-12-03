@@ -68,7 +68,7 @@ accent.subscribe(apply);
 export function applyUserAccent(value: string | null | undefined) {
   const adopted = normalize(value);
   accent.set(adopted);
-  choice.confirm(adopted);
+  choice.adopt(adopted);
 }
 
 const choice = accountChoice(accent, (value) => authApi.updateMe({ accent: value }));

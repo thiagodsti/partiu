@@ -38,7 +38,18 @@ describe('theme on the account', () => {
     const { applyUserTheme, theme } = await load();
     applyUserTheme(null);
     expect(get(theme)).toBe('dark');
+    await new Promise((r) => setTimeout(r, 0));
     expect(mockUpdateMe).toHaveBeenCalledWith({ theme: 'dark' });
+  });
+
+  // The migration rides the same queue, so a click right after it goes out second.
+  it('a click right after that migration is saved after it, and wins', async () => {
+    localStorage.setItem('theme', 'dark');
+    const { applyUserTheme, setTheme, theme } = await load();
+    applyUserTheme(null);
+    await setTheme('light');
+    expect(mockUpdateMe.mock.calls.map((c) => c[0])).toEqual([{ theme: 'dark' }, { theme: 'light' }]);
+    expect(get(theme)).toBe('light');
   });
 
   it('nothing chosen anywhere sends nothing', async () => {

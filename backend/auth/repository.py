@@ -101,17 +101,30 @@ class AuthRepository:
             totp_enabled=bool(row["totp_enabled"]),
         )
 
-    def update_locale(self, user_id: int, locale: str) -> None:
-        with db_write() as conn:
-            conn.execute("UPDATE users SET locale = ? WHERE id = ?", (locale, user_id))
+    def update_preferences(
+        self,
+        user_id: int,
+        *,
+        locale: str | None = None,
+        accent: str | None = None,
+        theme: str | None = None,
+    ) -> None:
+        """Write the display preferences given, in one statement.
 
-    def update_theme(self, user_id: int, theme: str) -> None:
+        One UPDATE, so a PATCH naming several of them changes all or none —
+        three separate writes committed the first before the second could fail.
+        """
+        fields = {"locale": locale, "accent": accent, "theme": theme}
+        given = {column: value for column, value in fields.items() if value is not None}
+        if not given:
+            return
+        # Column names come from the fixed dict above, never from the caller.
+        assignments = ", ".join(f"{column} = ?" for column in given)
         with db_write() as conn:
-            conn.execute("UPDATE users SET theme = ? WHERE id = ?", (theme, user_id))
-
-    def update_accent(self, user_id: int, accent: str) -> None:
-        with db_write() as conn:
-            conn.execute("UPDATE users SET accent = ? WHERE id = ?", (accent, user_id))
+            conn.execute(
+                f"UPDATE users SET {assignments} WHERE id = ?",  # noqa: S608
+                (*given.values(), user_id),
+            )
 
     def update_password_hash(self, user_id: int, password_hash: str) -> None:
         with db_write() as conn:

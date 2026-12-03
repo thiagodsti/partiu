@@ -179,12 +179,7 @@ class AuthService:
             raise AuthError(f"Invalid accent. Valid values: {sorted(VALID_ACCENTS)}", 422)
         if theme is not None and theme not in VALID_THEMES:
             raise AuthError(f"Invalid theme. Valid values: {sorted(VALID_THEMES)}", 422)
-        if locale is not None:
-            self._repository.update_locale(user_id, locale)
-        if accent is not None:
-            self._repository.update_accent(user_id, accent)
-        if theme is not None:
-            self._repository.update_theme(user_id, theme)
+        self._repository.update_preferences(user_id, locale=locale, accent=accent, theme=theme)
 
     # -- Change password -------------------------------------------------------
 

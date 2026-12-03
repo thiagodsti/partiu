@@ -104,11 +104,29 @@ describe('accountChoice', () => {
     const { save, calls } = controlledSave();
     const choice = accountChoice(store, save);
     store.set('server');
-    choice.confirm('server');
+    choice.adopt('server');
     const saving = choice.choose('b');
     await flush();
     calls[0].fail(new Error('offline'));
     await expect(saving).rejects.toThrow();
     expect(get(store)).toBe('server');
+  });
+
+  // A shared browser: A's queued save must not go out with B's session.
+  it("adopting a new account's value drops what was still queued", async () => {
+    const store = writable('a');
+    const { save, calls } = controlledSave();
+    const choice = accountChoice(store, save);
+    const inFlight = choice.choose('b');
+    const queued = choice.choose('c');
+    await flush();
+    store.set('server-b');
+    choice.adopt('server-b');
+    calls[0].fail(new Error('signed out'));
+    await inFlight;
+    await queued;
+    await flush();
+    expect(calls.map((c) => c.value)).toEqual(['b']);
+    expect(get(store)).toBe('server-b');
   });
 });

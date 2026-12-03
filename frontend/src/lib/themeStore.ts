@@ -74,9 +74,11 @@ export function applyUserTheme(value: string | null | undefined) {
   const chosen = normalize(value);
   if (chosen) {
     theme.set(chosen);
-    choice.confirm(chosen);
+    choice.adopt(chosen);
     return;
   }
   const local = getCachedTheme();
-  if (local !== 'system') authApi.updateMe({ theme: local }).catch(() => {});
+  choice.adopt(local);
+  // Through the queue, so a click right after cannot be overtaken by this.
+  if (local !== 'system') choice.choose(local).catch(() => {});
 }
