@@ -41,7 +41,7 @@ Want to try it before self-hosting? A public demo is available at:
 - Optional local LLM fallback (Ollama) for emails no parser recognises — [how well it does](AGENTS.md#llm-fallback--findings--limitations)
 - **Emails to review**: booking emails Partiu couldn't read show up in a list (a quiet line on the trips page links to it), with the flight numbers, airports, dates and times found in each. Tap them into a form to import the trip, or let the AI fill it in (it only keeps what the email backs up, and shows its other guesses as notes). Dismiss what isn't a booking, or ignore a sender — undo that in Settings
 - Forwarded booking mail works for supported senders too: Booking.com stays and cars, plus Hertz/Sixt/Europcar rentals, are recognised from the original headers in the forward
-- Also accepts forwarded emails through a built-in SMTP server, or `.eml` files uploaded from the trips list
+- Forward booking emails from any mailbox to an address of yours (e.g. through Cloudflare Email Routing) and they arrive with the next sync; `.eml` files can also be uploaded from the trips list
 
 ### Trips
 - Flights are grouped into trips automatically, by booking reference and time proximity; trips and flights can also be created and edited by hand
@@ -242,17 +242,27 @@ To recreate an album, delete it in Immich first — the button will revert to "C
 
 > **Known issue:** when tapping "Open Immich Album" on iOS/Android, the deep link navigates correctly to the album only if the Immich app is already open. If the app is fully closed, it will launch but land on the home page instead of the album. This is a bug in the Immich mobile app's cold-start deep link handling — tracked at [immich-app/immich#27069](https://github.com/immich-app/immich/issues/27069).
 
-### Inbound SMTP (email forwarding)
+### Forwarding emails (recommended)
 
-Instead of — or in addition to — Gmail IMAP sync, you can forward emails directly to Partiu:
+To get bookings from other mailboxes (a partner's, a work account) into Partiu, forward them to the mailbox Partiu already syncs over IMAP. An address on your own domain makes that easy to remember, and nothing on your server has to be reachable from the internet:
+
+1. Set up an email routing service for your domain — [Cloudflare Email Routing](https://developers.cloudflare.com/email-routing/) is free if your DNS is on Cloudflare — and route an address such as `trips@yourdomain.com` to the Gmail account Partiu syncs
+2. Forward any booking email to that address
+
+A forward (subject starting with `Fwd:` or `Fw:`) is always picked up by the next sync, and the readers take the original sender and subject from inside it. Two things to know:
+
+- Gmail may keep a message you forward from that **same** Gmail account out of the Inbox (it stays in Sent), and Partiu reads the Inbox — but mail already in that account is synced anyway, so there is nothing to forward
+- Outlook in some languages prefixes forwards differently (`ENC:` in Portuguese); such a forward is still read when its subject looks like a booking (a flight number, "booking confirmation", "e-ticket"…)
+
+### Inbound SMTP server (advanced, off by default)
+
+Partiu can also receive mail itself, for instant processing or a mailbox it cannot sync. This exposes Partiu directly to the internet on port 25 — a sender allowlist exists, but sender addresses are easy to forge — so prefer the forwarding above unless you need this.
 
 1. Enable the SMTP server in Settings (admin only) and choose a port (default `2525`)
-2. Point your domain's MX record to your server, or set up an email alias that forwards to `your-server:2525`
+2. Publish the port (`25:2525` is commented out in `docker-compose.yml`), point your domain's MX record to your server and forward port 25 on your router
 3. Forward any flight confirmation email to the configured recipient address
 
-This is useful if you use a non-Gmail provider or want instant processing without waiting for the next IMAP poll.
-
-### Router / DNS setup (for inbound SMTP)
+### Router / DNS setup (for the inbound SMTP server only)
 
 | DNS record | Value |
 |---|---|

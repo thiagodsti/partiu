@@ -350,7 +350,7 @@
   "settings.saving": "Salvando…",
   "settings.saved": "Configurações salvas!",
   "settings.inbound_smtp": "Servidor de E-mail Recebido",
-  "settings.smtp_desc": "Execute um servidor SMTP simples para que os usuários possam encaminhar e-mails de confirmação de voos diretamente para este app.",
+  "settings.smtp_desc": "Execute um servidor SMTP simples para que os usuários possam encaminhar e-mails de confirmação de voos diretamente para este app. Desligado por padrão: exige a porta 25 aberta para a internet. Encaminhar para a caixa que o Partiu sincroniza (por exemplo, com o Cloudflare Email Routing) não exige porta aberta.",
   "settings.smtp_enable": "Ativar servidor SMTP",
   "settings.smtp_domain": "Domínio",
   "settings.smtp_domain_placeholder": "seudominio.com",

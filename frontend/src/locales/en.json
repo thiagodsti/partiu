@@ -350,7 +350,7 @@
   "settings.saving": "Saving…",
   "settings.saved": "Settings saved!",
   "settings.inbound_smtp": "Inbound Email Server",
-  "settings.smtp_desc": "Run a simple SMTP server so users can forward flight confirmation emails directly to this app.",
+  "settings.smtp_desc": "Run a simple SMTP server so users can forward flight confirmation emails directly to this app. Off by default: it needs port 25 open to the internet. Forwarding to the mailbox Partiu syncs (for example with Cloudflare Email Routing) needs no open port.",
   "settings.smtp_enable": "Enable SMTP server",
   "settings.smtp_domain": "Domain",
   "settings.smtp_domain_placeholder": "teda.work",
