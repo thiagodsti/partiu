@@ -11,6 +11,7 @@
   import TrashPanel from "../components/TrashPanel.svelte";
   import ActivityPanel from "../components/ActivityPanel.svelte";
   import ApiKeysPanel from "../components/ApiKeysPanel.svelte";
+  import OidcPanel from "../components/OidcPanel.svelte";
   import ProfilePanel from "../components/ProfilePanel.svelte";
   import AiSuggestionsSettings from "../components/AiSuggestionsSettings.svelte";
   import { currentUser } from "../lib/authStore";
@@ -1559,6 +1560,9 @@
     </div>
 
     <!-- Appearance -->
+    <!-- The OpenID Connect provider: renders only when the server offers it. -->
+    <OidcPanel demo={isDemo} autoSignup={currentSettings?.oidc_auto_signup ?? null} />
+
     <div class="settings-section">
       <div class="settings-section-title">{$t("settings.appearance")}</div>
       <div class="theme-toggle">

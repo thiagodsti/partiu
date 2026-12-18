@@ -12,6 +12,8 @@ ALLOWED_UNAUTHENTICATED_PATHS = {
     # setup is done — and it answers the same before setup either way.
     "/api/auth/public-config",
 }
+# (The /api/auth/oidc/* endpoints need no entry: before setup there is no
+# account a provider could sign anyone into.)
 
 _SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",

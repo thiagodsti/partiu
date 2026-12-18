@@ -2,15 +2,25 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import LoginPage from './LoginPage.svelte';
 
-const { mockLogin, mockVerify2fa, mockSetCurrentUser, mockPublicConfig } = vi.hoisted(() => ({
-  mockLogin: vi.fn(),
-  mockVerify2fa: vi.fn(),
-  mockSetCurrentUser: vi.fn(),
-  mockPublicConfig: vi.fn(),
-}));
+const { mockLogin, mockVerify2fa, mockSetCurrentUser, mockPublicConfig, mockMe, mockStartOidc } =
+  vi.hoisted(() => ({
+    mockLogin: vi.fn(),
+    mockVerify2fa: vi.fn(),
+    mockSetCurrentUser: vi.fn(),
+    mockPublicConfig: vi.fn(),
+    mockMe: vi.fn(),
+    mockStartOidc: vi.fn(),
+  }));
 
 vi.mock('../api/client', () => ({
-  authApi: { login: mockLogin, verify2fa: mockVerify2fa, publicConfig: mockPublicConfig },
+  authApi: { login: mockLogin, verify2fa: mockVerify2fa, publicConfig: mockPublicConfig, me: mockMe },
+}));
+
+vi.mock('../lib/invitationStore', () => ({ refreshInvitationCount: vi.fn() }));
+
+vi.mock('../lib/oidc', () => ({
+  startOidc: mockStartOidc,
+  oidcErrorKey: (code: string) => `oidc.error_${code}`,
 }));
 
 vi.mock('../lib/authStore', () => ({
@@ -18,6 +28,7 @@ vi.mock('../lib/authStore', () => ({
 }));
 
 vi.mock('../lib/i18n', () => ({
+  applyUserLocale: vi.fn(),
   t: {
     subscribe: (fn: (v: (k: string) => string) => void) => {
       fn((k: string) => k);
@@ -184,6 +195,80 @@ describe('LoginPage', () => {
       await waitFor(() => expect(mockPublicConfig).toHaveBeenCalled());
       expect(container.querySelector('#login-username')).toBeInTheDocument();
       expect(container.querySelector('.demo-note')).toBeNull();
+    });
+  });
+
+  describe('sign-in through an OpenID Connect provider', () => {
+    const enabled = {
+      demo: false,
+      demo_username: '',
+      demo_password: '',
+      oidc_enabled: true,
+      oidc_provider_name: 'Pocket ID',
+    };
+
+    beforeEach(() => {
+      window.location.hash = '/login';
+    });
+
+    it('offers no provider button unless the server does', async () => {
+      const { container } = render(LoginPage);
+      await waitFor(() => expect(mockPublicConfig).toHaveBeenCalled());
+      expect(container.querySelector('[data-testid="oidc-signin"]')).toBeNull();
+    });
+
+    it('starts a sign-in from the provider button', async () => {
+      mockPublicConfig.mockResolvedValue(enabled);
+      mockStartOidc.mockResolvedValue(null);
+      const { findByTestId } = render(LoginPage);
+      await fireEvent.click(await findByTestId('oidc-signin'));
+      expect(mockStartOidc).toHaveBeenCalledWith('login');
+    });
+
+    it('shows the handoff code, then signs the installed app in', async () => {
+      mockPublicConfig.mockResolvedValue(enabled);
+      const user = { id: '1', username: 'thiago', is_admin: true };
+      let finish: (u: unknown) => void = () => {};
+      mockStartOidc.mockResolvedValue({
+        confirmCode: '4821',
+        done: new Promise((resolve) => { finish = resolve; }),
+        cancel: vi.fn(),
+      });
+      const { findByTestId } = render(LoginPage);
+      await fireEvent.click(await findByTestId('oidc-signin'));
+      const panel = await findByTestId('oidc-handoff');
+      expect(panel.textContent).toContain('4821');
+
+      finish(user);
+      await waitFor(() => expect(mockSetCurrentUser).toHaveBeenCalledWith(user));
+      await waitFor(() => expect(window.location.hash).toBe('#/trips'));
+    });
+
+    it('shows why the handoff failed', async () => {
+      mockPublicConfig.mockResolvedValue(enabled);
+      mockStartOidc.mockResolvedValue({
+        confirmCode: '4821',
+        done: Promise.reject(new Error('not_linked')),
+        cancel: vi.fn(),
+      });
+      const { findByTestId, findByText } = render(LoginPage);
+      await fireEvent.click(await findByTestId('oidc-signin'));
+      expect(await findByText('oidc.error_not_linked')).toBeInTheDocument();
+    });
+
+    it('finishes a sign-in the provider sent back here', async () => {
+      window.location.hash = '/login?oidc=done';
+      const user = { id: '1', username: 'thiago', is_admin: true };
+      mockMe.mockResolvedValue(user);
+      render(LoginPage);
+      await waitFor(() => expect(mockSetCurrentUser).toHaveBeenCalledWith(user));
+    });
+
+    it('shows the error the provider flow came back with', async () => {
+      window.location.hash = '/login?oidc_error=cancelled';
+      mockPublicConfig.mockResolvedValue(enabled);
+      const { findByText } = render(LoginPage);
+      expect(await findByText('oidc.error_cancelled')).toBeInTheDocument();
     });
   });
 });

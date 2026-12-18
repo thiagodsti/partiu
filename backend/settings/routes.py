@@ -5,7 +5,7 @@ Per-user settings stored in users table. Global settings stored in global_settin
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from ..auth import get_current_user, require_admin
+from ..auth import get_current_user, refuse_on_demo, require_admin
 from ..limiter import limiter
 from . import settings_service
 from .dto import (
@@ -40,6 +40,10 @@ def update_settings(
     Per-user settings are stored in the users table.
     Global settings are stored in the global_settings table (admin only).
     """
+    if body.oidc_auto_signup:
+        # A demo is one shared account: letting the provider mint more is
+        # exactly what it must never do, whatever the UI shows.
+        refuse_on_demo("Creating accounts at sign-in")
     try:
         settings_service.update_settings(user, body.model_dump(exclude_none=True))
     except SmtpConflictError as e:

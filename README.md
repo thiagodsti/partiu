@@ -82,6 +82,7 @@ Want to try it before self-hosting? A public demo is available at:
 ### Accounts and security
 - Multi-user, each with their own mailbox, settings and language (English / Portuguese)
 - TOTP two-factor authentication, sign-in rate limiting and an audit log
+- Optional sign-in through an OpenID Connect provider (Pocket ID, Authelia, Authentik…), with accounts linked from Settings or made at the first sign-in
 - Personal API keys (read-only or read/write) for scripts and other services
 - A demo mode for public instances
 
@@ -160,6 +161,12 @@ Open `https://your-domain` and complete the first-run setup to create your admin
 | `DEMO_MODE` | | Set to `true` on a public demo instance: the login page prints the shared demo credentials with a one-click sign-in, a permanent banner says the account is shared, the sign-in throttles are relaxed, and credential/account changes are refused (see below). Off by default, and while it is off the endpoint serving the credentials returns nothing |
 | `DEMO_USERNAME` | | Username published by `DEMO_MODE` (default: `demo`). Advertises an account; does not create one |
 | `DEMO_PASSWORD` | | Password published by `DEMO_MODE` (default: `demo1234`) |
+| `OIDC_ISSUER` | | Sign-in through an OpenID Connect provider (Pocket ID, Authelia, Authentik, Keycloak…): its issuer URL. Set it with `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` to turn the feature on; the callback to register at the provider is `https://<your host>/api/auth/oidc/callback`. Ignored when `DEMO_MODE` is on |
+| `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | | The client registered at the provider |
+| `OIDC_PROVIDER_NAME` | | Name on the sign-in button (default: `SSO`) |
+| `OIDC_REDIRECT_URI` | | Callback URL, when the one worked out from the request is wrong (default: derived from the host and `X-Forwarded-Proto`) |
+| `OIDC_SCOPES` | | Scopes asked for (default: `openid profile email`) |
+| `OIDC_LINK_BY_USERNAME` | | `true` to match a first sign-in to the account with the same username as the provider's `preferred_username`. Only when you trust the provider's usernames: off by default, so people link from Settings |
 | `PARTIU_VERSION` | | The running version, shown in the UI and used for the update check. Normally set to the Docker image tag |
 
 Which of these are set is visible at a glance in **Settings → Optional integrations** (admin only), along with what each one adds. It is also summarised in one line at INFO level on startup. Nothing here is required: every integration degrades a single feature rather than breaking the app.

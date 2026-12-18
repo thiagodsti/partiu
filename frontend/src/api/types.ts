@@ -23,6 +23,8 @@ export interface User {
   /** True on a demo instance: the announcement banner is then permanent and
    * undismissable, because sharing one account is a standing fact here. */
   demo?: boolean;
+  /** Linked to the OpenID Connect provider (Settings offers connect/disconnect). */
+  oidc_linked?: boolean;
 }
 
 /** Server facts the login page can read before anyone has signed in.
@@ -32,7 +34,20 @@ export interface PublicConfig {
   demo: boolean;
   demo_username: string;
   demo_password: string;
+  /** Sign-in through an OpenID Connect provider is offered, under this name. */
+  oidc_enabled?: boolean;
+  oidc_provider_name?: string;
 }
+
+export interface OidcStartResponse {
+  authorization_url: string;
+  /** Shown by the installed app and confirmed in the provider window; null
+   * when the same browser comes back. */
+  confirm_code: string | null;
+}
+
+/** The installed app's poll: still waiting, a link made, or the signed-in user. */
+export type OidcPollResponse = { status: 'pending' } | { status: 'linked' } | User;
 
 /** Either the 2FA challenge, or the same shape `/api/auth/me` returns —
  * server config included. Signing in does not remount the app, so anything
@@ -437,6 +452,7 @@ export interface Settings {
   smtp_server_enabled: boolean;
   smtp_domain: string;
   smtp_server_port?: number;        // admin only
+  oidc_auto_signup?: boolean | null; // admin only: accounts made at the first OIDC sign-in
   smtp_recipient_address: string;   // per-user
   smtp_allowed_senders: string;     // per-user
   immich_url: string;

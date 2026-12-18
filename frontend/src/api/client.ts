@@ -38,6 +38,8 @@ import type {
   User,
   UserListItem,
   LoginResponse,
+  OidcPollResponse,
+  OidcStartResponse,
   PublicConfig,
   TripShare,
   TripInvitation,
@@ -188,6 +190,11 @@ export const authApi = {
   verify2fa: (code: string) => post<User>('/api/auth/2fa/verify', { code }),
   updateMe: (data: { locale?: string; accent?: string; theme?: 'system' | 'light' | 'dark' }) =>
     patch<{ ok: boolean }>('/api/auth/me', data),
+  // Sign-in through an OpenID Connect provider (backend/auth/oidc_routes.py).
+  oidcStart: (data: { purpose: 'login' | 'link'; handoff: boolean }) =>
+    post<OidcStartResponse>('/api/auth/oidc/start', data),
+  oidcPoll: () => post<OidcPollResponse>('/api/auth/oidc/poll'),
+  oidcUnlink: () => post<{ ok: boolean }>('/api/auth/oidc/unlink'),
 };
 
 // ---- Profile ----
@@ -435,6 +442,8 @@ export interface SettingsUpdatePayload {
   immich_url?: string;
   immich_api_key?: string;
   default_currency?: string;
+  /** Admin only: make an account at the first OpenID Connect sign-in. */
+  oidc_auto_signup?: boolean;
 }
 
 // ---- Notifications ----

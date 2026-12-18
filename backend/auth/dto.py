@@ -70,6 +70,9 @@ class MeResponseDTO(UserResponseDTO):
     # banner permanent and undismissable there — everyone shares one account,
     # which is a standing fact about the install rather than a notice.
     demo: bool = False
+    # Whether this account is linked to the OpenID Connect provider (Settings
+    # shows "connect" or "disconnect"); false whenever sign-in through it is off.
+    oidc_linked: bool = False
 
 
 class PublicConfigDTO(BaseModel):
@@ -83,6 +86,10 @@ class PublicConfigDTO(BaseModel):
     demo: bool = False
     demo_username: str = ""
     demo_password: str = ""
+    # Sign-in through an OpenID Connect provider: whether to offer it, and the
+    # name on its button. Both say nothing a visitor could not see anyway.
+    oidc_enabled: bool = False
+    oidc_provider_name: str = ""
 
 
 class RequiresTwoFADTO(BaseModel):

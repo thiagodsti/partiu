@@ -281,13 +281,20 @@ class TestSignInCarriesTheServerConfig:
 
 class TestPublicConfig:
     """The login page reads this before anyone has signed in, so it must answer
-    unauthenticated — and must say nothing at all unless DEMO_MODE is on."""
+    unauthenticated — and must say nothing of the demo unless DEMO_MODE is on.
+    (The OpenID Connect fields are covered in test_api_oidc.py.)"""
 
     def test_says_nothing_by_default(self, client):
         r = client.get("/api/auth/public-config")
         assert r.status_code == 200
         data = r.json()
-        assert data == {"demo": False, "demo_username": "", "demo_password": ""}
+        assert data == {
+            "demo": False,
+            "demo_username": "",
+            "demo_password": "",
+            "oidc_enabled": False,
+            "oidc_provider_name": "",
+        }
 
     def test_publishes_the_demo_credentials_when_demo_mode_is_on(self, client, monkeypatch):
         import backend.config as cfg_module
@@ -296,7 +303,13 @@ class TestPublicConfig:
         monkeypatch.setattr(cfg_module.settings, "DEMO_USERNAME", "demo")
         monkeypatch.setattr(cfg_module.settings, "DEMO_PASSWORD", "demo1234")
         data = client.get("/api/auth/public-config").json()
-        assert data == {"demo": True, "demo_username": "demo", "demo_password": "demo1234"}
+        assert data == {
+            "demo": True,
+            "demo_username": "demo",
+            "demo_password": "demo1234",
+            "oidc_enabled": False,
+            "oidc_provider_name": "",
+        }
 
     def test_a_configured_password_never_leaks_with_demo_mode_off(self, client, monkeypatch):
         """The credentials being set is not consent to publish them."""

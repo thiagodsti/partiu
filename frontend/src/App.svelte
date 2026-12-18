@@ -54,7 +54,8 @@
   const AUTH_ROUTES = new Set(['/login', '/setup']);
 
   let currentHash = $state(window.location.hash.replace('#', '') || '/');
-  let showNav = $derived(!AUTH_ROUTES.has(currentHash));
+  // The path alone: `/login?oidc_error=…` is still the login page.
+  let showNav = $derived(!AUTH_ROUTES.has(currentHash.split('?')[0]));
 
   function routeNotFound() {
     window.location.hash = '/trips';
@@ -108,7 +109,9 @@
         } else {
           // 401 or other — redirect to login
           const hash = window.location.hash.replace('#', '');
-          if (hash !== '/setup') {
+          // `/login?oidc_error=…` stays as it is: the login page reads why a
+          // sign-in through the provider failed from it.
+          if (hash !== '/setup' && !hash.startsWith('/login?')) {
             window.location.hash = '/login';
           }
         }
