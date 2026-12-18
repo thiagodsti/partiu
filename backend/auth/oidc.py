@@ -22,11 +22,13 @@ sign-in link they started themselves and collecting the victim's session.
 
 import base64
 import hashlib
+import hmac
 import secrets
+import sqlite3
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, quote_plus, urlencode, urlsplit, urlunsplit
 
 import httpx
 from itsdangerous import BadSignature, URLSafeTimedSerializer
@@ -87,18 +89,20 @@ class OidcProvider:
 
     def authorization_url(self, state: str, code_challenge: str, redirect_uri: str) -> str:
         settings = self._settings()
-        query = urlencode(
-            {
-                "response_type": "code",
-                "client_id": settings.OIDC_CLIENT_ID,
-                "redirect_uri": redirect_uri,
-                "scope": settings.OIDC_SCOPES,
-                "state": state,
-                "code_challenge": code_challenge,
-                "code_challenge_method": "S256",
-            }
-        )
-        return f"{self.discovery()['authorization_endpoint']}?{query}"
+        params = {
+            "response_type": "code",
+            "client_id": settings.OIDC_CLIENT_ID,
+            "redirect_uri": redirect_uri,
+            "scope": settings.OIDC_SCOPES,
+            "state": state,
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+        }
+        # An endpoint may carry a query of its own (RFC 6749 §3.1): keep it.
+        endpoint = urlsplit(self.discovery()["authorization_endpoint"])
+        existing = [(k, v) for k, v in parse_qsl(endpoint.query) if k not in params]
+        query = urlencode(existing + list(params.items()))
+        return urlunsplit(endpoint._replace(query=query))
 
     def fetch_identity(self, code: str, code_verifier: str, redirect_uri: str) -> dict:
         """Trade the code for tokens, then ask who they belong to."""
@@ -113,7 +117,11 @@ class OidcProvider:
                     "redirect_uri": redirect_uri,
                     "code_verifier": code_verifier,
                 },
-                auth=(settings.OIDC_CLIENT_ID, settings.OIDC_CLIENT_SECRET),
+                headers={
+                    "Authorization": _basic_auth(
+                        settings.OIDC_CLIENT_ID, settings.OIDC_CLIENT_SECRET
+                    )
+                },
                 timeout=_HTTP_TIMEOUT,
             )
             token_response.raise_for_status()
@@ -137,6 +145,14 @@ class OidcProvider:
 oidc_provider = OidcProvider()
 
 
+def _basic_auth(client_id: str, client_secret: str) -> str:
+    """Client credentials for the token endpoint: each form-urlencoded before
+    they are joined (RFC 6749 §2.3.1), so a secret with `+`, `%` or `:` reaches
+    the provider as it is."""
+    pair = f"{quote_plus(client_id)}:{quote_plus(client_secret)}"
+    return "Basic " + base64.b64encode(pair.encode()).decode()
+
+
 # -- Storage ----------------------------------------------------------------
 
 
@@ -144,10 +160,15 @@ oidc_provider = OidcProvider()
 class PendingLogin:
     state: str
     code_verifier: str
+    issuer: str  # the provider the flow left for
     purpose: str  # "login" | "link"
     link_user_id: int | None
     handoff: bool
     confirm_code: str | None
+    # Handed only to the provider window that came back (the confirmation
+    # page's form): the app that started the flow never sees it, so it cannot
+    # confirm someone else's sign-in by itself.
+    confirm_token: str | None
     status: str  # "pending" | "awaiting_confirm" | "confirmed" | "failed"
     subject: str | None
     preferred_username: str | None
@@ -161,12 +182,13 @@ class OidcRepository:
             cutoff = (datetime.now(UTC) - timedelta(seconds=FLOW_TTL_SECONDS)).isoformat()
             conn.execute("DELETE FROM oidc_logins WHERE created_at < ?", (cutoff,))
             conn.execute(
-                """INSERT INTO oidc_logins (state, code_verifier, purpose, link_user_id,
+                """INSERT INTO oidc_logins (state, code_verifier, issuer, purpose, link_user_id,
                    handoff, confirm_code, status, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     login.state,
                     login.code_verifier,
+                    login.issuer,
                     login.purpose,
                     login.link_user_id,
                     1 if login.handoff else 0,
@@ -188,10 +210,12 @@ class OidcRepository:
         return PendingLogin(
             state=row["state"],
             code_verifier=row["code_verifier"],
+            issuer=row["issuer"],
             purpose=row["purpose"],
             link_user_id=row["link_user_id"],
             handoff=bool(row["handoff"]),
             confirm_code=row["confirm_code"],
+            confirm_token=row["confirm_token"],
             status=row["status"],
             subject=row["subject"],
             preferred_username=row["preferred_username"],
@@ -199,12 +223,14 @@ class OidcRepository:
             created_at=created_at,
         )
 
-    def record_identity(self, state: str, subject: str, preferred_username: str | None) -> None:
+    def record_identity(
+        self, state: str, subject: str, preferred_username: str | None, confirm_token: str
+    ) -> None:
         with db_write() as conn:
             conn.execute(
                 """UPDATE oidc_logins SET status = 'awaiting_confirm', subject = ?,
-                   preferred_username = ? WHERE state = ?""",
-                (subject, preferred_username, state),
+                   preferred_username = ?, confirm_token = ? WHERE state = ?""",
+                (subject, preferred_username, confirm_token, state),
             )
 
     def set_status(self, state: str, status: str, error: str | None = None) -> None:
@@ -220,16 +246,22 @@ class OidcRepository:
 
     # Users
 
-    def user_id_by_subject(self, subject: str) -> int | None:
-        with db_conn() as conn:
-            row = conn.execute("SELECT id FROM users WHERE oidc_subject = ?", (subject,)).fetchone()
-        return row["id"] if row else None
-
-    def unlinked_user_id_by_username(self, username: str) -> int | None:
+    def user_id_by_subject(self, issuer: str, subject: str) -> int | None:
         with db_conn() as conn:
             row = conn.execute(
-                "SELECT id FROM users WHERE LOWER(username) = ? AND oidc_subject IS NULL",
-                (normalize_username(username),),
+                "SELECT id FROM users WHERE oidc_issuer = ? AND oidc_subject = ?",
+                (issuer, subject),
+            ).fetchone()
+        return row["id"] if row else None
+
+    def unlinked_user_id_by_username(self, issuer: str, username: str) -> int | None:
+        """An account with this username not linked to this provider yet (a
+        link to a former provider counts as none)."""
+        with db_conn() as conn:
+            row = conn.execute(
+                """SELECT id FROM users WHERE LOWER(username) = ?
+                   AND (oidc_subject IS NULL OR oidc_issuer IS NOT ?)""",
+                (normalize_username(username), issuer),
             ).fetchone()
         return row["id"] if row else None
 
@@ -240,28 +272,33 @@ class OidcRepository:
             ).fetchone()
         return row is not None
 
-    def set_subject(self, user_id: int, subject: str | None) -> None:
+    def set_subject(self, user_id: int, issuer: str | None, subject: str | None) -> None:
         with db_write() as conn:
-            conn.execute("UPDATE users SET oidc_subject = ? WHERE id = ?", (subject, user_id))
+            conn.execute(
+                "UPDATE users SET oidc_issuer = ?, oidc_subject = ? WHERE id = ?",
+                (issuer if subject else None, subject, user_id),
+            )
 
-    def is_linked(self, user_id: int) -> bool:
+    def is_linked(self, user_id: int, issuer: str) -> bool:
         with db_conn() as conn:
             row = conn.execute(
-                "SELECT oidc_subject FROM users WHERE id = ?", (user_id,)
+                "SELECT oidc_issuer, oidc_subject FROM users WHERE id = ?", (user_id,)
             ).fetchone()
-        return bool(row and row["oidc_subject"])
+        return bool(row and row["oidc_subject"] and row["oidc_issuer"] == issuer)
 
     def has_password(self, user_id: int) -> bool:
         with db_conn() as conn:
-            row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
+            row = conn.execute(
+                "SELECT password_hash FROM users WHERE id = ?", (user_id,)
+            ).fetchone()
         return bool(row and row["password_hash"] and row["password_hash"] != UNUSABLE_PASSWORD)
 
-    def create_user(self, username: str, subject: str) -> int:
+    def create_user(self, username: str, issuer: str, subject: str) -> int:
         with db_write() as conn:
             cursor = conn.execute(
-                """INSERT INTO users (username, password_hash, is_admin, oidc_subject)
-                   VALUES (?, ?, 0, ?)""",
-                (username, UNUSABLE_PASSWORD, subject),
+                """INSERT INTO users (username, password_hash, is_admin, oidc_issuer, oidc_subject)
+                   VALUES (?, ?, 0, ?, ?)""",
+                (username, UNUSABLE_PASSWORD, issuer, subject),
             )
             user_id = cursor.lastrowid
         assert user_id is not None
@@ -290,6 +327,7 @@ class CallbackResult:
     user_id: int | None = None
     confirm_code: str | None = None
     state: str | None = None
+    confirm_token: str | None = None
 
 
 @dataclass
@@ -328,6 +366,27 @@ class OidcService:
         return settings.oidc_enabled
 
     @staticmethod
+    def issuer() -> str:
+        from ..config import settings
+
+        return settings.OIDC_ISSUER
+
+    def _require_enabled(self) -> None:
+        # Checked at every step, not only at start: a flow begun before a
+        # restart that turned the feature off (or on DEMO_MODE) must not finish.
+        if not self.enabled():
+            raise OidcError("disabled", 404)
+
+    def _live_login(self, state: str | None) -> PendingLogin | None:
+        """The flow for this state, if it is still current: one begun with a
+        former provider is dropped."""
+        login = self._repository.get_login(state) if state else None
+        if login is not None and login.issuer != self.issuer():
+            self._repository.delete_login(login.state)
+            return None
+        return login
+
+    @staticmethod
     def auto_signup() -> bool:
         from ..config import settings
 
@@ -340,7 +399,7 @@ class OidcService:
         set_global_setting("oidc_auto_signup", "true" if value else "false")
 
     def is_linked(self, user_id: int) -> bool:
-        return self._repository.is_linked(user_id)
+        return self._repository.is_linked(user_id, self.issuer())
 
     # Flow cookie
 
@@ -358,8 +417,7 @@ class OidcService:
     def start(
         self, purpose: str, handoff: bool, redirect_uri: str, user_id: int | None = None
     ) -> StartResult:
-        if not self.enabled():
-            raise OidcError("disabled", 404)
+        self._require_enabled()
         if purpose not in ("login", "link"):
             raise OidcError("invalid_request", 400)
         if purpose == "link" and user_id is None:
@@ -372,10 +430,12 @@ class OidcService:
             PendingLogin(
                 state=state,
                 code_verifier=verifier,
+                issuer=self.issuer(),
                 purpose=purpose,
                 link_user_id=user_id if purpose == "link" else None,
                 handoff=handoff,
                 confirm_code=confirm_code,
+                confirm_token=None,
                 status="pending",
                 subject=None,
                 preferred_username=None,
@@ -399,7 +459,8 @@ class OidcService:
         flow_state: str | None,
         redirect_uri: str,
     ) -> CallbackResult:
-        login = self._repository.get_login(state) if state else None
+        self._require_enabled()
+        login = self._live_login(state)
         if login is None or login.status != "pending":
             raise OidcError("expired")
         same_browser = flow_state == login.state
@@ -410,7 +471,9 @@ class OidcService:
             raise OidcError("expired")
         try:
             if provider_error or not code:
-                raise OidcError("cancelled" if provider_error == "access_denied" else "provider_error")
+                raise OidcError(
+                    "cancelled" if provider_error == "access_denied" else "provider_error"
+                )
             claims = self._provider.fetch_identity(code, login.code_verifier, redirect_uri)
         except OidcError as e:
             if same_browser:
@@ -428,21 +491,32 @@ class OidcService:
             user_id = self._resolve(login, subject, preferred)
             return CallbackResult(purpose=login.purpose, user_id=user_id)
 
-        self._repository.record_identity(login.state, subject, preferred)
+        confirm_token = secrets.token_urlsafe(32)
+        self._repository.record_identity(login.state, subject, preferred, confirm_token)
         return CallbackResult(
-            purpose=login.purpose, confirm_code=login.confirm_code, state=login.state
+            purpose=login.purpose,
+            confirm_code=login.confirm_code,
+            state=login.state,
+            confirm_token=confirm_token,
         )
 
-    def confirm(self, state: str) -> None:
-        login = self._repository.get_login(state)
-        if login is None or login.status != "awaiting_confirm":
+    def confirm(self, state: str, confirm_token: str) -> None:
+        self._require_enabled()
+        login = self._live_login(state)
+        if (
+            login is None
+            or login.status != "awaiting_confirm"
+            or not login.confirm_token
+            or not hmac.compare_digest(login.confirm_token, confirm_token)
+        ):
             raise OidcError("expired")
         self._repository.set_status(state, "confirmed")
 
     # Poll (the installed app)
 
     def poll(self, flow_state: str | None) -> PollResult:
-        login = self._repository.get_login(flow_state) if flow_state else None
+        self._require_enabled()
+        login = self._live_login(flow_state)
         if login is None:
             raise OidcError("expired", 410)
         if login.status == "failed":
@@ -463,13 +537,14 @@ class OidcService:
         from ..config import settings
         from .audit_log import audit
 
+        issuer = login.issuer
         try:
-            owner = self._repository.user_id_by_subject(subject)
+            owner = self._repository.user_id_by_subject(issuer, subject)
             if login.purpose == "link":
                 assert login.link_user_id is not None
                 if owner is not None and owner != login.link_user_id:
                     raise OidcError("already_linked", 409)
-                self._repository.set_subject(login.link_user_id, subject)
+                self._repository.set_subject(login.link_user_id, issuer, subject)
                 audit("oidc_linked", user_id=login.link_user_id)
                 return login.link_user_id
 
@@ -477,9 +552,9 @@ class OidcService:
                 return owner
 
             if settings.OIDC_LINK_BY_USERNAME and preferred:
-                user_id = self._repository.unlinked_user_id_by_username(preferred)
+                user_id = self._repository.unlinked_user_id_by_username(issuer, preferred)
                 if user_id is not None:
-                    self._repository.set_subject(user_id, subject)
+                    self._repository.set_subject(user_id, issuer, subject)
                     audit("oidc_linked", user_id=user_id, by="username")
                     return user_id
 
@@ -487,7 +562,12 @@ class OidcService:
                 username = normalize_username(preferred or "")
                 if len(username) < 4 or self._repository.username_taken(username):
                     raise OidcError("signup_failed", 409)
-                user_id = self._repository.create_user(username, subject)
+                try:
+                    user_id = self._repository.create_user(username, issuer, subject)
+                except sqlite3.IntegrityError:
+                    # Another first sign-in took the name between the check
+                    # and the insert.
+                    raise OidcError("signup_failed", 409)
                 audit("oidc_signup", user_id=user_id, username=username)
                 return user_id
 
@@ -499,11 +579,12 @@ class OidcService:
     # Unlink
 
     def unlink(self, user_id: int) -> None:
+        self._require_enabled()
         if not self._repository.has_password(user_id):
             # An account made through the provider has no password to fall
             # back on; unlinking it would lock its owner out for good.
             raise OidcError("no_password", 409)
-        self._repository.set_subject(user_id, None)
+        self._repository.set_subject(user_id, None, None)
         from .audit_log import audit
 
         audit("oidc_unlinked", user_id=user_id)

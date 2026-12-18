@@ -1,5 +1,8 @@
 """OidcProvider against a fake provider: discovery, the token exchange, userinfo."""
 
+import base64
+from urllib.parse import parse_qs, urlsplit
+
 import httpx
 import pytest
 
@@ -24,7 +27,9 @@ class FakeResponse:
     def raise_for_status(self):
         if self.status_code >= 400:
             raise httpx.HTTPStatusError(
-                "error", request=httpx.Request("GET", ISSUER), response=None  # type: ignore[arg-type]
+                "error",
+                request=httpx.Request("GET", ISSUER),
+                response=None,  # type: ignore[arg-type]
             )
 
 
@@ -82,8 +87,8 @@ class TestFetchIdentity:
             sent["userinfo_headers"] = headers
             return FakeResponse(userinfo_payload, userinfo_status)
 
-        def post(url, data, auth, timeout):
-            sent.update(token_url=url, data=data, auth=auth)
+        def post(url, data, headers, timeout):
+            sent.update(token_url=url, data=data, headers=headers)
             return FakeResponse(token_payload)
 
         monkeypatch.setattr(httpx, "get", get)
@@ -98,7 +103,9 @@ class TestFetchIdentity:
         assert claims["sub"] == "u1"
         assert sent["data"]["code_verifier"] == "verifier"
         assert sent["data"]["redirect_uri"] == "https://app/cb"
-        assert sent["auth"] == ("partiu", "s3cret")
+        assert sent["headers"] == {
+            "Authorization": "Basic " + base64.b64encode(b"partiu:s3cret").decode()
+        }
         assert sent["userinfo_headers"] == {"Authorization": "Bearer at"}
 
     def test_no_access_token(self, provider, monkeypatch):
@@ -115,3 +122,27 @@ class TestFetchIdentity:
         self._wire(monkeypatch, {"access_token": "at"}, {}, userinfo_status=401)
         with pytest.raises(OidcError):
             provider.fetch_identity("code", "verifier", "https://app/cb")
+
+
+class TestRequests:
+    def test_authorization_endpoint_keeps_its_query(self, provider, monkeypatch):
+        document = {
+            **DISCOVERY,
+            "authorization_endpoint": "https://id.example/authorize?tenant=work",
+        }
+        monkeypatch.setattr(
+            httpx, "get", lambda url, timeout=None, headers=None: FakeResponse(document)
+        )
+        url = urlsplit(provider.authorization_url("st", "ch", "https://app/cb"))
+        query = parse_qs(url.query)
+        assert url.path == "/authorize"
+        assert query["tenant"] == ["work"]
+        assert query["response_type"] == ["code"]
+        assert query["state"] == ["st"]
+
+    def test_client_credentials_are_form_encoded(self):
+        from backend.auth.oidc import _basic_auth
+
+        header = _basic_auth("my client", "a+b/c%d:e")
+        decoded = base64.b64decode(header.removeprefix("Basic ")).decode()
+        assert decoded == "my+client:a%2Bb%2Fc%25d%3Ae"

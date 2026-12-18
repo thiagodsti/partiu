@@ -7,6 +7,7 @@ cookie, PKCE, account linking, sign-up, the installed app's handoff.
 
 import base64
 import hashlib
+import re
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
@@ -27,6 +28,7 @@ def oidc(monkeypatch, test_db):
     monkeypatch.setattr(s, "OIDC_PROVIDER_NAME", "Pocket ID")
     monkeypatch.setattr(s, "OIDC_REDIRECT_URI", "")
     monkeypatch.setattr(s, "OIDC_LINK_BY_USERNAME", False)
+    monkeypatch.setattr(s, "OIDC_SCOPES", "openid profile email")
     monkeypatch.setattr(s, "DEMO_MODE", False)
     monkeypatch.setattr(
         oidc_provider,
@@ -62,6 +64,12 @@ def _start(client, purpose="login", handoff=False):
 def _callback(client, state, code="code-1", **extra):
     params = {"state": state, "code": code, **extra}
     return client.get("/api/auth/oidc/callback", params=params, follow_redirects=False)
+
+
+def _confirm_token(page) -> str:
+    match = re.search(r'name="token" value="([^"]+)"', page.text)
+    assert match, "the confirmation page carries no token"
+    return match.group(1)
 
 
 def _new_client(api_app):
@@ -287,7 +295,10 @@ class TestHandoff:
         # Not confirmed yet: still waiting.
         assert app_client.post("/api/auth/oidc/poll").status_code == 202
 
-        r = safari.post("/api/auth/oidc/confirm", data={"state": query["state"][0]})
+        r = safari.post(
+            "/api/auth/oidc/confirm",
+            data={"state": query["state"][0], "token": _confirm_token(page)},
+        )
         assert r.status_code == 200
         assert "session" not in safari.cookies
 
@@ -317,11 +328,42 @@ class TestHandoff:
         app_client = _signed_out(auth_client)
         query, _ = _start(app_client, handoff=True)
         safari = _new_client(api_app)
-        _callback(safari, query["state"][0])
-        safari.post("/api/auth/oidc/confirm", data={"state": query["state"][0]})
+        page = _callback(safari, query["state"][0])
+        safari.post(
+            "/api/auth/oidc/confirm",
+            data={"state": query["state"][0], "token": _confirm_token(page)},
+        )
         r = app_client.post("/api/auth/oidc/poll")
         assert r.status_code == 403
         assert r.json()["detail"] == "not_linked"
+
+    def test_the_app_cannot_confirm_by_itself(self, auth_client, api_app, oidc):
+        """Whoever started the flow knows its state, not the token the
+        provider window got: sending someone the link is not enough."""
+        _link_admin(auth_client)
+        app_client = _signed_out(auth_client)
+        query, _ = _start(app_client, handoff=True)
+        state = query["state"][0]
+        _callback(_new_client(api_app), state)
+        for data in ({"state": state}, {"state": state, "token": "guess"}):
+            assert app_client.post("/api/auth/oidc/confirm", data=data).status_code == 400
+        assert app_client.post("/api/auth/oidc/poll").status_code == 202
+
+    def test_a_flow_ends_when_the_feature_is_turned_off(self, auth_client, api_app, oidc):
+        _link_admin(auth_client)
+        app_client = _signed_out(auth_client)
+        query, _ = _start(app_client, handoff=True)
+        oidc.settings.DEMO_MODE = True
+        assert _callback(_new_client(api_app), query["state"][0]).status_code == 400
+        assert app_client.post("/api/auth/oidc/poll").status_code == 404
+
+    def test_a_flow_from_a_former_provider_is_dropped(self, auth_client, api_app, oidc):
+        _link_admin(auth_client)
+        app_client = _signed_out(auth_client)
+        query, _ = _start(app_client, handoff=True)
+        oidc.settings.OIDC_ISSUER = "https://other.example.com"
+        assert _callback(_new_client(api_app), query["state"][0]).status_code == 400
+        assert app_client.post("/api/auth/oidc/poll").status_code == 410
 
     def test_confirm_of_an_unknown_flow(self, client, oidc):
         client.post("/api/auth/setup", json={"username": "admin", "password": "password123"})

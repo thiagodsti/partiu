@@ -1102,7 +1102,7 @@
   "oidc.cancel": "Cancel",
   "oidc.link": "Connect to {provider}",
   "oidc.unlink": "Disconnect from {provider}",
-  "oidc.linked_hint": "This account is connected: the \"Sign in with {provider}\" button on the sign-in page opens it. Your password still works too.",
+  "oidc.linked_hint": "This account is connected: the \"Sign in with {provider}\" button on the sign-in page opens it.",
   "oidc.unlinked_hint": "Connect this account to {provider} to sign in with it instead of your password. You do it once, from here.",
   "oidc.linked_msg": "Connected to {provider}.",
   "oidc.unlinked_msg": "Disconnected from {provider}.",

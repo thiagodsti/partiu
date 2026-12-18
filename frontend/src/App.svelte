@@ -54,7 +54,8 @@
   const AUTH_ROUTES = new Set(['/login', '/setup']);
 
   let currentHash = $state(window.location.hash.replace('#', '') || '/');
-  let showNav = $derived(!AUTH_ROUTES.has(currentHash));
+  // The path alone: `/login?oidc_error=…` is still the login page.
+  let showNav = $derived(!AUTH_ROUTES.has(currentHash.split('?')[0]));
 
   function routeNotFound() {
     window.location.hash = '/trips';

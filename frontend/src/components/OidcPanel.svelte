@@ -27,7 +27,9 @@
   });
 
   // `#/settings?oidc=linked` or `?oidc_error=<code>`: back from the provider.
-  const returnParams = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
+  const returnHash = window.location.hash;
+  const returnParams = new URLSearchParams(returnHash.split('?')[1] ?? '');
+  let mounted = true;
 
   onMount(async () => {
     try {
@@ -36,25 +38,35 @@
     } catch {
       return;
     }
+    if (!mounted) return;
     if (returnParams.get('oidc') === 'linked') {
-      await refreshUser();
+      await refreshUser(true);
+      if (!mounted) return;
       message = { kind: 'success', text: $t('oidc.linked_msg', { values: { provider } }) };
     }
     const errorCode = returnParams.get('oidc_error');
     if (errorCode) message = { kind: 'error', text: $t(oidcErrorKey(errorCode)) };
-    if (returnParams.has('oidc') || errorCode) {
-      // Drop the marker so a reload does not repeat the message.
+    if ((returnParams.has('oidc') || errorCode) && window.location.hash === returnHash) {
+      // Drop the marker so a reload does not repeat the message — unless the
+      // person has already moved on to another page.
       history.replaceState(null, '', '#/settings');
     }
   });
 
-  onDestroy(() => handoff?.cancel());
+  onDestroy(() => {
+    mounted = false;
+    handoff?.cancel();
+  });
 
-  async function refreshUser() {
+  /** Reload the user after a link or unlink. The change itself is known to
+   * have happened, so it is applied first: a failed reload must not leave
+   * the button of the previous state beside the success message. */
+  async function refreshUser(linked: boolean) {
+    currentUser.update((u) => (u ? { ...u, oidc_linked: linked } : u));
     try {
       currentUser.set(await authApi.me());
     } catch {
-      // The page keeps the user it had.
+      // The page keeps the user it had, with the change applied.
     }
   }
 
@@ -67,7 +79,7 @@
       if (!handoff) return; // the browser is on its way to the provider
       await handoff.done;
       handoff = null;
-      await refreshUser();
+      await refreshUser(true);
       message = { kind: 'success', text: $t('oidc.linked_msg', { values: { provider } }) };
     } catch (err) {
       handoff = null;
@@ -89,7 +101,7 @@
     message = null;
     try {
       await authApi.oidcUnlink();
-      await refreshUser();
+      await refreshUser(false);
       message = { kind: 'success', text: $t('oidc.unlinked_msg', { values: { provider } }) };
     } catch (err) {
       message = { kind: 'error', text: $t(oidcErrorKey((err as Error).message)) };

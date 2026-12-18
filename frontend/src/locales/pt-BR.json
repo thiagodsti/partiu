@@ -1102,7 +1102,7 @@
   "oidc.cancel": "Cancelar",
   "oidc.link": "Conectar ao {provider}",
   "oidc.unlink": "Desconectar do {provider}",
-  "oidc.linked_hint": "Esta conta está conectada: o botão \"Entrar com {provider}\" na tela de login entra nela. Sua senha continua funcionando.",
+  "oidc.linked_hint": "Esta conta está conectada: o botão \"Entrar com {provider}\" na tela de login entra nela.",
   "oidc.unlinked_hint": "Conecte esta conta ao {provider} para entrar por ele em vez da senha. É só uma vez, por aqui.",
   "oidc.linked_msg": "Conectado ao {provider}.",
   "oidc.unlinked_msg": "Desconectado do {provider}.",

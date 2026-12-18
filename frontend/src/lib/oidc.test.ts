@@ -114,6 +114,20 @@ describe('pollOidc', () => {
     await outcome;
   });
 
+  it('does not sign in after a cancel during the session check', async () => {
+    mockPoll.mockRejectedValue(new Error('expired'));
+    let answer: (u: unknown) => void = () => {};
+    mockMe.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const handoff = pollOidc('1234', 10);
+    let settled = false;
+    handoff.done.then(() => { settled = true; }, () => { settled = true; });
+    await vi.advanceTimersByTimeAsync(10);
+    handoff.cancel();
+    answer({ id: '1', username: 'thiago', is_admin: true });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(settled).toBe(false);
+  });
+
   it('stops polling once cancelled', async () => {
     mockPoll.mockResolvedValue({ status: 'pending' });
     const handoff = pollOidc('1234', 10);

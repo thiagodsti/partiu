@@ -79,6 +79,16 @@ describe('OidcPanel', () => {
     expect(await findByText('oidc.unlinked_msg')).toBeInTheDocument();
   });
 
+  it('offers linking again after an unlink even if reloading the user fails', async () => {
+    signIn({ oidc_linked: true });
+    mockUnlink.mockResolvedValue({ ok: true });
+    mockMe.mockRejectedValue(new Error('offline'));
+    const { findByText, findByTestId } = render(OidcPanel);
+    await fireEvent.click(await findByText('oidc.unlink'));
+    expect(await findByText('oidc.unlinked_msg')).toBeInTheDocument();
+    expect(await findByTestId('oidc-link')).toBeInTheDocument();
+  });
+
   it('shows why unlinking was refused', async () => {
     signIn({ oidc_linked: true });
     mockUnlink.mockRejectedValue(new Error('no_password'));

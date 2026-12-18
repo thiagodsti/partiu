@@ -146,6 +146,7 @@ def callback(
 
     if result.confirm_code is not None:
         state_field = html.escape(result.state or "")
+        token_field = html.escape(result.confirm_token or "")
         body = (
             _message(
                 request,
@@ -155,7 +156,8 @@ def callback(
             + f'<p class="code">{html.escape(result.confirm_code)}</p>'
             + '<form method="post" action="/api/auth/oidc/confirm">'
             + f'<input type="hidden" name="state" value="{state_field}">'
-            + f"<button type=\"submit\">{'Sim, entrar' if _portuguese(request) else 'Yes, sign in'}</button>"
+            + f'<input type="hidden" name="token" value="{token_field}">'
+            + f'<button type="submit">{"Sim, entrar" if _portuguese(request) else "Yes, sign in"}</button>'
             + "</form>"
             + _message(
                 request,
@@ -180,9 +182,9 @@ def callback(
 
 @router.post("/confirm")
 @limiter.limit("20/minute")
-def confirm(request: Request, state: str = Form(...)):
+def confirm(request: Request, state: str = Form(...), token: str = Form("")):
     try:
-        oidc_service.confirm(state)
+        oidc_service.confirm(state, token)
     except OidcError:
         return _page(
             request,
@@ -214,9 +216,7 @@ def poll(request: Request):
     try:
         result = oidc_service.poll(flow_state)
     except OidcError as e:
-        response = JSONResponse(
-            {"detail": e.code, "purpose": e.purpose}, status_code=e.status_code
-        )
+        response = JSONResponse({"detail": e.code, "purpose": e.purpose}, status_code=e.status_code)
         _clear_flow_cookie(response)
         return response
 

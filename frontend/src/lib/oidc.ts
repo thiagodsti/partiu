@@ -86,13 +86,14 @@ export function pollOidc(confirmCode: string, intervalMs = POLL_INTERVAL_MS): Oi
         // poll — so a vanished flow is first checked against the session.
         if ((err as Error).message === 'expired') {
           try {
-            resolve(await authApi.me());
+            const user = await authApi.me();
+            if (!cancelled) resolve(user);
             return;
           } catch {
             // Not signed in after all: report the expiry.
           }
         }
-        reject(err);
+        if (!cancelled) reject(err);
       }
     };
     timer = setTimeout(tick, intervalMs);
