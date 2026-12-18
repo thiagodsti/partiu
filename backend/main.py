@@ -20,6 +20,7 @@ from slowapi.errors import RateLimitExceeded
 from .activity import routes as activity_routes
 from .airports import routes as airports_routes
 from .api_keys import routes as api_keys_routes
+from .auth import oidc_routes as auth_oidc_routes
 from .auth import routes as auth_routes
 from .auth import validate_secret_key
 from .boarding_passes import routes as boarding_passes_routes
@@ -169,6 +170,7 @@ app.add_middleware(RevisionMiddleware)  # type: ignore[arg-type]
 # NOTE: sharing_routes MUST be registered BEFORE trips router to avoid
 # /api/trips/invitations being matched by trips' /{trip_id} catch-all route.
 app.include_router(auth_routes.router)
+app.include_router(auth_oidc_routes.router)
 app.include_router(users_routes.router)
 app.include_router(sharing_routes.router)
 app.include_router(trips_routes.router)

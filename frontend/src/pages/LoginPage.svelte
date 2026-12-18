@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { authApi } from '../api/client';
   import { currentUser } from '../lib/authStore';
   import { refreshInvitationCount } from '../lib/invitationStore';
@@ -8,20 +8,82 @@
   import { applyUserTheme } from '../lib/themeStore';
   import { purgeApiCache } from '../lib/apiCache';
   import type { PublicConfig, User } from '../api/types';
+  import { oidcErrorKey, startOidc, type OidcHandoff } from '../lib/oidc';
 
   // Only a deliberately-configured demo instance answers with credentials here;
   // every other install returns `demo: false` and this block never renders.
   let demo = $state<PublicConfig | null>(null);
+  // The provider's name when sign-in through OpenID Connect is offered.
+  let oidcProvider = $state<string | null>(null);
+  let oidcBusy = $state(false);
+  let oidcError = $state<string | null>(null);
+  let handoff = $state<OidcHandoff | null>(null);
+
+  // Where the provider sent the browser back to: `?oidc=done` (signed in) or
+  // `?oidc_error=<code>`. Read once, at creation, before anything rewrites it.
+  const returnParams = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
 
   onMount(async () => {
+    const errorCode = returnParams.get('oidc_error');
+    if (errorCode) oidcError = errorCode;
+    if (returnParams.get('oidc') === 'done') {
+      try {
+        await finishSignIn(await authApi.me());
+        return;
+      } catch {
+        oidcError = 'expired';
+      }
+    }
     try {
       const config = await authApi.publicConfig();
       if (config?.demo) demo = config;
+      if (config?.oidc_enabled) oidcProvider = config.oidc_provider_name || 'SSO';
     } catch {
       // An install too old to know this endpoint, or offline: the login form
       // is the feature, the demo notice is decoration. Never block on it.
     }
   });
+
+  onDestroy(() => handoff?.cancel());
+
+  async function signInWithProvider() {
+    if (oidcBusy) return;
+    oidcBusy = true;
+    oidcError = null;
+    try {
+      handoff = await startOidc('login');
+      if (!handoff) return; // the browser is on its way to the provider
+      const result = await handoff.done;
+      handoff = null;
+      if (result !== 'linked') await finishSignIn(result);
+    } catch (err) {
+      handoff = null;
+      oidcError = (err as Error).message || 'provider_error';
+    } finally {
+      oidcBusy = false;
+    }
+  }
+
+  function cancelHandoff() {
+    handoff?.cancel();
+    handoff = null;
+    oidcBusy = false;
+  }
+
+  /** Everything a sign-in does, whichever way it came (password, 2FA, provider). */
+  async function finishSignIn(user: User) {
+    currentUser.set(user);
+    applyUserLocale(user.locale);
+    // Adopted here as well as in App.svelte's boot check: signing in does
+    // not remount the app, so without this the next person on a shared
+    // browser keeps the previous one's colour until a reload.
+    applyUserAccent(user.accent);
+    applyUserTheme(user.theme);
+    // Whoever used this install last must not leak into this session.
+    await purgeApiCache();
+    refreshInvitationCount();
+    window.location.hash = '/trips';
+  }
 
   let username = $state('');
   let password = $state('');
@@ -80,18 +142,7 @@
         secondsLeft = 30 - (Math.floor(Date.now() / 1000) % 30);
         startCountdown();
       } else {
-        const user = result as User;
-        currentUser.set(user);
-        applyUserLocale(user.locale);
-        // Adopted here as well as in App.svelte's boot check: signing in does
-        // not remount the app, so without this the next person on a shared
-        // browser keeps the previous one's colour until a reload.
-        applyUserAccent(user.accent);
-        applyUserTheme(user.theme);
-        // Whoever used this install last must not leak into this session.
-        await purgeApiCache();
-        refreshInvitationCount();
-        window.location.hash = '/trips';
+        await finishSignIn(result as User);
       }
     } catch (err) {
       error = (err as Error).message || 'Login failed';
@@ -119,15 +170,9 @@
     try {
       const user = await authApi.verify2fa(totpCode);
       stopCountdown();
-      currentUser.set(user);
-      applyUserLocale(user.locale);
-      applyUserAccent(user.accent);
-      applyUserTheme(user.theme);
       // The 2FA path signs in just as completely as the password-only one, so
       // it has to drop the previous account's cache too.
-      await purgeApiCache();
-      refreshInvitationCount();
-      window.location.hash = '/trips';
+      await finishSignIn(user);
     } catch (err) {
       totpError = (err as Error).message || 'Invalid code';
       totpCode = '';
@@ -209,6 +254,31 @@
           {loading ? $t('login.submitting') : $t('login.submit')}
         </button>
       </form>
+
+      {#if oidcError}
+        <div class="auth-error oidc-error">{$t(oidcErrorKey(oidcError))}</div>
+      {/if}
+
+      {#if oidcProvider}
+        <div class="oidc-divider"><span>{$t('oidc.or')}</span></div>
+        {#if handoff}
+          <div class="oidc-handoff" data-testid="oidc-handoff">
+            <p>{$t('oidc.handoff_hint', { values: { provider: oidcProvider } })}</p>
+            <p class="oidc-code">{handoff.confirmCode}</p>
+            <button class="btn-back" type="button" onclick={cancelHandoff}>{$t('oidc.cancel')}</button>
+          </div>
+        {:else}
+          <button
+            class="btn btn-secondary btn-full"
+            type="button"
+            data-testid="oidc-signin"
+            onclick={signInWithProvider}
+            disabled={oidcBusy}
+          >
+            {$t('oidc.signin', { values: { provider: oidcProvider } })}
+          </button>
+        {/if}
+      {/if}
 
     {:else}
       <p class="auth-subtitle">{$t('totp.title')}</p>
@@ -365,6 +435,44 @@
     text-align: center;
     font-size: 1.5rem;
     letter-spacing: 0.5em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .oidc-divider {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    margin: var(--space-lg) 0;
+    color: var(--text-muted);
+    font-size: 0.8rem;
+  }
+
+  .oidc-divider::before,
+  .oidc-divider::after {
+    content: '';
+    flex: 1;
+    border-top: 1px solid var(--border-strong);
+  }
+
+  .oidc-error {
+    margin-top: var(--space-md);
+  }
+
+  .oidc-handoff {
+    text-align: center;
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+  }
+
+  .oidc-handoff p {
+    margin: 0 0 var(--space-sm);
+  }
+
+  .oidc-code {
+    font-size: 2rem;
+    font-weight: 700;
+    letter-spacing: 0.3em;
+    color: var(--text-primary);
     font-variant-numeric: tabular-nums;
   }
 

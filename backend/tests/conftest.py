@@ -27,6 +27,13 @@ for _var in (
     "AI_SUGGESTIONS_MODEL",
     "OLLAMA_URL",
     "OLLAMA_MODEL",
+    # Sign-in through an OpenID Connect provider: off unless a test turns it
+    # on (backend/tests/auth/test_api_oidc.py), whatever a developer's .env says.
+    "OIDC_ISSUER",
+    "OIDC_CLIENT_ID",
+    "OIDC_CLIENT_SECRET",
+    "OIDC_REDIRECT_URI",
+    "OIDC_LINK_BY_USERNAME",
 ):
     os.environ[_var] = ""
 
@@ -89,6 +96,7 @@ def api_app(test_db):
     from backend.activity import routes as activity_routes
     from backend.airports import routes as airports_routes
     from backend.api_keys import routes as api_keys_routes
+    from backend.auth import oidc_routes as auth_oidc_routes
     from backend.auth import routes as auth_routes
     from backend.boarding_passes import routes as bp_routes
     from backend.car_rentals import routes as car_rentals_routes
@@ -117,6 +125,7 @@ def api_app(test_db):
 
     app = FastAPI()
     app.include_router(auth_routes.router)
+    app.include_router(auth_oidc_routes.router)
     app.include_router(users_routes.router)
     # sharing router MUST be registered BEFORE trips router to avoid
     # /api/trips/invitations being matched by trips' /{trip_id} route

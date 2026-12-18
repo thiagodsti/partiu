@@ -108,7 +108,9 @@
         } else {
           // 401 or other — redirect to login
           const hash = window.location.hash.replace('#', '');
-          if (hash !== '/setup') {
+          // `/login?oidc_error=…` stays as it is: the login page reads why a
+          // sign-in through the provider failed from it.
+          if (hash !== '/setup' && !hash.startsWith('/login?')) {
             window.location.hash = '/login';
           }
         }

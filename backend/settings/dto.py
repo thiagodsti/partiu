@@ -18,6 +18,7 @@ class SettingsDTO(BaseModel):
     immich_api_key_set: bool
     default_currency: str
     smtp_server_port: int | None = None
+    oidc_auto_signup: bool | None = None
 
 
 class SettingsUpdateDTO(BaseModel):
@@ -38,6 +39,7 @@ class SettingsUpdateDTO(BaseModel):
     first_sync_days: int | None = None
     smtp_server_enabled: bool | None = None
     smtp_server_port: int | None = None
+    oidc_auto_signup: bool | None = None
     smtp_domain: str | None = None
 
 

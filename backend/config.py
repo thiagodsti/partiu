@@ -68,6 +68,31 @@ class Settings:
     DEMO_MODE: bool = os.getenv("DEMO_MODE", "false").lower() == "true"
     DEMO_USERNAME: str = os.getenv("DEMO_USERNAME", "demo")
     DEMO_PASSWORD: str = os.getenv("DEMO_PASSWORD", "demo1234")
+    # Sign-in through an OpenID Connect provider (Pocket ID, Authelia,
+    # Authentik, Keycloak...). On when the issuer, client id and secret are all
+    # set, and never on a demo. The provider's callback URL is
+    # <PUBLIC URL>/api/auth/oidc/callback; OIDC_REDIRECT_URI pins it when the
+    # app cannot work it out from the request (a proxy not passing the scheme).
+    OIDC_ISSUER: str = os.getenv("OIDC_ISSUER", "").rstrip("/")
+    OIDC_CLIENT_ID: str = os.getenv("OIDC_CLIENT_ID", "")
+    OIDC_CLIENT_SECRET: str = os.getenv("OIDC_CLIENT_SECRET", "")
+    OIDC_PROVIDER_NAME: str = os.getenv("OIDC_PROVIDER_NAME", "SSO")
+    OIDC_REDIRECT_URI: str = os.getenv("OIDC_REDIRECT_URI", "")
+    OIDC_SCOPES: str = os.getenv("OIDC_SCOPES", "openid profile email")
+    # Link an account the first time its username equals the provider's
+    # preferred_username. Only safe when nobody can pick their own username at
+    # the provider (one where the admin creates the users): otherwise anyone
+    # could register "admin" there and walk into that account here.
+    OIDC_LINK_BY_USERNAME: bool = os.getenv("OIDC_LINK_BY_USERNAME", "false").lower() == "true"
+
+    @property
+    def oidc_enabled(self) -> bool:
+        return bool(
+            self.OIDC_ISSUER
+            and self.OIDC_CLIENT_ID
+            and self.OIDC_CLIENT_SECRET
+            and not self.DEMO_MODE
+        )
 
 
 settings = Settings()

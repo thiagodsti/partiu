@@ -65,9 +65,14 @@ def _set_session_cookie(response: Response, token: str) -> None:
 def _me_dto(summary: UserSummary) -> MeResponseDTO:
     """The full sign-in response: the user plus the server config the SPA needs."""
     from ..config import settings
+    from .oidc import oidc_service
 
     return user_summary_to_me_dto(
-        summary, settings.ANNOUNCEMENT, settings.CARTO_API_KEY, settings.DEMO_MODE
+        summary,
+        settings.ANNOUNCEMENT,
+        settings.CARTO_API_KEY,
+        settings.DEMO_MODE,
+        oidc_linked=settings.oidc_enabled and oidc_service.is_linked(summary.id),
     )
 
 
@@ -189,18 +194,21 @@ def me(request: Request):
 def public_config():
     """Unauthenticated: the handful of server facts the login page needs.
 
-    Only the demo credentials live here, and only while DEMO_MODE is on — off,
-    the response is three empty fields, so an ordinary install leaks nothing.
+    The demo credentials live here only while DEMO_MODE is on — off, those
+    fields are empty, so an ordinary install leaks nothing. The OpenID Connect
+    fields say whether to offer its button, and its name.
     """
     from ..config import settings
 
-    if not settings.DEMO_MODE:
-        return PublicConfigDTO()
-    return PublicConfigDTO(
-        demo=True,
-        demo_username=settings.DEMO_USERNAME,
-        demo_password=settings.DEMO_PASSWORD,
+    config = PublicConfigDTO(
+        oidc_enabled=settings.oidc_enabled,
+        oidc_provider_name=settings.OIDC_PROVIDER_NAME if settings.oidc_enabled else "",
     )
+    if settings.DEMO_MODE:
+        config.demo = True
+        config.demo_username = settings.DEMO_USERNAME
+        config.demo_password = settings.DEMO_PASSWORD
+    return config
 
 
 @router.patch("/me", response_model=OkDTO)

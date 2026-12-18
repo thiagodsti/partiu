@@ -37,7 +37,11 @@ def user_summary_to_dto(user: UserSummary) -> UserResponseDTO:
 
 
 def user_summary_to_me_dto(
-    user: UserSummary, announcement: str, carto_api_key: str = "", demo: bool = False
+    user: UserSummary,
+    announcement: str,
+    carto_api_key: str = "",
+    demo: bool = False,
+    oidc_linked: bool = False,
 ) -> MeResponseDTO:
     return MeResponseDTO(
         id=user.id,
@@ -53,4 +57,5 @@ def user_summary_to_me_dto(
         announcement=announcement,
         carto_api_key=carto_api_key,
         demo=demo,
+        oidc_linked=oidc_linked,
     )

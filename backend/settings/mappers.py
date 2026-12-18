@@ -21,4 +21,5 @@ def settings_to_dto(settings: UserSettings) -> SettingsDTO:
         immich_api_key_set=settings.immich_api_key_set,
         default_currency=settings.default_currency,
         smtp_server_port=settings.smtp_server_port,
+        oidc_auto_signup=settings.oidc_auto_signup,
     )

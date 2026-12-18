@@ -19,3 +19,6 @@ class UserSettings:
     immich_api_key_set: bool
     default_currency: str
     smtp_server_port: int | None  # admin only; None for non-admins
+    # Admin only (None for others): make an account at the first sign-in through
+    # the OpenID Connect provider. Always false on a demo.
+    oidc_auto_signup: bool | None = None

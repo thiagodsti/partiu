@@ -9,6 +9,7 @@ from .errors import AdminRequiredError, SmtpConflictError, ValidationError
 from .repository import SettingsRepository
 
 _GLOBAL_FIELD_COLUMNS = {
+    "oidc_auto_signup",
     "sync_interval_minutes",
     "first_sync_days",
     "smtp_server_enabled",
@@ -44,9 +45,12 @@ class SettingsService:
             smtp_server_port=None,
         )
         if user.get("is_admin"):
+            from ..auth.oidc import oidc_service
+
             settings.smtp_server_port = int(
                 self._repository.get_global_setting("smtp_server_port", "2525")
             )
+            settings.oidc_auto_signup = oidc_service.auto_signup()
         return settings
 
     def update_settings(self, user: dict, updates: dict) -> None:
@@ -121,6 +125,10 @@ class SettingsService:
                 )
             if "smtp_domain" in updates:
                 self._repository.set_global_setting("smtp_domain", updates["smtp_domain"])
+            if "oidc_auto_signup" in updates:
+                from ..auth.oidc import oidc_service
+
+                oidc_service.set_auto_signup(bool(updates["oidc_auto_signup"]))
 
     def test_imap(
         self,
