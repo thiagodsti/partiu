@@ -10,7 +10,8 @@
   }
   export interface MapPoint {
     id: string;
-    kind: 'stay' | 'item';
+    /** 'destination': the trip's main destination, shown while there is no route yet. */
+    kind: 'stay' | 'item' | 'destination';
     title: string;
     lat: number;
     lon: number;
@@ -93,7 +94,10 @@
     L = await import('leaflet');
     if (!mapEl || disposed) return;
     const m = L.map(mapEl, { zoomControl: true, scrollWheelZoom: true });
-    m.setView([30, 110], 3);
+    // The whole world until there is something to fit to. This used to be
+    // [30, 110], a view of China left over from the trip the organizer was
+    // built on: a trip with no route yet stayed there.
+    m.setView([20, 0], 2);
     layer = L.layerGroup().addTo(m);
     map = m;
     // Leaflet measures its box once; when the page around it changes width
@@ -188,8 +192,10 @@
       const html =
         p.kind === 'stay'
           ? `<div class="plan-pin stay${p.active ? ' active' : ''}">🏨</div>`
-          : `<div class="plan-pin item${p.active ? ' active' : ''}${p.highlight ? ' highlight' : ''}" style="--c:${p.color ?? '#3b82f6'}">${escapeHtml(p.label ?? '')}</div>`;
-      const size = p.highlight ? 34 : p.active ? 26 : 18;
+          : p.kind === 'destination'
+            ? `<div class="plan-pin destination">📍</div>`
+            : `<div class="plan-pin item${p.active ? ' active' : ''}${p.highlight ? ' highlight' : ''}" style="--c:${p.color ?? '#3b82f6'}">${escapeHtml(p.label ?? '')}</div>`;
+      const size = p.highlight || p.kind === 'destination' ? 34 : p.active ? 26 : 18;
       const icon = Lf.divIcon({
         className: 'plan-pin-icon',
         html,
@@ -205,13 +211,27 @@
 
   // Re-fit only when the focus changes, not on every redraw, so editing an
   // item does not yank the view away from where the user has panned.
+  // Without a focus it fits the route and the stays (a stopover hotel outside
+  // the route's cities is still part of the trip); a trip with no route yet
+  // fits its stays and places.
   let lastFocus = '';
   $effect(() => {
     const f = focus;
     const cs = cities;
+    const ps = points;
     if (!map || !L) return;
-    const pts = f.length > 0 ? f : cs.map((c) => [c.lat, c.lon] as [number, number]);
-    const key = `${JSON.stringify(pts)}|${focusKey}`;
+    const pts =
+      f.length > 0
+        ? f
+        : cs.length > 0
+          ? [
+              ...cs.map((c) => [c.lat, c.lon] as [number, number]),
+              ...ps.filter((p) => p.kind === 'stay').map((p) => [p.lat, p.lon] as [number, number]),
+            ]
+          : ps.map((p) => [p.lat, p.lon] as [number, number]);
+    // The key ignores order: the same places in another order (two plan items
+    // swapped) fit the same bounds and must not undo the user's panning.
+    const key = `${pts.map((p) => p.join(',')).sort().join(';')}|${focusKey}`;
     if (key === lastFocus || pts.length === 0) return;
     lastFocus = key;
     if (pts.length === 1) map.flyTo(pts[0], pointZoom, { duration: 0.6 });
@@ -281,6 +301,10 @@
   :global(.plan-pin.stay) {
     background: #fff;
     font-size: 11px;
+  }
+  :global(.plan-pin.destination) {
+    background: #fff;
+    font-size: 18px;
   }
   :global(.plan-pin.item) {
     background: #fff;

@@ -120,6 +120,39 @@ export function flightStatusKey(status: string | null | undefined): string | nul
   return FLIGHT_STATUS_KEYS.get(status || 'upcoming') ?? null;
 }
 
+/**
+ * The airport a trip is mainly about: the last arrival of a one-way trip, and
+ * for a round trip the arrival followed by the longest stay before the next
+ * flight (Florianópolis, not the one-night Lisbon stopover on the way). The
+ * backend names auto-generated trips with a similar rule (sync/grouping.py);
+ * the stored destination_airport of a round trip is the home airport.
+ */
+export function mainDestinationAirport(
+  flights: Pick<Flight, 'departure_airport' | 'arrival_airport' | 'departure_datetime' | 'arrival_datetime'>[],
+): string | null {
+  const fs = [...flights]
+    .filter((f) => f.departure_datetime)
+    .sort((a, b) => (a.departure_datetime as string).localeCompare(b.departure_datetime as string));
+  if (fs.length === 0) return null;
+  const origin = fs[0].departure_airport;
+  const last = fs[fs.length - 1].arrival_airport;
+  if (last !== origin) return last;
+  let best: string | null = null;
+  let longest = -Infinity;
+  for (let i = 0; i < fs.length - 1; i++) {
+    const arr = fs[i].arrival_airport;
+    if (arr === origin) continue;
+    const gap =
+      Date.parse(fs[i + 1].departure_datetime as string) -
+      Date.parse(fs[i].arrival_datetime ?? (fs[i].departure_datetime as string));
+    if (gap > longest) {
+      longest = gap;
+      best = arr;
+    }
+  }
+  return best ?? fs[0].arrival_airport;
+}
+
 export function formatDuration(minutes: number | null | undefined): string | null {
   if (!minutes) return null;
   const h = Math.floor(minutes / 60);
