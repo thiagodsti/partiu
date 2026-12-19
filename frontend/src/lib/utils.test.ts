@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import type { Flight, TripSegment, TripStay, TripCarRental } from '../api/types';
 import {
   accommodationGaps,
@@ -16,7 +16,9 @@ import {
   rentalsForDay,
   flightToLeg,
   formatCurrencyTotals,
+  flightStatusKey,
   formatDate,
+  formatDateLong,
   formatDateRange,
   formatDayMonth,
   formatDuration,
@@ -129,6 +131,54 @@ describe('formatDayMonth', () => {
 
   it('renders nothing for a value that cannot be parsed', () => {
     expect(formatDayMonth('not-a-date')).toBe('');
+  });
+});
+
+// ---- bare calendar dates in a zone behind UTC ----
+
+// A trip's start or a stay's check-in is stored as "YYYY-MM-DD". Parsed as
+// midnight UTC and formatted in São Paulo (UTC-3), it showed the day before.
+describe('calendar dates west of UTC', () => {
+  beforeAll(() => { vi.stubEnv('TZ', 'America/Sao_Paulo'); });
+  afterAll(() => { vi.unstubAllEnvs(); });
+
+  it('formatDate keeps the stored day', () => {
+    expect(formatDate('2026-12-19')).toContain('19');
+    expect(formatDate('2026-12-19')).not.toContain('18');
+  });
+
+  it('formatDayMonth keeps the stored day', () => {
+    expect(formatDayMonth('2026-01-01')).toContain('1');
+    expect(formatDayMonth('2026-01-01')).not.toContain('31');
+  });
+
+  it('formatDateLong keeps the stored day', () => {
+    expect(formatDateLong('2026-12-19')).toContain('19');
+  });
+
+  it('formatDateRange keeps both stored days', () => {
+    const r = formatDateRange('2026-12-19', '2026-12-26');
+    expect(r).toContain('19');
+    expect(r).toContain('26');
+    expect(r).not.toContain('18');
+  });
+});
+
+// ---- flightStatusKey ----
+
+describe('flightStatusKey', () => {
+  it('maps every stored status to a locale key', () => {
+    expect(flightStatusKey('upcoming')).toBe('flight.status_upcoming');
+    expect(flightStatusKey('completed')).toBe('flight.status_completed');
+    expect(flightStatusKey('cancelled')).toBe('flight.live_status_cancelled');
+  });
+
+  it('reads a missing status as upcoming', () => {
+    expect(flightStatusKey(null)).toBe('flight.status_upcoming');
+  });
+
+  it('has no key for a status it does not know', () => {
+    expect(flightStatusKey('diverted')).toBeNull();
   });
 });
 

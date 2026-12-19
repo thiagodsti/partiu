@@ -38,10 +38,22 @@ export function formatTime(iso: string | null | undefined, timezone?: string | n
   }
 }
 
+/**
+ * Parse a stored date for display. A bare calendar date ("2026-12-19", a trip's
+ * start or a stay's check-in) is a day, not an instant: `new Date()` reads it as
+ * midnight UTC, and formatting that in a zone behind UTC (all of Brazil) showed
+ * the day before. Read it as local midnight instead. Anything with a time keeps
+ * the standard parse.
+ */
+export function parseDisplayDate(iso: string): Date {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(iso);
+}
+
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return '';
   try {
-    const d = new Date(iso);
+    const d = parseDisplayDate(iso);
     return d.toLocaleDateString(appLocale(), { month: 'short', day: 'numeric', year: 'numeric' });
   } catch {
     return iso.slice(0, 10);
@@ -59,7 +71,7 @@ export function formatDate(iso: string | null | undefined): string {
  */
 export function formatDayMonth(iso: string | null | undefined): string {
   if (!iso) return '';
-  const d = new Date(iso);
+  const d = parseDisplayDate(iso);
   // Stricter than formatDate, which hands an unparseable value to
   // toLocaleDateString and gets the literal string "Invalid Date" back —
   // `new Date('nonsense')` does not throw, so its try/catch never fires.
@@ -71,7 +83,7 @@ export function formatDayMonth(iso: string | null | undefined): string {
 export function formatDateLong(iso: string | null | undefined): string {
   if (!iso) return '—';
   try {
-    const d = new Date(iso);
+    const d = parseDisplayDate(iso);
     return d.toLocaleDateString(appLocale(), {
       weekday: 'short',
       month: 'short',
@@ -89,6 +101,20 @@ export function formatDateRange(startDate: string | null | undefined, endDate: s
   if (!endDate || endDate === startDate) return start;
   const end = formatDate(endDate);
   return `${start} – ${end}`;
+}
+
+/**
+ * The locale key for a flight's stored status. Printing `$t(flight.status)`
+ * used the status itself as the key, so "cancelled" (no such key) showed raw.
+ * A missing status reads as upcoming, which is what the backend assumes too.
+ */
+export function flightStatusKey(status: string | null | undefined): string | null {
+  const keys: Record<string, string> = {
+    upcoming: 'flight.status_upcoming',
+    completed: 'flight.status_completed',
+    cancelled: 'flight.live_status_cancelled',
+  };
+  return keys[status || 'upcoming'] ?? null;
 }
 
 export function formatDuration(minutes: number | null | undefined): string | null {

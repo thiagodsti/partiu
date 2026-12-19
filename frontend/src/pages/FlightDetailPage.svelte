@@ -15,6 +15,7 @@
     isFlightRescheduled,
     hasScheduleChangeNotice,
     formatDayMonth,
+    flightStatusKey,
   } from "../lib/utils";
   import LoadingScreen from "../components/LoadingScreen.svelte";
   import EmptyState from "../components/EmptyState.svelte";
@@ -219,6 +220,10 @@
       : $t("flight.loading"),
   );
   const duration = $derived(formatDuration(flight?.duration_minutes));
+  const statusLabel = $derived.by(() => {
+    const key = flightStatusKey(flight?.status);
+    return key ? $t(key) : (flight?.status ?? "");
+  });
   const depDate = $derived(formatDateLong(flight?.departure_datetime));
   const arrDate = $derived(formatDateLong(flight?.arrival_datetime));
   const showArrDate = $derived(arrDate !== depDate);
@@ -278,7 +283,7 @@
           >{flight.flight_number}</span
         >
         <span class="badge badge-{flight.status ?? 'upcoming'}"
-          >{$t(flight.status ?? $t("flight.status_upcoming"))}</span
+          >{statusLabel}</span
         >
       </div>
 
@@ -468,7 +473,7 @@
       {#if flight.status}
         <div class="detail-item">
           <div class="detail-label">{$t("flight.status")}</div>
-          <div class="detail-value">{$t(flight.status)}</div>
+          <div class="detail-value">{statusLabel}</div>
         </div>
       {/if}
     </div>

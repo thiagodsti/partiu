@@ -118,4 +118,28 @@ describe('PlaceInput', () => {
     });
     expect(container.querySelectorAll('.station-result')).toHaveLength(0);
   });
+
+  /* Venues are drawn before addresses, but the arrow keys used to step through
+   * the geocoder's own order: with an address first in the response, Enter on
+   * the first row picked that address instead of the venue shown there. */
+  it('picks the highlighted row as drawn, venues before addresses', async () => {
+    const onchange = vi.fn();
+    mockPlaces.mockResolvedValue([
+      { ...place('Rua Augusta 100', 'São Paulo', -23.55, -46.65), category: 'address' as const },
+      place('Hotel Augusta', 'São Paulo', -23.56, -46.66),
+    ]);
+    const { container } = render(PlaceInput, { props: { ...props, kind: 'stay' as const, onchange } });
+    const input = container.querySelector('input')!;
+
+    await fireEvent.input(input, { target: { value: 'Augusta' } });
+    await waitFor(() => expect(container.querySelectorAll('.station-result')).toHaveLength(2), {
+      timeout: 2000,
+    });
+    expect(container.querySelector('.station-result .station-name')!.textContent).toBe('Hotel Augusta');
+
+    await fireEvent.keyDown(input, { key: 'ArrowDown' });
+    await fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(onchange).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'Hotel Augusta' }));
+  });
 });

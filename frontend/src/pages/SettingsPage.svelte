@@ -1722,9 +1722,9 @@
         <p style="color:var(--error,red);font-size:0.85rem;margin:0 0 var(--space-xs)">{trustedUserError}</p>
       {/if}
       {#if trustedUsersLoading}
-        <p style="color:var(--text-muted);font-size:0.85rem">{$t('settings.failed_emails_loading')}</p>
+        <p style="color:var(--text-muted);font-size:0.85rem">{$t('settings.trusted_users_loading')}</p>
       {:else if trustedUsers.length === 0}
-        <p style="color:var(--text-muted);font-size:0.85rem">No trusted users yet.</p>
+        <p style="color:var(--text-muted);font-size:0.85rem">{$t('settings.trusted_users_empty')}</p>
       {:else}
         <ul style="list-style:none;padding:0;margin:0">
           {#each trustedUsers as tu (tu.user_id)}
