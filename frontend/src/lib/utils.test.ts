@@ -179,6 +179,8 @@ describe('flightStatusKey', () => {
 
   it('has no key for a status it does not know', () => {
     expect(flightStatusKey('diverted')).toBeNull();
+    expect(flightStatusKey('constructor')).toBeNull();
+    expect(flightStatusKey('__proto__')).toBeNull();
   });
 });
 

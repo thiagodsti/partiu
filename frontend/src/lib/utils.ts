@@ -108,13 +108,16 @@ export function formatDateRange(startDate: string | null | undefined, endDate: s
  * used the status itself as the key, so "cancelled" (no such key) showed raw.
  * A missing status reads as upcoming, which is what the backend assumes too.
  */
+const FLIGHT_STATUS_KEYS = new Map([
+  ['upcoming', 'flight.status_upcoming'],
+  ['completed', 'flight.status_completed'],
+  ['cancelled', 'flight.live_status_cancelled'],
+]);
+
+// A Map, not an object literal: an object would hand back inherited members
+// for a status such as "constructor".
 export function flightStatusKey(status: string | null | undefined): string | null {
-  const keys: Record<string, string> = {
-    upcoming: 'flight.status_upcoming',
-    completed: 'flight.status_completed',
-    cancelled: 'flight.live_status_cancelled',
-  };
-  return keys[status || 'upcoming'] ?? null;
+  return FLIGHT_STATUS_KEYS.get(status || 'upcoming') ?? null;
 }
 
 export function formatDuration(minutes: number | null | undefined): string | null {
