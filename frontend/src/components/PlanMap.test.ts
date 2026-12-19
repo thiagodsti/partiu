@@ -69,14 +69,25 @@ describe('PlanMap view', () => {
     expect(flyToBounds.mock.calls[0][0]).toEqual([[38.79, -9.12], [-27.67, -48.55]]);
   });
 
-  it('fits the route, not the stays, once there is one', async () => {
+  /* The route has Florianópolis only; the Lisbon stopover hotel is still part
+   * of the trip and stays in view. Plan items do not widen the view. */
+  it('fits the route together with the stays, not the plan items', async () => {
     const cities: MapCity[] = [
-      { name: 'Lisboa', lat: 38.72, lon: -9.14, color: '#f00', order: 1, nights: 1 },
-      { name: 'Florianópolis', lat: -27.6, lon: -48.55, color: '#0f0', order: 2, nights: 20 },
+      { name: 'Florianópolis', lat: -27.6, lon: -48.55, color: '#0f0', order: 1, nights: 23 },
     ];
-    render(PlanMap, { props: { cities, points: [LISBON_HOTEL], lines: [], focus: [] } });
+    const farItem: MapPoint = { id: 'i1', kind: 'item', title: 'Day trip', lat: -22.9, lon: -43.2, active: false };
+    render(PlanMap, { props: { cities, points: [LISBON_HOTEL, farItem], lines: [], focus: [] } });
     await waitFor(() => expect(flyToBounds).toHaveBeenCalled());
-    expect(flyToBounds.mock.calls[0][0]).toEqual([[38.72, -9.14], [-27.6, -48.55]]);
+    expect(flyToBounds.mock.calls[0][0]).toEqual([[-27.6, -48.55], [38.79, -9.12]]);
     expect(flyTo).not.toHaveBeenCalled();
+  });
+
+  it('a selected day (focus) still wins over the route and stays', async () => {
+    const cities: MapCity[] = [
+      { name: 'Florianópolis', lat: -27.6, lon: -48.55, color: '#0f0', order: 1, nights: 23 },
+    ];
+    render(PlanMap, { props: { cities, points: [LISBON_HOTEL], lines: [], focus: [[-27.6, -48.55]] } });
+    await waitFor(() => expect(flyTo).toHaveBeenCalledWith([-27.6, -48.55], 12, expect.anything()));
+    expect(flyToBounds).not.toHaveBeenCalled();
   });
 });

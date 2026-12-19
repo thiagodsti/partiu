@@ -211,8 +211,9 @@
 
   // Re-fit only when the focus changes, not on every redraw, so editing an
   // item does not yank the view away from where the user has panned.
-  // Without a focus it fits the route; a trip with no route yet (only a
-  // booked hotel, say) fits its stays and places instead.
+  // Without a focus it fits the route and the stays (a stopover hotel outside
+  // the route's cities is still part of the trip); a trip with no route yet
+  // fits its stays and places.
   let lastFocus = '';
   $effect(() => {
     const f = focus;
@@ -223,7 +224,10 @@
       f.length > 0
         ? f
         : cs.length > 0
-          ? cs.map((c) => [c.lat, c.lon] as [number, number])
+          ? [
+              ...cs.map((c) => [c.lat, c.lon] as [number, number]),
+              ...ps.filter((p) => p.kind === 'stay').map((p) => [p.lat, p.lon] as [number, number]),
+            ]
           : ps.map((p) => [p.lat, p.lon] as [number, number]);
     const key = `${JSON.stringify(pts)}|${focusKey}`;
     if (key === lastFocus || pts.length === 0) return;
