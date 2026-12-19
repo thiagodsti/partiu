@@ -60,6 +60,15 @@ describe('PlanMap view', () => {
     await waitFor(() => expect(flyTo).toHaveBeenCalledWith([38.79, -9.12], 12, expect.anything()));
   });
 
+  it('fits a stopover hotel and the main destination together', async () => {
+    const floripa: MapPoint = {
+      id: 'destination-FLN', kind: 'destination', title: 'Florianópolis (FLN)', lat: -27.67, lon: -48.55, active: false,
+    };
+    render(PlanMap, { props: { cities: [], points: [LISBON_HOTEL, floripa], lines: [], focus: [] } });
+    await waitFor(() => expect(flyToBounds).toHaveBeenCalled());
+    expect(flyToBounds.mock.calls[0][0]).toEqual([[38.79, -9.12], [-27.67, -48.55]]);
+  });
+
   it('fits the route, not the stays, once there is one', async () => {
     const cities: MapCity[] = [
       { name: 'Lisboa', lat: 38.72, lon: -9.14, color: '#f00', order: 1, nights: 1 },

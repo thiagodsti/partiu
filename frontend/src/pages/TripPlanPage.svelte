@@ -17,6 +17,7 @@
     guestsApi,
     plannerApi,
     suggestionsApi,
+    airportsApi,
   } from '../api/client';
   import type {
     Trip,
@@ -44,7 +45,7 @@
   import TripStays from '../components/TripStays.svelte';
   import TripTransport from '../components/TripTransport.svelte';
   import PlanMap, { type MapCity, type MapLine, type MapPoint } from '../components/PlanMap.svelte';
-  import { formatTime, localDateKey } from '../lib/utils';
+  import { formatTime, localDateKey, mainDestinationAirport } from '../lib/utils';
   import { toasts } from '../lib/toastStore';
   import { parseDayNote, serializeDayNote, type LegacyChecklistItem } from '../lib/dayNotes';
   import { stopColor as sharedStopColor } from '../lib/planColors';
@@ -1075,9 +1076,39 @@
       })),
   );
 
+  /* Until the route has a city, the map has only the stays to go on, and on a
+   * trip with a stopover hotel that is the stopover (Lisbon), not where the
+   * trip goes (Florianópolis). The flights' main destination is pinned too. */
+  const destinationCode = $derived(mapCities.length === 0 ? mainDestinationAirport(flights) : null);
+  let destination = $state<{ code: string; name: string; lat: number; lon: number } | null>(null);
+  $effect(() => {
+    const code = destinationCode;
+    if (!code) return;
+    if (untrack(() => destination?.code) === code) return;
+    let stale = false;
+    airportsApi
+      .get(code)
+      .then((a) => {
+        if (stale || a.latitude == null || a.longitude == null) return;
+        destination = { code, name: a.city_name || a.name || code, lat: a.latitude, lon: a.longitude };
+      })
+      .catch(() => {});
+    return () => { stale = true; };
+  });
+
   const mapPoints = $derived.by<MapPoint[]>(() => {
     const out: MapPoint[] = [];
     const sel = focusDay;
+    if (destinationCode && destination?.code === destinationCode) {
+      out.push({
+        id: `destination-${destination.code}`,
+        kind: 'destination',
+        title: `${destination.name} (${destination.code})`,
+        lat: destination.lat,
+        lon: destination.lon,
+        active: false,
+      });
+    }
     for (const s of stays) {
       if (s.place.lat == null || s.place.lon == null) continue;
       out.push({

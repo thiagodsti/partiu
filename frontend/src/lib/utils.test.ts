@@ -26,6 +26,7 @@ import {
   legDateKeys,
   legRoleFor,
   legStats,
+  mainDestinationAirport,
   localDateKey,
   seatMapUrl,
   segmentToLeg,
@@ -161,6 +162,42 @@ describe('calendar dates west of UTC', () => {
     expect(r).toContain('19');
     expect(r).toContain('26');
     expect(r).not.toContain('18');
+  });
+});
+
+// ---- mainDestinationAirport ----
+
+describe('mainDestinationAirport', () => {
+  const f = (dep: string, arr: string, depAt: string, arrAt: string) => ({
+    departure_airport: dep,
+    arrival_airport: arr,
+    departure_datetime: depAt,
+    arrival_datetime: arrAt,
+  });
+
+  // Stockholm → Lisbon (one night) → Florianópolis (three weeks) → back home.
+  const roundTrip = [
+    f('ARN', 'LIS', '2026-12-22T13:20:00Z', '2026-12-22T17:00:00Z'),
+    f('LIS', 'FLN', '2026-12-23T11:05:00Z', '2026-12-23T20:00:00Z'),
+    f('FLN', 'GRU', '2027-01-15T14:15:00Z', '2027-01-15T15:30:00Z'),
+    f('GRU', 'LIS', '2027-01-15T19:20:00Z', '2027-01-16T06:00:00Z'),
+    f('LIS', 'ARN', '2027-01-16T08:05:00Z', '2027-01-16T13:00:00Z'),
+  ];
+
+  it('picks the longest stay of a round trip, not the stopover', () => {
+    expect(mainDestinationAirport(roundTrip)).toBe('FLN');
+  });
+
+  it('does not depend on the order the flights come in', () => {
+    expect(mainDestinationAirport([...roundTrip].reverse())).toBe('FLN');
+  });
+
+  it('takes the last arrival of a one-way trip', () => {
+    expect(mainDestinationAirport(roundTrip.slice(0, 2))).toBe('FLN');
+  });
+
+  it('has nothing without dated flights', () => {
+    expect(mainDestinationAirport([])).toBeNull();
   });
 });
 

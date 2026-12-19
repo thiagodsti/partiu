@@ -10,7 +10,8 @@
   }
   export interface MapPoint {
     id: string;
-    kind: 'stay' | 'item';
+    /** 'destination': the trip's main destination, shown while there is no route yet. */
+    kind: 'stay' | 'item' | 'destination';
     title: string;
     lat: number;
     lon: number;
@@ -191,8 +192,10 @@
       const html =
         p.kind === 'stay'
           ? `<div class="plan-pin stay${p.active ? ' active' : ''}">🏨</div>`
-          : `<div class="plan-pin item${p.active ? ' active' : ''}${p.highlight ? ' highlight' : ''}" style="--c:${p.color ?? '#3b82f6'}">${escapeHtml(p.label ?? '')}</div>`;
-      const size = p.highlight ? 34 : p.active ? 26 : 18;
+          : p.kind === 'destination'
+            ? `<div class="plan-pin destination">📍</div>`
+            : `<div class="plan-pin item${p.active ? ' active' : ''}${p.highlight ? ' highlight' : ''}" style="--c:${p.color ?? '#3b82f6'}">${escapeHtml(p.label ?? '')}</div>`;
+      const size = p.highlight || p.kind === 'destination' ? 34 : p.active ? 26 : 18;
       const icon = Lf.divIcon({
         className: 'plan-pin-icon',
         html,
@@ -292,6 +295,10 @@
   :global(.plan-pin.stay) {
     background: #fff;
     font-size: 11px;
+  }
+  :global(.plan-pin.destination) {
+    background: #fff;
+    font-size: 18px;
   }
   :global(.plan-pin.item) {
     background: #fff;
