@@ -90,4 +90,19 @@ describe('PlanMap view', () => {
     await waitFor(() => expect(flyTo).toHaveBeenCalledWith([-27.6, -48.55], 12, expect.anything()));
     expect(flyToBounds).not.toHaveBeenCalled();
   });
+
+  it('does not re-fit when the same places only change order', async () => {
+    const a: MapPoint = { id: 'a', kind: 'item', title: 'A', lat: 1, lon: 1, active: false };
+    const b: MapPoint = { id: 'b', kind: 'item', title: 'B', lat: 2, lon: 2, active: false };
+    const { rerender } = render(PlanMap, { props: { cities: [], points: [a, b], lines: [], focus: [] } });
+    await waitFor(() => expect(flyToBounds).toHaveBeenCalledTimes(1));
+
+    await rerender({ cities: [], points: [b, a], lines: [], focus: [] });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(flyToBounds).toHaveBeenCalledTimes(1);
+
+    const c: MapPoint = { id: 'c', kind: 'item', title: 'C', lat: 3, lon: 3, active: false };
+    await rerender({ cities: [], points: [b, a, c], lines: [], focus: [] });
+    await waitFor(() => expect(flyToBounds).toHaveBeenCalledTimes(2));
+  });
 });

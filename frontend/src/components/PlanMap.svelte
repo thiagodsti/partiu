@@ -229,7 +229,9 @@
               ...ps.filter((p) => p.kind === 'stay').map((p) => [p.lat, p.lon] as [number, number]),
             ]
           : ps.map((p) => [p.lat, p.lon] as [number, number]);
-    const key = `${JSON.stringify(pts)}|${focusKey}`;
+    // The key ignores order: the same places in another order (two plan items
+    // swapped) fit the same bounds and must not undo the user's panning.
+    const key = `${pts.map((p) => p.join(',')).sort().join(';')}|${focusKey}`;
     if (key === lastFocus || pts.length === 0) return;
     lastFocus = key;
     if (pts.length === 1) map.flyTo(pts[0], pointZoom, { duration: 0.6 });
