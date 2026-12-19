@@ -13,6 +13,7 @@ from datetime import date
 
 from .domain import ITEM_STATUSES, MAX_STOP_DAYS, PlanItem, PlanStop, PlanTask
 from .repository import PlannerRepository
+from .route_suggestion import City, FlightLeg, StayNights, nearest_city, propose_route
 
 
 class TripAccessError(Exception):
@@ -78,6 +79,40 @@ class PlannerService:
             self._repository.list_items(trip_id),
             self._repository.list_tasks(trip_id),
         )
+
+    def suggest_route(self, trip_id: str, user_id: int) -> list[dict]:
+        """A route worked out from the trip's stays and flights; nothing is
+        written (see route_suggestion). Empty once the trip has a route."""
+        from ..stays.repository import StayRepository
+
+        self._check_access(trip_id, user_id)
+        if self._repository.list_stops(trip_id):
+            return []
+        stays = [
+            StayNights(
+                name=s.place.name,
+                lat=s.place.lat,
+                lon=s.place.lon,
+                country_code=s.place.country_code,
+                check_in_date=s.check_in_date,
+                check_out_date=s.check_out_date,
+            )
+            for s in StayRepository().list_for_trip(trip_id)
+        ]
+        flights = [FlightLeg(**f) for f in self._repository.list_route_flights(trip_id)]
+
+        def city_near(lat: float, lon: float) -> City | None:
+            return nearest_city(lat, lon, self._repository.airports_near(lat, lon))
+
+        def city_of_airport(iata: str) -> City | None:
+            a = self._repository.airport(iata)
+            if not a or not a.get("city_name"):
+                return None
+            return City(
+                a["city_name"], a.get("country_code"), a.get("latitude"), a.get("longitude")
+            )
+
+        return propose_route(stays, flights, city_near, city_of_airport)
 
     # --- stops -------------------------------------------------------------
     def create_stop(self, trip_id: str, user_id: int, data: dict) -> str:

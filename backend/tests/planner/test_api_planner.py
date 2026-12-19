@@ -267,3 +267,77 @@ class TestItemPhoto:
         ).json()["id"]
         auth_client.patch(f"/api/trips/{trip_id}/plan/items/{item_id}", json={"image_url": None})
         assert _plan(auth_client, trip_id)["items"][0]["image_url"] is None
+
+
+class TestRouteSuggestion:
+    """GET /plan/route-suggestion: a route from the stays and flights, nothing written."""
+
+    @staticmethod
+    def _seed(trip_id: str) -> None:
+        from backend.database import db_write
+
+        with db_write() as conn:
+            for code, city, country, lat, lon in (
+                ("LIS", "Lisbon", "PT", 38.7813, -9.1359),
+                ("FLN", "Florianópolis", "BR", -27.6703, -48.5525),
+            ):
+                conn.execute(
+                    """INSERT OR REPLACE INTO airports (iata_code, name, city_name, country_code,
+                           latitude, longitude, type, scheduled_service, name_folded, city_folded)
+                       VALUES (?, ?, ?, ?, ?, ?, 'large_airport', 1, ?, ?)""",
+                    (code, code, city, country, lat, lon, code.lower(), city.lower()),
+                )
+            user_id = conn.execute("SELECT user_id FROM trips WHERE id = ?", (trip_id,)).fetchone()[
+                0
+            ]
+            for n, (dep, arr, dep_at, arr_at) in enumerate(
+                (
+                    ("ARN", "LIS", "2027-03-22T13:20:00+00:00", "2027-03-22T17:00:00+00:00"),
+                    ("LIS", "FLN", "2027-03-23T11:05:00+00:00", "2027-03-23T20:00:00+00:00"),
+                    ("FLN", "ARN", "2027-04-10T14:00:00+00:00", "2027-04-11T08:00:00+00:00"),
+                )
+            ):
+                conn.execute(
+                    """INSERT INTO flights (id, user_id, trip_id, flight_number, departure_airport,
+                           departure_datetime, arrival_airport, arrival_datetime, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'now', 'now')""",
+                    (f"{trip_id}-f{n}", user_id, trip_id, f"TP{n}", dep, dep_at, arr, arr_at),
+                )
+
+    def test_proposes_the_cities_and_writes_nothing(self, auth_client):
+        trip_id = _trip(auth_client, "Floripa")
+        self._seed(trip_id)
+        r = auth_client.post(
+            f"/api/trips/{trip_id}/stays",
+            json={
+                "kind": "other",
+                "place": {
+                    "name": "Rua Joe Collaço, 902",
+                    "lat": -27.59,
+                    "lon": -48.51,
+                    "country_code": "BR",
+                },
+                "check_in_datetime": "2027-03-23T14:00",
+                "check_out_datetime": "2027-04-10T11:00",
+            },
+        )
+        assert r.status_code == 201, r.text
+        r = auth_client.get(f"/api/trips/{trip_id}/plan/route-suggestion")
+        assert r.status_code == 200
+        assert [(s["name"], s["start_date"], s["end_date"]) for s in r.json()["stops"]] == [
+            ("Lisbon", "2027-03-22", "2027-03-23"),
+            ("Florianópolis", "2027-03-23", "2027-04-10"),
+        ]
+        assert _plan(auth_client, trip_id)["stops"] == []
+
+    def test_nothing_once_the_trip_has_a_route(self, auth_client):
+        trip_id = _trip(auth_client, "Floripa")
+        self._seed(trip_id)
+        auth_client.post(f"/api/trips/{trip_id}/plan/stops", json=STOP)
+        r = auth_client.get(f"/api/trips/{trip_id}/plan/route-suggestion")
+        assert r.json() == {"stops": []}
+
+    def test_another_users_trip_is_not_found(self, auth_client, api_app):
+        trip_id = _trip(auth_client, "Floripa")
+        other = _make_user(api_app, "route_other")
+        assert other.get(f"/api/trips/{trip_id}/plan/route-suggestion").status_code == 404

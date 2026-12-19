@@ -82,6 +82,42 @@ def _task(row: sqlite3.Row) -> PlanTask:
 
 class PlannerRepository:
     # --- stops -------------------------------------------------------------
+    def list_route_flights(self, trip_id: str) -> list[dict]:
+        """The trip's flights, for the route proposal (cancelled ones left out)."""
+        with db_conn() as conn:
+            rows = conn.execute(
+                """SELECT departure_airport, arrival_airport, departure_datetime,
+                          arrival_datetime, departure_timezone, arrival_timezone
+                     FROM flights
+                    WHERE trip_id = ? AND (status IS NULL OR status != 'cancelled')
+                    ORDER BY departure_datetime""",
+                (trip_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def airports_near(self, lat: float, lon: float, degrees: float = 1.0) -> list[dict]:
+        """Airports with scheduled service in a box around a point (about 110 km
+        a side per degree of latitude); the caller measures the real distance."""
+        with db_conn() as conn:
+            rows = conn.execute(
+                """SELECT iata_code, city_name, country_code, latitude, longitude
+                     FROM airports
+                    WHERE scheduled_service = 1
+                      AND latitude BETWEEN ? AND ?
+                      AND longitude BETWEEN ? AND ?""",
+                (lat - degrees, lat + degrees, lon - degrees * 2, lon + degrees * 2),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def airport(self, iata: str) -> dict | None:
+        with db_conn() as conn:
+            row = conn.execute(
+                """SELECT iata_code, city_name, country_code, latitude, longitude
+                     FROM airports WHERE iata_code = ?""",
+                (iata.upper(),),
+            ).fetchone()
+        return dict(row) if row else None
+
     def list_stops(self, trip_id: str) -> list[PlanStop]:
         with db_conn() as conn:
             rows = conn.execute(
