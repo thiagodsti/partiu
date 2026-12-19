@@ -190,7 +190,7 @@
 
 <div class="people">
   {#if loading}
-    <p class="people-empty">{$t('common.loading')}</p>
+    <p class="people-empty">{$t('trip_people.loading')}</p>
   {:else if loadError}
     <p class="people-error">{loadError}</p>
   {:else}

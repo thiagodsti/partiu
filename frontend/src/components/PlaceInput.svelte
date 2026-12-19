@@ -145,16 +145,19 @@
   }
 
   function onKeydown(e: KeyboardEvent) {
-    if (!open || results.length === 0) return;
+    // `highlighted` indexes the rows as drawn, which are `grouped`, not the
+    // geocoder's order in `results`: Enter on a highlighted venue used to pick
+    // whatever sat at that index before the venues were moved up.
+    if (!open || grouped.length === 0) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      highlighted = (highlighted + 1) % results.length;
+      highlighted = (highlighted + 1) % grouped.length;
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      highlighted = highlighted <= 0 ? results.length - 1 : highlighted - 1;
+      highlighted = highlighted <= 0 ? grouped.length - 1 : highlighted - 1;
     } else if (e.key === 'Enter' && highlighted >= 0) {
       e.preventDefault();
-      pick(results[highlighted]);
+      pick(grouped[highlighted]);
     } else if (e.key === 'Escape') {
       open = false;
       highlighted = -1;

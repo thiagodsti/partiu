@@ -290,7 +290,7 @@
 
   async function deleteExpense(expense: TripExpense) {
     const label = `${expense.description} – ${formatAmount(expense.amount)} ${expense.currency}`;
-    if (!confirm(`Delete expense "${label}"?`)) return;
+    if (!confirm($t('expenses.delete_confirm_named', { values: { label } }))) return;
     try {
       await expensesApi.delete(tripId, expense.id);
       await refresh();

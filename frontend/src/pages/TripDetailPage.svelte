@@ -501,7 +501,7 @@
       const invited = shareUsername.trim();
       await sharesApi.shareTrip(trip.id, invited);
       shareUsername = "";
-      shareSuccess = `Invitation sent to ${invited}`;
+      shareSuccess = $t("trip.share_sent", { values: { name: invited } });
       await loadCollaborators();
     } catch (err) {
       shareError = (err as Error).message;
@@ -928,7 +928,7 @@
             </ul>
           {:else}
             <p style="font-size:0.85rem;color:var(--text-muted)">
-              No collaborators yet.
+              {$t("trip.no_collaborators")}
             </p>
           {/if}
         </div>
