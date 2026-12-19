@@ -93,7 +93,10 @@
     L = await import('leaflet');
     if (!mapEl || disposed) return;
     const m = L.map(mapEl, { zoomControl: true, scrollWheelZoom: true });
-    m.setView([30, 110], 3);
+    // The whole world until there is something to fit to. This used to be
+    // [30, 110], a view of China left over from the trip the organizer was
+    // built on: a trip with no route yet stayed there.
+    m.setView([20, 0], 2);
     layer = L.layerGroup().addTo(m);
     map = m;
     // Leaflet measures its box once; when the page around it changes width
@@ -205,12 +208,20 @@
 
   // Re-fit only when the focus changes, not on every redraw, so editing an
   // item does not yank the view away from where the user has panned.
+  // Without a focus it fits the route; a trip with no route yet (only a
+  // booked hotel, say) fits its stays and places instead.
   let lastFocus = '';
   $effect(() => {
     const f = focus;
     const cs = cities;
+    const ps = points;
     if (!map || !L) return;
-    const pts = f.length > 0 ? f : cs.map((c) => [c.lat, c.lon] as [number, number]);
+    const pts =
+      f.length > 0
+        ? f
+        : cs.length > 0
+          ? cs.map((c) => [c.lat, c.lon] as [number, number])
+          : ps.map((p) => [p.lat, p.lon] as [number, number]);
     const key = `${JSON.stringify(pts)}|${focusKey}`;
     if (key === lastFocus || pts.length === 0) return;
     lastFocus = key;
