@@ -49,6 +49,19 @@ class PlanDTO(BaseModel):
     tasks: list[PlanTaskDTO]
 
 
+class SuggestedStopDTO(BaseModel):
+    name: str
+    lat: float | None
+    lon: float | None
+    country_code: str | None
+    start_date: str
+    end_date: str
+
+
+class RouteSuggestionDTO(BaseModel):
+    stops: list[SuggestedStopDTO]
+
+
 class CreateStopDTO(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     lat: float | None = None

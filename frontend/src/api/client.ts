@@ -67,6 +67,7 @@ import type {
   DayBusy,
   ArrangeResponse,
   SuggestResponse,
+  SuggestedStop,
 } from './types';
 
 import { scheduleTripSync, tripOfPath } from '../lib/offline';
@@ -470,6 +471,8 @@ export const notificationsApi = {
 
 export const plannerApi = {
   get: (tripId: string) => get<TripPlan>(`/api/trips/${tripId}/plan`),
+  routeSuggestion: (tripId: string) =>
+    get<{ stops: SuggestedStop[] }>(`/api/trips/${tripId}/plan/route-suggestion`),
   createStop: (tripId: string, data: Omit<PlanStop, 'id' | 'notes'> & { notes?: string | null }) =>
     post<{ id: string }>(`/api/trips/${tripId}/plan/stops`, data),
   updateStop: (tripId: string, id: string, data: Partial<Omit<PlanStop, 'id'>>) =>

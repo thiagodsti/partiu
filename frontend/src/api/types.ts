@@ -641,6 +641,9 @@ export interface PlanStop {
   notes: string | null;
 }
 
+/** A route stop worked out from the stays and flights; not saved. */
+export type SuggestedStop = Omit<PlanStop, 'id' | 'notes'>;
+
 export type PlanItemStatus = 'idea' | 'todo' | 'booked' | 'done';
 
 /** Something to do. `date` null = an idea not yet placed on a day. */

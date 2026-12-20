@@ -26,6 +26,7 @@
     TripStay,
     Participant,
     PlanStop,
+    SuggestedStop,
     PlanItem,
     PlanItemStatus,
     PlanTask,
@@ -48,7 +49,7 @@
   import { formatTime, localDateKey, mainDestinationAirport } from '../lib/utils';
   import { toasts } from '../lib/toastStore';
   import { parseDayNote, serializeDayNote, type LegacyChecklistItem } from '../lib/dayNotes';
-  import { stopColor as sharedStopColor } from '../lib/planColors';
+  import { PLAN_COLORS, stopColor as sharedStopColor } from '../lib/planColors';
 
   interface Props {
     params: { id: string };
@@ -427,6 +428,86 @@
       stops = (await plannerApi.get(params.id)).stops;
     } catch (err) {
       toasts.show((err as Error).message, 'error');
+    }
+  }
+
+  // ---- Route proposed from the bookings ------------------------------------
+  //
+  // An empty route, while the stays and flights already say where each night
+  // is spent: the server works the route out (nothing is written) and the
+  // page offers it. Accepting creates the stops one by one, as if typed;
+  // "Not now" hides it for this trip on this device.
+  let routeSuggestion = $state<SuggestedStop[]>([]);
+  let routeSuggestionBusy = $state(false);
+  const routeDismissKey = $derived(`partiu.routeSuggestion.dismissed.${params.id}`);
+  let routeDismissed = $state(false);
+  $effect(() => {
+    try {
+      routeDismissed = localStorage.getItem(routeDismissKey) === '1';
+    } catch {
+      routeDismissed = false;
+    }
+  });
+  // Re-asked when the bookings change (a stay added from this page, say).
+  const bookingsKey = $derived(
+    `${stops.length}|${stays.map((s) => `${s.id}:${s.check_in_date}:${s.check_out_date}:${s.place.lat},${s.place.lon}:${s.place.name}:${s.place.country_code}`).join(',')}|${flights.map((f) => `${f.id}:${f.departure_datetime}:${f.arrival_datetime}:${f.arrival_airport}`).join(',')}`,
+  );
+  $effect(() => {
+    const key = bookingsKey;
+    // Cleared first: a proposal for the old bookings must not be accepted
+    // while the new one is on its way.
+    routeSuggestion = [];
+    if (loading || stops.length > 0 || routeDismissed) return;
+    let stale = false;
+    plannerApi
+      .routeSuggestion(params.id)
+      .then((r) => { if (!stale && key === bookingsKey) routeSuggestion = r.stops; })
+      .catch(() => { if (!stale) routeSuggestion = []; });
+    return () => { stale = true; };
+  });
+
+  function suggestedNights(s: SuggestedStop): number {
+    return Math.round((Date.parse(s.end_date) - Date.parse(s.start_date)) / 86_400_000);
+  }
+
+  // All or nothing: if one stop fails, the ones already made are taken back,
+  // so the whole proposal stays on offer instead of half a route.
+  async function acceptRouteSuggestion() {
+    if (routeSuggestionBusy) return;
+    routeSuggestionBusy = true;
+    const created: string[] = [];
+    try {
+      for (const s of routeSuggestion) created.push((await api.createStop(params.id, s)).id);
+      routeSuggestion = [];
+    } catch (err) {
+      toasts.show((err as Error).message, 'error');
+      for (const id of created) await api.deleteStop(params.id, id).catch(() => {});
+    } finally {
+      try {
+        stops = (await plannerApi.get(params.id)).stops;
+      } catch {
+        /* the next load reconciles */
+      }
+      routeSuggestionBusy = false;
+    }
+  }
+
+  function dismissRouteSuggestion() {
+    routeDismissed = true;
+    try {
+      localStorage.setItem(routeDismissKey, '1');
+    } catch {
+      /* private mode: hidden until the page is reloaded */
+    }
+  }
+
+  // "Not now" is not "never": the route section offers the proposal again.
+  function restoreRouteSuggestion() {
+    routeDismissed = false;
+    try {
+      localStorage.removeItem(routeDismissKey);
+    } catch {
+      /* private mode: nothing was stored */
     }
   }
 
@@ -1354,6 +1435,29 @@
     <!-- Route -->
     <section class="route" aria-label={$t('organizer.route')}>
       <h2>{$t('organizer.route')}</h2>
+      {#if routeSuggestion.length > 0}
+        <div class="route-suggestion" data-testid="route-suggestion">
+          <p class="route-suggestion-intro">{$t('organizer.route_suggestion_intro')}</p>
+          <div class="route-chips">
+            {#each routeSuggestion as s, i (`${s.name}-${s.start_date}`)}
+              {#if i > 0}<span class="route-arrow">→</span>{/if}
+              <span class="stop-chip suggested" style="--stop:{PLAN_COLORS[i % PLAN_COLORS.length]}">
+                <span class="stop-dot"></span>
+                <span class="stop-name">{s.name}</span>
+                <span class="stop-dates">{dayMonth(s.start_date)} – {dayMonth(s.end_date)} · {$t('organizer.nights', { values: { n: suggestedNights(s) } })}</span>
+              </span>
+            {/each}
+          </div>
+          <div class="route-suggestion-actions">
+            <button class="btn btn-primary btn-sm" data-testid="route-suggestion-accept" disabled={routeSuggestionBusy} onclick={acceptRouteSuggestion}>
+              {$t('organizer.route_suggestion_accept')}
+            </button>
+            <button class="btn btn-secondary btn-sm" data-testid="route-suggestion-dismiss" disabled={routeSuggestionBusy} onclick={dismissRouteSuggestion}>
+              {$t('organizer.route_suggestion_dismiss')}
+            </button>
+          </div>
+        </div>
+      {/if}
       <div class="route-chips">
         {#each stops as stop, i (stop.id)}
           {#if i > 0}<span class="route-arrow">→</span>{/if}
@@ -1373,6 +1477,9 @@
           {/if}
         {/each}
         <button class="btn btn-secondary btn-sm" data-testid="add-stop" onclick={openNewStop}>+ {$t('organizer.add_city')}</button>
+        {#if routeDismissed && stops.length === 0 && (stays.length > 0 || flights.length > 0)}
+          <button class="btn btn-secondary btn-sm" data-testid="route-suggestion-restore" onclick={restoreRouteSuggestion}>✨ {$t('organizer.route_suggestion_show')}</button>
+        {/if}
       </div>
 
       {#if stopForm}
@@ -2062,6 +2169,28 @@
   }
   .route-arrow {
     color: var(--text-muted);
+  }
+  .route-suggestion {
+    border: 1px dashed var(--border);
+    border-radius: var(--radius-md, 8px);
+    padding: var(--space-sm) var(--space-md);
+    margin-bottom: var(--space-md);
+    display: grid;
+    gap: var(--space-sm);
+  }
+  .route-suggestion-intro {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+  }
+  .route-suggestion-actions {
+    display: flex;
+    gap: var(--space-sm);
+    flex-wrap: wrap;
+  }
+  .stop-chip.suggested {
+    border-style: dashed;
+    cursor: default;
   }
   .stop-chip {
     display: inline-flex;

@@ -1,6 +1,7 @@
 """Trip organizer API routes.
 
 GET    /api/trips/{trip_id}/plan                    — stops, items and tasks
+GET    /api/trips/{trip_id}/plan/route-suggestion   — a route from the stays and flights (nothing written)
 POST   /api/trips/{trip_id}/plan/stops              — add a city to the route
 PATCH  /api/trips/{trip_id}/plan/stops/{id}
 DELETE /api/trips/{trip_id}/plan/stops/{id}
@@ -27,6 +28,8 @@ from .dto import (
     PlanItemDTO,
     PlanStopDTO,
     PlanTaskDTO,
+    RouteSuggestionDTO,
+    SuggestedStopDTO,
     UpdateItemDTO,
     UpdateStopDTO,
     UpdateTaskDTO,
@@ -61,6 +64,12 @@ def get_plan(trip_id: str, user: dict = Depends(get_current_user)):
         items=[PlanItemDTO(**{k: getattr(i, k) for k in PlanItemDTO.model_fields}) for i in items],
         tasks=[PlanTaskDTO(**{k: getattr(t, k) for k in PlanTaskDTO.model_fields}) for t in tasks],
     )
+
+
+@router.get(_BASE + "/route-suggestion", response_model=RouteSuggestionDTO)
+def get_route_suggestion(trip_id: str, user: dict = Depends(get_current_user)):
+    stops = _call(planner_service.suggest_route, trip_id, user["id"])
+    return RouteSuggestionDTO(stops=[SuggestedStopDTO(**s) for s in stops])
 
 
 @router.post(_BASE + "/stops", status_code=201, response_model=CreatedDTO)
