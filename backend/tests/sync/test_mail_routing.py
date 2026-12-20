@@ -52,7 +52,7 @@ def _creds(user_id=1):
     }
 
 
-def _mail(ref, to, sender="tickets@airline.test"):
+def _mail(ref, to, sender="tickets@airline.test", delivered=None):
     return EmailMessage(
         message_id=f"<{ref}@example.com>",
         sender=sender,
@@ -60,6 +60,7 @@ def _mail(ref, to, sender="tickets@airline.test"):
         body=BODY.format(ref=ref, num=next(_numbers)),
         date=datetime(2027, 8, 1, tzinfo=UTC),
         recipients=to,
+        delivered_to=delivered or [],
     )
 
 
@@ -82,20 +83,18 @@ def _refs_by_user(conn) -> dict[int, set[str]]:
 
 
 class TestMessageRecipients:
-    def test_reads_visible_and_delivery_headers(self):
+    def test_visible_and_delivery_headers_apart(self):
         msg = email.message_from_string(
             "To: Ana <ANA@example.com>, x@y.test\n"
             "Cc: bob@example.com\n"
             "Delivered-To: box@gmail.test\n"
-            "X-Forwarded-To: box@gmail.test\n"
+            "X-Forwarded-To: trips@example.com\n"
             "Subject: hi\n\nbody"
         )
-        assert message_recipients(msg) == [
-            "ana@example.com",
-            "x@y.test",
-            "bob@example.com",
-            "box@gmail.test",
-        ]
+        assert message_recipients(msg) == (
+            ["ana@example.com", "x@y.test", "bob@example.com"],
+            ["box@gmail.test", "trips@example.com"],
+        )
 
 
 @pytest.mark.usefixtures("test_db")
@@ -132,6 +131,65 @@ class TestRouting:
             3: {"RTBOB1"},  # empty allowed list: anyone, as in the SMTP server
         }
         assert set(summary["routed"]) == {2, 3}
+
+    def test_typed_address_decides_over_delivery_headers(self, test_db, inbox):
+        """A mistyped address routed into the mailbox through the collector's
+        own address must not land in the collector's account; a Bcc copy,
+        which names its address only in a delivery header, is routed."""
+        from backend.sync.mail_routing import set_collector
+        from backend.sync.pipeline import run_email_sync_for_user
+
+        conn = _users(test_db)
+        set_collector(1, True)
+        inbox.extend(
+            [
+                _mail(
+                    "RTTYP1",
+                    ["anna@example.com"],
+                    sender="ana@gmail.test",
+                    delivered=["trips@example.com"],
+                ),
+                _mail(
+                    "RTBCC1",
+                    ["someone@else.test"],
+                    sender="ana@gmail.test",
+                    delivered=["ana@example.com"],
+                ),
+            ]
+        )
+        run_email_sync_for_user(_creds())
+        assert _refs_by_user(conn) == {2: {"RTBCC1"}}
+
+    def test_another_collector_meanwhile_routes_nothing(self, test_db):
+        from backend.sync.mail_routing import route_emails, set_collector
+
+        _users(test_db)
+        set_collector(2, True)  # Ana's mailbox became the collector
+        mails = [_mail("RTX1", ["bob@example.com"])]
+        assert route_emails(mails, 1) == {1: mails}
+
+    def test_a_failed_user_keeps_the_checkpoint(self, test_db, inbox, monkeypatch):
+        import backend.sync.pipeline as pipeline
+        from backend.sync.mail_routing import set_collector
+        from backend.sync.repository import SyncRepository
+
+        _users(test_db)
+        set_collector(1, True)
+        inbox.extend([_mail("RTOWN2", ["trips@example.com"]), _mail("RTBOB3", ["bob@example.com"])])
+        real = pipeline._process_emails
+
+        def flaky(emails, user_id, **kwargs):
+            if user_id == 3:
+                raise RuntimeError("disk full")
+            return real(emails, user_id, **kwargs)
+
+        monkeypatch.setattr(pipeline, "_process_emails", flaky)
+        summary = pipeline.run_email_sync_for_user(_creds())
+        assert summary["routed"][3]["failed"] is True
+        state = SyncRepository().get_latest_state(1)
+        assert state is not None
+        assert state.status == "error"
+        assert not state.last_synced_at
 
     def test_only_the_collector_routes(self, test_db, inbox):
         """Bob's own mailbox cannot put mail into the owner's account."""
@@ -213,16 +271,48 @@ class TestSettings:
         assert collector_user_id() == 1
         assert service.get_settings(owner).mail_route_by_recipient is True
 
-    def test_needs_a_recipient_address(self, test_db):
+    @pytest.mark.parametrize("address", ["", "trips@", "trips@localhost", "no-at.example.com"])
+    def test_needs_a_full_recipient_address(self, test_db, address):
         from backend.settings.errors import ValidationError
         from backend.settings.service import SettingsService
+        from backend.sync.mail_routing import collector_user_id
 
         _users(test_db)
         with pytest.raises(ValidationError):
             SettingsService().update_settings(
-                {"id": 1, "is_admin": True, "smtp_recipient_address": ""},
+                {"id": 1, "is_admin": True, "smtp_recipient_address": address},
                 {"mail_route_by_recipient": True},
             )
+        assert collector_user_id() is None
+
+    def test_collector_cannot_clear_its_address(self, test_db):
+        from backend.settings.errors import ValidationError
+        from backend.settings.service import SettingsService
+        from backend.sync.mail_routing import set_collector
+
+        conn = _users(test_db)
+        set_collector(1, True)
+        owner = {"id": 1, "is_admin": True, "smtp_recipient_address": "trips@example.com"}
+        with pytest.raises(ValidationError):
+            SettingsService().update_settings(owner, {"smtp_recipient_address": "trips@"})
+        row = conn.execute("SELECT smtp_recipient_address FROM users WHERE id = 1").fetchone()
+        assert row[0] == "trips@example.com"
+        # Turning routing off in the same request lets it go.
+        SettingsService().update_settings(
+            owner, {"smtp_recipient_address": "", "mail_route_by_recipient": False}
+        )
+
+    def test_everyone_sees_that_routing_is_on(self, test_db):
+        from backend.settings.service import SettingsService
+        from backend.sync.mail_routing import set_collector
+
+        _users(test_db)
+        ana = {"id": 2, "username": "ana", "is_admin": False}
+        assert SettingsService().get_settings(ana).mail_routing is False
+        set_collector(1, True)
+        settings = SettingsService().get_settings(ana)
+        assert settings.mail_routing is True
+        assert settings.mail_route_by_recipient is None
 
     def test_not_for_non_admins(self, test_db):
         from backend.settings.errors import AdminRequiredError

@@ -1157,7 +1157,14 @@ def run_email_sync_for_user(user: dict) -> dict:
 
         _send_sync_notifications(user_id, result["flights_created"])
 
-        _set_sync_complete(user_id, now_iso())
+        failed = [str(uid) for uid, r in routed_summary.items() if r.get("failed")]
+        if failed:
+            # The checkpoint stays where it was, so the next sync fetches the
+            # failed users' mail again (what was imported is in the ledger).
+            err_msg = "Routed mail could not be imported for user(s) " + ", ".join(failed)
+            _set_sync_status(user_id, "error", err_msg)
+        else:
+            _set_sync_complete(user_id, now_iso())
 
         summary = {
             "status": "success",
@@ -1208,10 +1215,11 @@ def _process_routed_emails(routed: dict[int, list], *, use_llm: bool, skip_dedup
                 "emails": len(batch),
                 "flights_created": other["flights_created"],
                 "flights_updated": other["flights_updated"],
+                "errors": other["errors"],
             }
         except Exception as e:
             logger.error("User %d: routed mail failed: %s", other_id, e, exc_info=True)
-            summary[other_id] = {"emails": len(batch), "error": str(e)}
+            summary[other_id] = {"emails": len(batch), "error": str(e), "failed": True}
     return summary
 
 

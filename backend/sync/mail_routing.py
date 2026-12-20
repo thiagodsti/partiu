@@ -8,8 +8,9 @@ built-in SMTP server routes on.
 
 When the collector syncs, a mail goes to:
 
-- the users whose recipient address is among its recipients (To, Cc and the
-  delivery headers forwarders add), if its sender is in that user's allowed
+- the users whose recipient address is among its recipients (To and Cc; the
+  delivery headers forwarders add only when those name no address on the
+  domain), if its sender is in that user's allowed
   senders (an empty list allows anyone, as in the SMTP server);
 - the collector itself when it names no address on the domain at all (an
   airline writing straight to the mailbox), as before the feature existed;
@@ -23,11 +24,13 @@ put bookings into another account by mailing themselves "To: trips@...".
 
 import email.utils
 import logging
+import re
 from collections.abc import Iterable
 
 logger = logging.getLogger(__name__)
 
 COLLECTOR_SETTING = "mail_collector_user_id"
+_ADDRESS_RE = re.compile(r"[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+")
 
 
 def collector_user_id() -> int | None:
@@ -56,10 +59,12 @@ def _domain(address: str | None) -> str | None:
     return address.rsplit("@", 1)[1].strip().lower() or None
 
 
-def routing_domain() -> str | None:
-    """The domain the collector's own recipient address is on, if routing is on."""
+def routing_domain(collector_id: int | None = None) -> str | None:
+    """The domain routed: that of the collector's own recipient address. With
+    ``collector_id``, only if that user is still the collector, so a mailbox
+    is never routed by the domain of another user made collector meanwhile."""
     collector = collector_user_id()
-    if collector is None:
+    if collector is None or (collector_id is not None and collector != collector_id):
         return None
     from ..database import db_conn
 
@@ -67,7 +72,13 @@ def routing_domain() -> str | None:
         row = conn.execute(
             "SELECT smtp_recipient_address FROM users WHERE id = ?", (collector,)
         ).fetchone()
-    return _domain(row["smtp_recipient_address"] if row else None)
+    address = row["smtp_recipient_address"] if row else None
+    return _domain(address) if is_routable_address(address) else None
+
+
+def is_routable_address(address: str | None) -> bool:
+    """A full address with a dotted domain: what a collector needs as its own."""
+    return bool(address and _ADDRESS_RE.fullmatch(address.strip()))
 
 
 def _parse_allowed(raw: str | None) -> set[str]:
@@ -96,15 +107,19 @@ def route_emails(emails: Iterable, collector_id: int) -> dict[int, list]:
     """Split the collector's mail by user id (see the module docstring)."""
     emails = list(emails)
     routed: dict[int, list] = {}
-    domain = routing_domain()
+    domain = routing_domain(collector_id)
     if domain is None:
         routed[collector_id] = emails
         return routed
 
     users = _users_on_domain(domain)
     for msg in emails:
-        recipients = getattr(msg, "recipients", None) or []
-        on_domain = [a for a in recipients if _domain(a) == domain]
+        # The addresses the sender typed decide; delivery headers only when
+        # none of those is on the domain (a Bcc), as they may name the
+        # collector's own address for a mail sent to a mistyped one.
+        on_domain = [a for a in getattr(msg, "recipients", []) if _domain(a) == domain]
+        if not on_domain:
+            on_domain = [a for a in getattr(msg, "delivered_to", []) if _domain(a) == domain]
         if not on_domain:
             routed.setdefault(collector_id, []).append(msg)
             continue

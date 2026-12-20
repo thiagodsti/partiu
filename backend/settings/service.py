@@ -102,6 +102,7 @@ class SettingsService:
                 raise ValidationError(f"Unsupported currency: {updates['default_currency']}")
             user_updates["default_currency"] = currency
 
+        self._check_routing_address(user, updates, user_updates)
         if user_updates:
             self._repository.update_user_settings(user["id"], user_updates)
 
@@ -137,18 +138,31 @@ class SettingsService:
             if "mail_route_by_recipient" in updates:
                 from ..sync.mail_routing import set_collector
 
-                on = bool(updates["mail_route_by_recipient"])
-                if on:
-                    address = (
-                        user_updates.get("smtp_recipient_address")
-                        if "smtp_recipient_address" in user_updates
-                        else user.get("smtp_recipient_address")
-                    ) or ""
-                    if "@" not in address:
-                        raise ValidationError(
-                            "Set your recipient address first: its domain is the one routed"
-                        )
-                set_collector(user["id"], on)
+                set_collector(user["id"], bool(updates["mail_route_by_recipient"]))
+
+    @staticmethod
+    def _check_routing_address(user: dict, updates: dict, user_updates: dict) -> None:
+        """A collector mailbox (sync/mail_routing.py) routes the domain of its
+        owner's recipient address: while routing is to be on for this user,
+        that address must be a full one. Checked before anything is saved."""
+        from ..sync.mail_routing import collector_user_id, is_routable_address
+
+        if "mail_route_by_recipient" in updates:
+            if not user.get("is_admin"):
+                return  # refused as a global setting below
+            on = bool(updates["mail_route_by_recipient"])
+        else:
+            on = collector_user_id() == user["id"]
+        if not on:
+            return
+        address = user_updates.get(
+            "smtp_recipient_address", user.get("smtp_recipient_address") or ""
+        )
+        if not is_routable_address(address):
+            raise ValidationError(
+                "Mail routing needs your recipient address (name@your-domain): "
+                "its domain is the one routed"
+            )
 
     def test_imap(
         self,
