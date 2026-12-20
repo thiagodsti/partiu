@@ -474,7 +474,9 @@ class TripRepository:
                 ).fetchall()
             ]
             origin = flights[0]["departure_airport"] if flights else None
-            destination = main_destination(flights, origin) if origin else None
+            # On flights, not origin: a flight saved without a departure airport
+            # still names where the trip goes.
+            destination = main_destination(flights, origin or "") if flights else None
             conn.execute(
                 "UPDATE trips SET origin_airport = ?, destination_airport = ? WHERE id = ?",
                 (origin, destination, trip_id),
