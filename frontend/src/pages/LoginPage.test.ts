@@ -217,6 +217,23 @@ describe('LoginPage', () => {
       expect(container.querySelector('[data-testid="oidc-signin"]')).toBeNull();
     });
 
+    it('shows only the provider button when the server takes no password', async () => {
+      mockPublicConfig.mockResolvedValue({ ...enabled, password_login: false });
+      const { container, findByTestId } = render(LoginPage);
+      const button = await findByTestId('oidc-signin');
+      expect(button).toHaveClass('btn-primary');
+      expect(container.querySelector('#login-username')).toBeNull();
+      expect(container.querySelector('#login-password')).toBeNull();
+      expect(container.querySelector('.oidc-divider')).toBeNull();
+    });
+
+    it('keeps the password form if there is no provider to fall back on', async () => {
+      mockPublicConfig.mockResolvedValue({ ...enabled, oidc_enabled: false, password_login: false });
+      const { container } = render(LoginPage);
+      await waitFor(() => expect(mockPublicConfig).toHaveBeenCalled());
+      expect(container.querySelector('#login-username')).toBeInTheDocument();
+    });
+
     it('starts a sign-in from the provider button', async () => {
       mockPublicConfig.mockResolvedValue(enabled);
       mockStartOidc.mockResolvedValue(null);

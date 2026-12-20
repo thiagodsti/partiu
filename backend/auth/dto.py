@@ -90,6 +90,9 @@ class PublicConfigDTO(BaseModel):
     # name on its button. Both say nothing a visitor could not see anyway.
     oidc_enabled: bool = False
     oidc_provider_name: str = ""
+    # Whether the username and password form works for this visitor (it can
+    # depend on where they connect from: backend/auth/password_login.py).
+    password_login: bool = True
 
 
 class RequiresTwoFADTO(BaseModel):

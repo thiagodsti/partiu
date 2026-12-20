@@ -9,6 +9,40 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+
+@pytest.fixture(autouse=True)
+def _no_dns(monkeypatch):
+    """These tests mock HTTP; the pre-connection SSRF check would otherwise look
+    the example hostnames up for real (TestSsrfCheck covers it)."""
+    monkeypatch.setattr(
+        "backend.integrations.immich.client.validate_external_url", lambda *a, **k: a[0]
+    )
+
+
+class TestSsrfCheck:
+    def test_refuses_a_lan_target_before_connecting(self, monkeypatch):
+        import socket
+
+        from backend import validation
+        from backend.integrations.immich import client
+
+        monkeypatch.setattr(client, "validate_external_url", validation.validate_external_url)
+        monkeypatch.setattr(
+            socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", ("192.168.1.1", 0))]
+        )
+        with patch("backend.integrations.immich.client.httpx.AsyncClient") as http:
+            with pytest.raises(ValueError, match="private or local address"):
+                asyncio.run(client.test_connection("https://photos.example.com", "key"))
+            assert asyncio.run(client.album_exists("https://photos.example.com", "k", "a")) is True
+            with pytest.raises(ValueError):
+                asyncio.run(
+                    client.create_trip_album(
+                        "https://photos.example.com", "k", "Trip", "2026-01-01", "2026-01-02"
+                    )
+                )
+            http.assert_not_called()
+
+
 # ---------------------------------------------------------------------------
 # immich.py unit tests
 # ---------------------------------------------------------------------------

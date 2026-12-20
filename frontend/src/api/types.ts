@@ -37,6 +37,9 @@ export interface PublicConfig {
   /** Sign-in through an OpenID Connect provider is offered, under this name. */
   oidc_enabled?: boolean;
   oidc_provider_name?: string;
+  /** False when the username and password form does not work for this visitor:
+   * the provider is the only way in (PASSWORD_LOGIN on the server). */
+  password_login?: boolean;
 }
 
 export interface OidcStartResponse {

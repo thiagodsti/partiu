@@ -163,9 +163,47 @@ def init_database():
     _run_alembic_migrations()
     _encrypt_existing_credentials()
     _migrate_legacy_encryption()
+    _encrypt_totp_secrets()
+    _sweep_orphan_files()
     AircraftTypeRepository().normalize_existing_flight_types()
     AircraftTypeRepository().seed_if_empty()
     logger.info("Database ready")
+
+
+def _sweep_orphan_files() -> None:
+    """Delete document and boarding pass files nothing references (storage_sweep)."""
+    from .storage_sweep import sweep_orphan_files
+
+    try:
+        sweep_orphan_files()
+    except Exception:
+        # Housekeeping: never the reason the app does not start.
+        logger.exception("Orphan file sweep failed")
+
+
+def _encrypt_totp_secrets() -> None:
+    """One-time migration: encrypt the 2FA (TOTP) secrets stored before they
+    were encrypted at rest. Reading tolerates both forms (crypto.decrypt passes
+    plaintext through), so this only closes the window for old rows."""
+    if get_global_setting("totp_secrets_encrypted") == "1":
+        return
+    from .crypto import encrypt, is_encrypted
+
+    count = 0
+    with db_write() as conn:
+        rows = conn.execute(
+            "SELECT id, totp_secret FROM users WHERE totp_secret IS NOT NULL AND totp_secret != ''"
+        ).fetchall()
+        for row in rows:
+            if not is_encrypted(row["totp_secret"]):
+                conn.execute(
+                    "UPDATE users SET totp_secret = ? WHERE id = ?",
+                    (encrypt(row["totp_secret"]), row["id"]),
+                )
+                count += 1
+    if count:
+        logger.info("Encrypted %d 2FA secret(s) at rest", count)
+    set_global_setting("totp_secrets_encrypted", "1")
 
 
 def _migrate_legacy_encryption() -> None:

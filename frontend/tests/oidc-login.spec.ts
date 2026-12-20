@@ -102,3 +102,25 @@ test('the installed app shows the code to confirm and can cancel', async ({ page
   await expect(panel).toHaveCount(0);
   await expect(page.getByTestId('oidc-signin')).toBeVisible();
 });
+
+test('with password sign-in off, the provider button is the whole page', async ({ page }) => {
+  await page.route('**/api/auth/public-config', (route) =>
+    route.fulfill({ json: { ...enabledConfig, password_login: false } }),
+  );
+  await page.goto(`${BASE_URL}/#/login`);
+  const button = page.getByTestId('oidc-signin');
+  await expect(button).toHaveText('Sign in with Pocket ID');
+  await expect(button).toHaveClass(/btn-primary/);
+  await expect(page.locator('#login-username')).toHaveCount(0);
+  await expect(page.locator('#login-password')).toHaveCount(0);
+  await expect(page.locator('.oidc-divider')).toHaveCount(0);
+});
+
+test('without a provider the password form stays, whatever the flag says', async ({ page }) => {
+  await page.route('**/api/auth/public-config', (route) =>
+    route.fulfill({ json: { ...enabledConfig, oidc_enabled: false, password_login: false } }),
+  );
+  await page.goto(`${BASE_URL}/#/login`);
+  await expect(page.locator('#login-username')).toBeVisible();
+  await expect(page.getByTestId('oidc-signin')).toHaveCount(0);
+});

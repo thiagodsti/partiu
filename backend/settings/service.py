@@ -152,7 +152,7 @@ class SettingsService:
                 "Password is required — save your settings first or enter it above"
             )
 
-        self._validate_imap_host(effective_host)
+        self._validate_imap_host(effective_host, strict=True)
 
         try:
             imap = imaplib.IMAP4_SSL(effective_host, effective_port, timeout=10)
@@ -203,10 +203,10 @@ class SettingsService:
         return self._repository.reload_airports()
 
     @staticmethod
-    def _validate_imap_host(host: str) -> None:
+    def _validate_imap_host(host: str, strict: bool = False) -> None:
         """Reject private/loopback addresses to prevent SSRF."""
         try:
-            validate_external_host(host, "IMAP host")
+            validate_external_host(host, "IMAP host", strict=strict)
         except ValueError as e:
             raise ValidationError(str(e)) from e
 

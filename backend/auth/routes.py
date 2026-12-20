@@ -89,10 +89,26 @@ def setup(request: Request, body: SetupRequestDTO, response: Response):
     return user_summary_to_dto(summary)
 
 
+def _client_ip(request: Request) -> str | None:
+    return request.client.host if request.client else None
+
+
+def _refuse_password_login(request: Request) -> None:
+    """403 when this install takes passwords only from trusted networks, or not
+    at all, and this request may not use one (backend/auth/password_login.py)."""
+    from .password_login import password_login_allowed
+
+    if not password_login_allowed(_client_ip(request)):
+        raise HTTPException(
+            status_code=403, detail="Password sign-in is turned off here: use single sign-on"
+        )
+
+
 @router.post("/login")
 @limiter.limit(_login_rate_limit)
 def login(request: Request, body: LoginRequestDTO, response: Response):
-    ip = request.client.host if request.client else "unknown"
+    _refuse_password_login(request)
+    ip = _client_ip(request) or "unknown"
     try:
         result = auth_service.login(body.username, body.password, ip)
     except AuthError as e:
@@ -124,6 +140,8 @@ def login(request: Request, body: LoginRequestDTO, response: Response):
 @router.post("/2fa/verify", response_model=MeResponseDTO)
 @limiter.limit("10/minute")
 def verify_2fa(request: Request, body: TwoFAVerifyRequestDTO, response: Response):
+    # The second half of a password sign-in: refused wherever the first is.
+    _refuse_password_login(request)
     pending_token = request.cookies.get("pending_2fa")
     ip = request.client.host if request.client else None
     try:
@@ -191,7 +209,7 @@ def me(request: Request):
 
 
 @router.get("/public-config", response_model=PublicConfigDTO)
-def public_config():
+def public_config(request: Request):
     """Unauthenticated: the handful of server facts the login page needs.
 
     The demo credentials live here only while DEMO_MODE is on — off, those
@@ -199,10 +217,12 @@ def public_config():
     fields say whether to offer its button, and its name.
     """
     from ..config import settings
+    from .password_login import password_login_allowed
 
     config = PublicConfigDTO(
         oidc_enabled=settings.oidc_enabled,
         oidc_provider_name=settings.OIDC_PROVIDER_NAME if settings.oidc_enabled else "",
+        password_login=password_login_allowed(_client_ip(request)),
     )
     if settings.DEMO_MODE:
         config.demo = True

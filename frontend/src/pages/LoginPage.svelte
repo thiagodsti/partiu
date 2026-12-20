@@ -18,6 +18,9 @@
   let oidcBusy = $state(false);
   let oidcError = $state<string | null>(null);
   let handoff = $state<OidcHandoff | null>(null);
+  // False when the server takes no password from this visitor (PASSWORD_LOGIN):
+  // the provider's button is then the whole page.
+  let passwordLogin = $state(true);
 
   // Where the provider sent the browser back to: `?oidc=done` (signed in) or
   // `?oidc_error=<code>`. Read once, at creation, before anything rewrites it.
@@ -38,6 +41,8 @@
       const config = await authApi.publicConfig();
       if (config?.demo) demo = config;
       if (config?.oidc_enabled) oidcProvider = config.oidc_provider_name || 'SSO';
+      // Only ever hidden next to a provider button, so nobody is left without a way in.
+      if (oidcProvider && config?.password_login === false) passwordLogin = false;
     } catch {
       // An install too old to know this endpoint, or offline: the login form
       // is the feature, the demo notice is decoration. Never block on it.
@@ -219,48 +224,52 @@
         </div>
       {/if}
 
-      <form onsubmit={handleLogin}>
-        <div class="form-group">
-          <label class="form-label" for="login-username">{$t('login.username')}</label>
-          <input
-            class="form-input"
-            id="login-username"
-            type="text"
-            bind:value={username}
-            placeholder={$t('login.username_placeholder')}
-            autocomplete="username"
-            required
-          />
-        </div>
+      {#if passwordLogin}
+        <form onsubmit={handleLogin}>
+          <div class="form-group">
+            <label class="form-label" for="login-username">{$t('login.username')}</label>
+            <input
+              class="form-input"
+              id="login-username"
+              type="text"
+              bind:value={username}
+              placeholder={$t('login.username_placeholder')}
+              autocomplete="username"
+              required
+            />
+          </div>
 
-        <div class="form-group">
-          <label class="form-label" for="login-password">{$t('login.password')}</label>
-          <input
-            class="form-input"
-            id="login-password"
-            type="password"
-            bind:value={password}
-            placeholder={$t('login.password_placeholder')}
-            autocomplete="current-password"
-            required
-          />
-        </div>
+          <div class="form-group">
+            <label class="form-label" for="login-password">{$t('login.password')}</label>
+            <input
+              class="form-input"
+              id="login-password"
+              type="password"
+              bind:value={password}
+              placeholder={$t('login.password_placeholder')}
+              autocomplete="current-password"
+              required
+            />
+          </div>
 
-        {#if error}
-          <div class="auth-error">{error}</div>
-        {/if}
+          {#if error}
+            <div class="auth-error">{error}</div>
+          {/if}
 
-        <button class="btn btn-primary btn-full" type="submit" disabled={loading}>
-          {loading ? $t('login.submitting') : $t('login.submit')}
-        </button>
-      </form>
+          <button class="btn btn-primary btn-full" type="submit" disabled={loading}>
+            {loading ? $t('login.submitting') : $t('login.submit')}
+          </button>
+        </form>
+      {/if}
 
       {#if oidcError}
         <div class="auth-error oidc-error">{$t(oidcErrorKey(oidcError))}</div>
       {/if}
 
       {#if oidcProvider}
-        <div class="oidc-divider"><span>{$t('oidc.or')}</span></div>
+        {#if passwordLogin}
+          <div class="oidc-divider"><span>{$t('oidc.or')}</span></div>
+        {/if}
         {#if handoff}
           <div class="oidc-handoff" data-testid="oidc-handoff">
             <p>{$t('oidc.handoff_hint', { values: { provider: oidcProvider } })}</p>
@@ -269,7 +278,7 @@
           </div>
         {:else}
           <button
-            class="btn btn-secondary btn-full"
+            class="btn btn-full {passwordLogin ? 'btn-secondary' : 'btn-primary'}"
             type="button"
             data-testid="oidc-signin"
             onclick={signInWithProvider}
