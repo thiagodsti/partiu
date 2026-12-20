@@ -408,13 +408,16 @@ class TripRepository:
     )
     # One row per trip and key: the target's row wins, the source's moves only
     # where the target has none (UPDATE OR IGNORE leaves the clashing ones).
+    # Budget members follow their budget, a clashing budget's into the target's.
     _MERGE_MOVE_UNLESS_TAKEN: tuple[str, ...] = (
-        "trip_guests",
-        "trip_shares",
         "trip_budgets",
         "trip_budget_members",
         "trip_immich_albums",
     )
+    # Who sees the trip and who is on it: the source owner's to give, so they
+    # move only into a trip the same user owns. Merging into a trip someone
+    # shared with you must not hand your shares access to their trip.
+    _MERGE_MOVE_IF_SAME_OWNER: tuple[str, ...] = ("trip_shares", "trip_guests")
 
     def merge_trips(self, source_trip_id: str, target_trip_id: str, user_id: int, now: str) -> None:
         """Move everything on the source trip into the target, delete the source,
@@ -423,11 +426,16 @@ class TripRepository:
         Nothing on the source may be lost: deleting it cascades to every table
         that points at trips, so whatever is still there at the end is gone.
         Flights and every child move; where the target already has the one row a
-        key allows (a day's note, a budget, a share with the same person) the
-        two are combined or the target's is kept; the note is appended, the
-        booking references joined, the planned span widened.
+        key allows (a day's note, a budget) the two are combined or the
+        target's is kept; the note is appended, the booking references joined,
+        the planned span widened. Shares and guests move only between two trips
+        of the same owner.
         """
         with db_write() as conn:
+            # trip_budget_members points at trip_budgets by (trip_id, user_id)
+            # with no ON UPDATE: moving either first breaks the key until the
+            # other moves. Checked at commit instead, when both have.
+            conn.execute("PRAGMA defer_foreign_keys = ON")
             conn.execute(
                 "UPDATE flights SET trip_id = ?, updated_at = ? WHERE trip_id = ?",
                 (target_trip_id, now, source_trip_id),
@@ -455,25 +463,23 @@ class TripRepository:
                     (target_trip_id, source_trip_id),
                 )
 
-            # Day notes: one per trip and date. Same date on both: one note, both texts.
-            conn.execute(
-                """UPDATE trip_day_notes AS t
-                   SET content = t.content || char(10) || char(10) || s.content,
-                       updated_at = ?
-                   FROM trip_day_notes AS s
-                   WHERE t.trip_id = ? AND s.trip_id = ? AND s.date = t.date
-                     AND COALESCE(s.content, '') != ''""",
-                (now, target_trip_id, source_trip_id),
-            )
-            conn.execute(
-                "UPDATE OR IGNORE trip_day_notes SET trip_id = ? WHERE trip_id = ?",
-                (target_trip_id, source_trip_id),
-            )
+            self._merge_day_notes(conn, source_trip_id, target_trip_id, now)
             for table in self._MERGE_MOVE_UNLESS_TAKEN:
                 conn.execute(
                     f"UPDATE OR IGNORE {table} SET trip_id = ? WHERE trip_id = ?",  # noqa: S608
                     (target_trip_id, source_trip_id),
                 )
+            owners = conn.execute(
+                "SELECT id, user_id FROM trips WHERE id IN (?, ?)",
+                (source_trip_id, target_trip_id),
+            ).fetchall()
+            owner_of = {row["id"]: row["user_id"] for row in owners}
+            if owner_of.get(source_trip_id) == owner_of.get(target_trip_id):
+                for table in self._MERGE_MOVE_IF_SAME_OWNER:
+                    conn.execute(
+                        f"UPDATE OR IGNORE {table} SET trip_id = ? WHERE trip_id = ?",  # noqa: S608
+                        (target_trip_id, source_trip_id),
+                    )
             # The source may have been shared with the target's owner.
             conn.execute(
                 """DELETE FROM trip_shares WHERE trip_id = ?
@@ -486,6 +492,56 @@ class TripRepository:
                 "DELETE FROM trips WHERE id = ? AND user_id = ?", (source_trip_id, user_id)
             )
             self._recompute_span(conn, target_trip_id, now)
+
+    @staticmethod
+    def _parse_day_note(raw: str | None) -> tuple[str, list]:
+        """The note text and legacy checklist of a stored day note, read the way
+        frontend/src/lib/dayNotes.ts parseDayNote does (JSON object, legacy
+        block array, or plain text)."""
+        import json
+
+        if not raw:
+            return "", []
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return raw, []
+        if isinstance(parsed, dict):
+            items = parsed.get("items")
+            return str(parsed.get("note") or ""), items if isinstance(items, list) else []
+        if isinstance(parsed, list):
+            blocks = [b for b in parsed if isinstance(b, dict)]
+            text = next((b for b in blocks if b.get("type") == "text"), {})
+            check = next((b for b in blocks if b.get("type") == "checklist"), {})
+            items = check.get("items")
+            return str(text.get("value") or ""), items if isinstance(items, list) else []
+        return raw, []
+
+    def _merge_day_notes(self, conn, source_trip_id: str, target_trip_id: str, now: str) -> None:
+        """Day notes are one per trip and date: on a date both trips have, the
+        texts and legacy checklists are combined into the target's note."""
+        import json
+
+        clashes = conn.execute(
+            """SELECT t.id AS tid, t.content AS tc, s.content AS sc
+               FROM trip_day_notes AS t JOIN trip_day_notes AS s ON s.date = t.date
+               WHERE t.trip_id = ? AND s.trip_id = ?""",
+            (target_trip_id, source_trip_id),
+        ).fetchall()
+        for row in clashes:
+            t_note, t_items = self._parse_day_note(row["tc"])
+            s_note, s_items = self._parse_day_note(row["sc"])
+            if not s_note.strip() and not s_items:
+                continue
+            note = "\n\n".join(n for n in (t_note, s_note) if n.strip())
+            conn.execute(
+                "UPDATE trip_day_notes SET content = ?, updated_at = ? WHERE id = ?",
+                (json.dumps({"note": note, "items": t_items + s_items}), now, row["tid"]),
+            )
+        conn.execute(
+            "UPDATE OR IGNORE trip_day_notes SET trip_id = ? WHERE trip_id = ?",
+            (target_trip_id, source_trip_id),
+        )
 
     @staticmethod
     def _merge_trip_fields(conn, source_trip_id: str, target_trip_id: str) -> None:
