@@ -60,7 +60,9 @@ def _check_host(host: str, field_name: str, strict: bool, local_msg: str, privat
     for info in infos:
         ip = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
         if not _is_public(ip):
-            raise ValueError(f"{field_name} {private_msg}")
+            raise ValueError(
+                f"{field_name} {private_msg} (an admin can allow this host with SSRF_ALLOWED_HOSTS)"
+            )
 
 
 def validate_external_host(host: str, field_name: str = "Host", *, strict: bool = False) -> None:
