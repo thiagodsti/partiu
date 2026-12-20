@@ -6,6 +6,7 @@ import sqlite3
 import uuid
 
 from ..database import db_conn, db_write
+from .destination import main_destination
 from .domain import Trip
 from .mappers import row_to_trip
 
@@ -436,7 +437,9 @@ class TripRepository:
 
         Origin/destination stay flight-only. They are IATA codes used for trip
         cards and the destination photo lookup; a train station has no code to
-        put there.
+        put there. The destination is the trip's main one
+        (``trips/destination.py``): on a round trip, the place the traveller went
+        rather than the final arrival, which is their own origin.
 
         The **declared** span (`planned_start_date` / `planned_end_date`, typed on
         the trip form) is unioned in alongside the contents. Without it the span
@@ -451,28 +454,31 @@ class TripRepository:
         of a trip that has flights but no segments (or the reverse).
 
         ``include_airports=False`` recomputes the **dates only**, for the one
-        caller that has already worked the ends out better than this can:
-        ``grouping._create_trip_for_flights`` picks the destination through
-        ``_find_trip_destination``, which on a round trip names the place the
-        traveller actually went rather than the final arrival (their own origin).
-        Grouping still needs the dates recomputed, because a trip it is assigning
+        caller that has already written the ends from the flights it is
+        grouping: ``grouping._create_trip_for_flights``. Grouping still needs the dates recomputed, because a trip it is assigning
         flights to may already hold an imported stay whose nights fall outside
         them — writing the flight-derived pair straight in would silently crop
         the stay out of its own trip's span.
         """
-        airport_clauses = (
-            """,
-                origin_airport = (
-                    SELECT departure_airport FROM flights WHERE trip_id = ?
-                    ORDER BY datetime(departure_datetime) ASC LIMIT 1
-                ),
-                destination_airport = (
-                    SELECT arrival_airport FROM flights WHERE trip_id = ?
-                    ORDER BY datetime(departure_datetime) DESC LIMIT 1
-                )"""
-            if include_airports
-            else ""
-        )
+        if include_airports:
+            # Python, not SQL: a round trip's destination is where the traveller
+            # went, not the last arrival (see trips/destination.py).
+            flights = [
+                dict(r)
+                for r in conn.execute(
+                    """SELECT departure_airport, arrival_airport, departure_datetime,
+                              arrival_datetime
+                       FROM flights WHERE trip_id = ?
+                       ORDER BY datetime(departure_datetime) ASC""",
+                    (trip_id,),
+                ).fetchall()
+            ]
+            origin = flights[0]["departure_airport"] if flights else None
+            destination = main_destination(flights, origin) if origin else None
+            conn.execute(
+                "UPDATE trips SET origin_airport = ?, destination_airport = ? WHERE id = ?",
+                (origin, destination, trip_id),
+            )
         conn.execute(
             """UPDATE trips SET
                 start_date = (
@@ -500,12 +506,10 @@ class TripRepository:
                         UNION ALL
                         SELECT planned_end_date FROM trips WHERE id = ?
                     )
-                )"""
-            + airport_clauses
-            + """,
+                ),
                 updated_at = ?
             WHERE id = ?""",
-            (trip_id,) * (12 if include_airports else 10) + (now, trip_id),
+            (trip_id,) * 10 + (now, trip_id),
         )
 
     # -- Flight assignment -----------------------------------------------------
