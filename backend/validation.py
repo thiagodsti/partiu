@@ -26,7 +26,11 @@ _LOCAL_NAMES = ("localhost", "localhost.localdomain")
 def _allowed_hosts() -> set[str]:
     from .config import settings
 
-    return {h.strip().lower() for h in settings.SSRF_ALLOWED_HOSTS.split(",") if h.strip()}
+    return {
+        h.strip().lower().rstrip(".")
+        for h in settings.SSRF_ALLOWED_HOSTS.split(",")
+        if h.strip().rstrip(".")
+    }
 
 
 def _is_public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -39,10 +43,13 @@ def _is_public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
 
 
 def _check_host(host: str, field_name: str, strict: bool, local_msg: str, private_msg: str) -> None:
-    host = host.strip().lower().rstrip(".")
-    if host in _LOCAL_NAMES:
+    # The lookup uses the name exactly as the connection will (a trailing dot
+    # makes it absolute: no resolver search list); comparisons ignore the dot.
+    host = host.strip().lower()
+    name = host.rstrip(".")
+    if name in _LOCAL_NAMES:
         raise ValueError(f"{field_name} {local_msg}")
-    if host in _allowed_hosts():
+    if name in _allowed_hosts():
         return
     try:
         infos = socket.getaddrinfo(host, None)

@@ -37,6 +37,13 @@ for _var in (
 ):
     os.environ[_var] = ""
 
+# Password sign-in policy: the defaults for every test, whatever a developer's
+# .env sets (tests that need another mode patch settings).
+os.environ["PASSWORD_LOGIN"] = "enabled"
+os.environ["PASSWORD_LOGIN_NETWORKS"] = (
+    "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,::1/128,fc00::/7"
+)
+
 # Add the project root so that `backend` is importable as a package.
 ROOT = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(ROOT))

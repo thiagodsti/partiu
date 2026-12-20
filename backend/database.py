@@ -164,9 +164,21 @@ def init_database():
     _encrypt_existing_credentials()
     _migrate_legacy_encryption()
     _encrypt_totp_secrets()
+    _sweep_orphan_files()
     AircraftTypeRepository().normalize_existing_flight_types()
     AircraftTypeRepository().seed_if_empty()
     logger.info("Database ready")
+
+
+def _sweep_orphan_files() -> None:
+    """Delete document and boarding pass files nothing references (storage_sweep)."""
+    from .storage_sweep import sweep_orphan_files
+
+    try:
+        sweep_orphan_files()
+    except Exception:
+        # Housekeeping: never the reason the app does not start.
+        logger.exception("Orphan file sweep failed")
 
 
 def _encrypt_totp_secrets() -> None:
