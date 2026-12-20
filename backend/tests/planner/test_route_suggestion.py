@@ -16,6 +16,9 @@ AIRPORT_CITY = {
     "FLN": FLORIPA,
     "OPO": PORTO,
     "GRU": City("São Paulo", "BR", -23.43, -46.47),
+    "JFK": City("New York", "US", 40.64, -73.78),
+    "LGA": City("New York", "US", 40.78, -73.87),
+    "EWR": City("Newark", "US", 40.69, -74.17),
 }
 
 
@@ -146,6 +149,25 @@ class TestFlights:
             _flight("LIS", "OPO", "2027-05-10T08:00:00+00:00", "2027-05-10T09:00:00+00:00"),
         ]
         assert [s["name"] for s in propose_route([], round_trip, _near, _airport)] == ["Porto"]
+
+    def test_home_is_the_city_not_the_airport(self):
+        # Out from JFK, home through LaGuardia mid-trip, out again: no New York stop.
+        legs = [
+            _flight("JFK", "LIS", "2027-05-01T22:00:00+00:00", "2027-05-02T09:00:00+00:00"),
+            _flight("LIS", "LGA", "2027-05-05T10:00:00+00:00", "2027-05-05T18:00:00+00:00"),
+            _flight("LGA", "OPO", "2027-05-09T22:00:00+00:00", "2027-05-10T09:00:00+00:00"),
+            _flight("OPO", "JFK", "2027-05-12T10:00:00+00:00", "2027-05-12T18:00:00+00:00"),
+        ]
+        assert [s["name"] for s in propose_route([], legs, _near, _airport)] == ["Lisbon", "Porto"]
+
+    def test_an_airport_near_home_counts_as_home(self):
+        # Newark is its own city in the airports table, 33 km from JFK.
+        legs = [
+            _flight("JFK", "LIS", "2027-05-01T22:00:00+00:00", "2027-05-02T09:00:00+00:00"),
+            _flight("LIS", "EWR", "2027-05-05T10:00:00+00:00", "2027-05-05T18:00:00+00:00"),
+            _flight("EWR", "OPO", "2027-05-09T22:00:00+00:00", "2027-05-10T09:00:00+00:00"),
+        ]
+        assert [s["name"] for s in propose_route([], legs, _near, _airport)] == ["Lisbon"]
 
     def test_local_dates_follow_the_airport_time_zone(self):
         # Lands in São Paulo at 01:30 UTC on the 2nd: still the 1st there.

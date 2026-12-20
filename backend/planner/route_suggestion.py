@@ -16,7 +16,10 @@ Each night is placed in this order:
    nothing about where it is, so it is left out.
 2. **The flights**, for nights no stay covers: between an arrival and the next
    departure the traveller is at the arrival airport's city, unless that is
-   where the trip started (home). A connection on the same day spends no night.
+   where the trip started (home). Home is a place, not an airport: an arrival
+   in the same city as the first departure, or at an airport within
+   ``_CITY_RADIUS_KM`` of it (out from JFK, back through Newark), is home too.
+   A connection on the same day spends no night.
 
 Consecutive nights in the same city become one stop, from the first night to the
 morning after the last. A night nothing accounts for breaks the run, so two
@@ -114,16 +117,17 @@ def propose_route(
         (f for f in flights if f.departure_datetime), key=lambda f: f.departure_datetime or ""
     )
     if dated:
-        home = dated[0].departure_airport
+        home_iata = dated[0].departure_airport
+        home = city_of_airport(home_iata)
         for arriving, leaving in zip(dated, dated[1:], strict=False):
-            if arriving.arrival_airport == home:
+            if arriving.arrival_airport == home_iata:
                 continue
             start = _local_date(arriving.arrival_datetime, arriving.arrival_timezone)
             end = _local_date(leaving.departure_datetime, leaving.departure_timezone)
             if start is None or end is None or end <= start:
                 continue
             city = city_of_airport(arriving.arrival_airport)
-            if city is None:
+            if city is None or (home is not None and _same_place(city, home)):
                 continue
             for d in _nights(start, end):
                 nights.setdefault(d, city)
@@ -153,6 +157,15 @@ def propose_route(
             }
         )
     return stops
+
+
+def _same_place(a: City, b: City) -> bool:
+    """One city, or two airports close enough to serve the same one."""
+    if a.key == b.key:
+        return True
+    if None in (a.lat, a.lon, b.lat, b.lon):
+        return False
+    return distance_km(a.lat, a.lon, b.lat, b.lon) <= _CITY_RADIUS_KM  # type: ignore[arg-type]
 
 
 def distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
