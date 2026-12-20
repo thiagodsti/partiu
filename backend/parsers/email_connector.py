@@ -188,7 +188,11 @@ class ImapFetchResult:
 def connect_imap(
     host: str, port: int, username: str, password: str, use_ssl: bool = True
 ) -> imaplib.IMAP4:
-    """Connect and authenticate to an IMAP server."""
+    """Connect and authenticate to an IMAP server. The host is each user's own
+    setting, so it is checked right before connecting (backend/validation.py)."""
+    from ..validation import validate_external_host
+
+    validate_external_host(host, "IMAP host", strict=True)
     if use_ssl:
         conn = imaplib.IMAP4_SSL(host, port)
     else:

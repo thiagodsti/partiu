@@ -167,6 +167,10 @@ Open `https://your-domain` and complete the first-run setup to create your admin
 | `OIDC_REDIRECT_URI` | | Callback URL, when the one worked out from the request is wrong (default: derived from the host and `X-Forwarded-Proto`) |
 | `OIDC_SCOPES` | | Scopes asked for (default: `openid profile email`) |
 | `OIDC_LINK_BY_USERNAME` | | `true` to match a first sign-in to the account with the same username as the provider's `preferred_username`. Only when you trust the provider's usernames: off by default, so people link from Settings |
+| `PASSWORD_LOGIN` | | Username-and-password sign-in while OpenID Connect is on: `enabled` (default), `trusted-networks` (only from `PASSWORD_LOGIN_NETWORKS`; elsewhere the login page shows just the provider's button) or `disabled` |
+| `PASSWORD_LOGIN_NETWORKS` | | Networks for `trusted-networks` (default: the private ranges, `100.64.0.0/10` and loopback) |
+| `FORWARDED_ALLOW_IPS` | | Behind a reverse proxy: the proxy's address, so uvicorn believes `X-Forwarded-For`. Without it every visitor seems to come from the proxy, and per-IP limits and `PASSWORD_LOGIN_NETWORKS` apply to all of them at once |
+| `SSRF_ALLOWED_HOSTS` | | Hostnames a user may point Partiu at although they resolve to a private address, comma-separated (e.g. a self-hosted Immich on the LAN). Every other Immich URL or IMAP host must be on the public internet |
 | `PARTIU_VERSION` | | The running version, shown in the UI and used for the update check. Normally set to the Docker image tag |
 
 Which of these are set is visible at a glance in **Settings → Optional integrations** (admin only), along with what each one adds. It is also summarised in one line at INFO level on startup. Nothing here is required: every integration degrades a single feature rather than breaking the app.

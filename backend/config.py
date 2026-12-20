@@ -84,6 +84,19 @@ class Settings:
     # the provider (one where the admin creates the users): otherwise anyone
     # could register "admin" there and walk into that account here.
     OIDC_LINK_BY_USERNAME: bool = os.getenv("OIDC_LINK_BY_USERNAME", "false").lower() == "true"
+    # Hostnames a user may point the server at although they resolve to a
+    # private address (comma-separated, exact names), e.g. a self-hosted Immich
+    # on the LAN: "immich.example.lan". Everything else a user can configure
+    # (Immich URL, IMAP host) must be on the public internet (backend/validation.py).
+    SSRF_ALLOWED_HOSTS: str = os.getenv("SSRF_ALLOWED_HOSTS", "")
+    # Username-and-password sign-in: enabled (default), trusted-networks (only
+    # from PASSWORD_LOGIN_NETWORKS) or disabled. Applies only while OpenID
+    # Connect is on; see backend/auth/password_login.py.
+    PASSWORD_LOGIN: str = os.getenv("PASSWORD_LOGIN", "enabled")
+    PASSWORD_LOGIN_NETWORKS: str = os.getenv(
+        "PASSWORD_LOGIN_NETWORKS",
+        "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,::1/128,fc00::/7",
+    )
 
     @property
     def oidc_enabled(self) -> bool:

@@ -5,6 +5,7 @@ Session cookies and their `sessions` table live in session.py instead — that's
 cross-cutting infrastructure every route depends on, not part of this feature.
 """
 
+from ..crypto import decrypt, encrypt
 from ..database import db_conn, db_write
 from ..utils.text import normalize_username
 from .domain import AuthUser, PasswordAndTotp, UserSummary
@@ -57,7 +58,7 @@ class AuthRepository:
             totp_enabled=bool(row["totp_enabled"]),
             locale=row["locale"] or "en",
             accent=row["accent"] or "sky",
-            totp_secret=row["totp_secret"],
+            totp_secret=decrypt(row["totp_secret"]) if row["totp_secret"] else row["totp_secret"],
         )
 
     def get_user_summary(self, user_id: int) -> UserSummary | None:
@@ -71,11 +72,15 @@ class AuthRepository:
     def get_totp_secret(self, user_id: int) -> str | None:
         with db_conn() as conn:
             row = conn.execute("SELECT totp_secret FROM users WHERE id = ?", (user_id,)).fetchone()
-        return row["totp_secret"] if row and row["totp_secret"] else None
+        return decrypt(row["totp_secret"]) if row and row["totp_secret"] else None
 
     def set_totp_secret(self, user_id: int, secret: str) -> None:
+        # Encrypted at rest like the Gmail password: whoever holds the database
+        # file alone must not be able to produce the user's codes.
         with db_write() as conn:
-            conn.execute("UPDATE users SET totp_secret = ? WHERE id = ?", (secret, user_id))
+            conn.execute(
+                "UPDATE users SET totp_secret = ? WHERE id = ?", (encrypt(secret), user_id)
+            )
 
     def set_totp_enabled(self, user_id: int) -> None:
         with db_write() as conn:
@@ -97,7 +102,7 @@ class AuthRepository:
             return None
         return PasswordAndTotp(
             password_hash=row["password_hash"],
-            totp_secret=row["totp_secret"],
+            totp_secret=decrypt(row["totp_secret"]) if row["totp_secret"] else row["totp_secret"],
             totp_enabled=bool(row["totp_enabled"]),
         )
 

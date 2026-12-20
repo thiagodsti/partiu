@@ -227,3 +227,49 @@ class TestTotpAttempts:
         repo.record_totp_attempt(user_id, True)
 
         assert repo.count_recent_totp_failures(user_id, 15) == 2
+
+
+class TestTotpSecretAtRest:
+    def test_stored_encrypted_read_back_plain(self, test_db):
+        import sqlite3
+
+        from backend.auth.repository import AuthRepository
+
+        user_id = _seed_user(test_db)
+        repo = AuthRepository()
+        repo.set_totp_secret(user_id, "JBSWY3DPEHPK3PXP")
+        raw = (
+            sqlite3.connect(test_db)
+            .execute("SELECT totp_secret FROM users WHERE id = ?", (user_id,))
+            .fetchone()[0]
+        )
+        assert raw != "JBSWY3DPEHPK3PXP" and raw.startswith("gAAAAA")
+        assert repo.get_totp_secret(user_id) == "JBSWY3DPEHPK3PXP"
+        user = repo.get_user_with_totp_secret(user_id)
+        creds = repo.get_password_and_totp(user_id)
+        assert user is not None and user.totp_secret == "JBSWY3DPEHPK3PXP"
+        assert creds is not None and creds.totp_secret == "JBSWY3DPEHPK3PXP"
+
+    def test_startup_migration_encrypts_old_rows(self, test_db):
+        import sqlite3
+
+        from backend.auth.repository import AuthRepository
+        from backend.database import _encrypt_totp_secrets, set_global_setting
+
+        user_id = _seed_user(test_db, totp_secret="JBSWY3DPEHPK3PXP")
+        set_global_setting("totp_secrets_encrypted", "0")
+        _encrypt_totp_secrets()
+        raw = (
+            sqlite3.connect(test_db)
+            .execute("SELECT totp_secret FROM users WHERE id = ?", (user_id,))
+            .fetchone()[0]
+        )
+        assert raw.startswith("gAAAAA")
+        assert AuthRepository().get_totp_secret(user_id) == "JBSWY3DPEHPK3PXP"
+        _encrypt_totp_secrets()  # runs once: a second call changes nothing
+        again = (
+            sqlite3.connect(test_db)
+            .execute("SELECT totp_secret FROM users WHERE id = ?", (user_id,))
+            .fetchone()[0]
+        )
+        assert again == raw
