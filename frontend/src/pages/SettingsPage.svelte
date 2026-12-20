@@ -298,7 +298,9 @@
       await settingsApi.update(data);
       showMsg($t("settings.saved"), "success");
       appPassword = "";
-      if ("mail_route_by_recipient" in data) savedMailRouteByRecipient = mailRouteByRecipient;
+      // What was sent, not the checkbox now: it may have changed meanwhile.
+      if (typeof data.mail_route_by_recipient === "boolean")
+        savedMailRouteByRecipient = data.mail_route_by_recipient;
     } catch (err) {
       showMsg(`Error: ${(err as Error).message}`, "error");
     } finally {

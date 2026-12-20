@@ -14,7 +14,8 @@ class SettingsRepository:
     def has_smtp_conflict(self, recipient: str, exclude_user_id: int) -> bool:
         with db_conn() as conn:
             row = conn.execute(
-                "SELECT id FROM users WHERE lower(smtp_recipient_address) = lower(?) AND id != ?",
+                "SELECT id FROM users WHERE lower(trim(smtp_recipient_address)) = lower(trim(?))"
+                " AND id != ?",
                 (recipient, exclude_user_id),
             ).fetchone()
         return row is not None

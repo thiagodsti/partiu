@@ -193,7 +193,7 @@ def fill_user_addresses(user_id: int, email_address: str | None) -> None:
             address = ""
         if address and not (row["smtp_recipient_address"] or "").strip():
             taken = conn.execute(
-                "SELECT 1 FROM users WHERE lower(smtp_recipient_address) = ? AND id != ?",
+                "SELECT 1 FROM users WHERE lower(trim(smtp_recipient_address)) = ? AND id != ?",
                 (address, user_id),
             ).fetchone()
             if not taken:

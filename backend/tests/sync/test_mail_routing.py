@@ -295,6 +295,17 @@ class TestFillAddresses:
         fill_user_addresses(4, "cleo@gmail.test")
         assert tuple(self._row(conn, 4)) == (None, "cleo@gmail.test")
 
+    def test_taken_address_with_spaces_is_left_empty(self, test_db):
+        from backend.sync.mail_routing import fill_user_addresses, set_collector
+
+        conn = _users(test_db)
+        conn.execute("UPDATE users SET smtp_recipient_address = ' cleo@example.com ' WHERE id = 3")
+        conn.commit()
+        set_collector(1, True)
+        self._guest(conn)
+        fill_user_addresses(4, None)
+        assert tuple(self._row(conn, 4)) == (None, None)
+
     def test_taken_address_is_left_empty(self, test_db):
         from backend.sync.mail_routing import fill_user_addresses, set_collector
 
