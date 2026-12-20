@@ -42,6 +42,7 @@ Want to try it before self-hosting? A public demo is available at:
 - **Emails to review**: booking emails Partiu couldn't read show up in a list (a quiet line on the trips page links to it), with the flight numbers, airports, dates and times found in each. Tap them into a form to import the trip, or let the AI fill it in (it only keeps what the email backs up, and shows its other guesses as notes). Dismiss what isn't a booking, or ignore a sender — undo that in Settings
 - Forwarded booking mail works for supported senders too: Booking.com stays and cars, plus Hertz/Sixt/Europcar rentals, are recognised from the original headers in the forward
 - Forward booking emails from any mailbox to an address of yours (e.g. through Cloudflare Email Routing) and they arrive with the next sync; `.eml` files can also be uploaded from the trips list
+- Optional: one mailbox for everyone, each user with an address on your domain (`ana@yourdomain.com`) and their forwards landing in their own account ([setup](#one-address-per-user-optional-off-by-default))
 
 ### Trips
 - Flights are grouped into trips automatically, by booking reference and time proximity; trips and flights can also be created and edited by hand
@@ -264,6 +265,16 @@ A forward (subject starting with `Fwd:` or `Fw:`) is always picked up by the nex
 
 - Gmail may keep a message you forward from that **same** Gmail account out of the Inbox (it stays in Sent), and Partiu reads the Inbox. Mail already in that account is usually synced anyway — unless its subject and sender look like nothing Partiu knows; for such a booking, upload it as an `.eml` file from the trips list, or forward it from another mailbox
 - Outlook in some languages prefixes forwards differently (`ENC:` in Portuguese); such a forward is still read when its subject looks like a booking (a flight number, "booking confirmation", "e-ticket"…)
+
+#### One address per user (optional, off by default)
+
+The same mailbox can take bookings for everyone on the instance: give each user an address on your domain and have the routing service send them all to the mailbox. An admin turns on **Route the mail in my mailbox by recipient** under Settings → Email forwarding, after setting their own address there (`trips@yourdomain.com`; its domain is the one routed). From then on, each sync of that mailbox looks at who a mail was sent to (`To`, `Cc` and the delivery headers forwarders add):
+
+- an address of a user (`ana@yourdomain.com` in Ana's *Your address*) → Ana's account, if the sender is in her *Allowed senders* (an empty list allows anyone, as with the SMTP server below);
+- no address on the domain at all (an airline writing straight to the mailbox) → the mailbox owner, as before;
+- only addresses on the domain that no user has (a typo) → nobody: it stays in the mailbox, logged, rather than in someone else's account.
+
+Only that mailbox routes: a mailbox a user connects themselves always imports into their own account. With routing on, an account made or signed in through single sign-on gets, where still empty, `username@yourdomain.com` as its address and the provider's e-mail as its allowed sender; add a route for that address at the routing service (or a catch-all) and the user can forward bookings from their own address. A sign-in through the installed app's code hand-off fills the address only: the sender is filled at the next sign-in in a browser, or set it by hand. A mail goes to one account — the first of its addresses that qualifies — so for a trip together, import it once and share it; the mailbox owner's own address takes any sender, as that mailbox always did.
 
 ### Inbound SMTP server (advanced, off by default)
 

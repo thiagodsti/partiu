@@ -245,6 +245,35 @@ class TestSignup:
         # Unlinking would leave no way in.
         assert newcomer.post("/api/auth/oidc/unlink").status_code == 409
 
+    def test_mail_routing_fills_the_new_account(self, auth_client, api_app, oidc):
+        """With the admin's mailbox routing by recipient, a new account gets its
+        address on that domain and the provider's e-mail as allowed sender."""
+        self._enable(auth_client)
+        r = auth_client.post(
+            "/api/settings",
+            json={"smtp_recipient_address": "trips@example.com", "mail_route_by_recipient": True},
+        )
+        assert r.status_code == 200, r.text
+        assert auth_client.get("/api/settings").json()["mail_route_by_recipient"] is True
+        oidc.identity.update(sub="sub-cleo", preferred_username="Cleo", email="Cleo@Gmail.test")
+        newcomer = _new_client(api_app)
+        query, _ = _start(newcomer)
+        _callback(newcomer, query["state"][0])
+        settings = newcomer.get("/api/settings").json()
+        assert settings["smtp_recipient_address"] == "cleo@example.com"
+        assert settings["smtp_allowed_senders"] == "cleo@gmail.test"
+        assert settings["mail_route_by_recipient"] is None  # not an admin
+
+    def test_without_mail_routing_nothing_is_filled(self, auth_client, api_app, oidc):
+        self._enable(auth_client)
+        oidc.identity.update(sub="sub-dora", preferred_username="dora", email="dora@gmail.test")
+        newcomer = _new_client(api_app)
+        query, _ = _start(newcomer)
+        _callback(newcomer, query["state"][0])
+        settings = newcomer.get("/api/settings").json()
+        assert settings["smtp_recipient_address"] == ""
+        assert settings["smtp_allowed_senders"] == ""
+
     def test_taken_username_is_refused(self, auth_client, api_app, oidc):
         self._enable(auth_client)
         oidc.identity.update(sub="sub-impostor", preferred_username="admin")

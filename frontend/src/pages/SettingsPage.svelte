@@ -76,6 +76,11 @@
   let smtpDomain = $state("");
   let smtpRecipient = $state("");
   let smtpAllowedSenders = $state("");
+  let mailRouteByRecipient = $state(false);
+  // What the server has: the toggle is sent only when changed, so an unrelated
+  // save never takes the collector back from an admin who took it meanwhile.
+  let savedMailRouteByRecipient = false;
+  let mailRouting = $state(false);
 
   // Immich
   let immichUrl = $state("");
@@ -213,6 +218,9 @@
           ? `${$currentUser.username}@${s.smtp_domain}`
           : "");
       smtpAllowedSenders = s.smtp_allowed_senders ?? "";
+      mailRouteByRecipient = s.mail_route_by_recipient ?? false;
+      savedMailRouteByRecipient = mailRouteByRecipient;
+      mailRouting = s.mail_routing ?? false;
       immichUrl = s.immich_url ?? "";
       defaultCurrency = s.default_currency ?? "EUR";
       lastPersistedCurrency = defaultCurrency;
@@ -281,6 +289,8 @@
       data.smtp_server_enabled = smtpEnabled;
       data.smtp_server_port = smtpPort;
       data.smtp_domain = smtpDomain.trim();
+      if (mailRouteByRecipient !== savedMailRouteByRecipient)
+        data.mail_route_by_recipient = mailRouteByRecipient;
     }
     data.smtp_recipient_address = smtpRecipient.trim();
     data.smtp_allowed_senders = smtpAllowedSenders.trim();
@@ -288,6 +298,9 @@
       await settingsApi.update(data);
       showMsg($t("settings.saved"), "success");
       appPassword = "";
+      // What was sent, not the checkbox now: it may have changed meanwhile.
+      if (typeof data.mail_route_by_recipient === "boolean")
+        savedMailRouteByRecipient = data.mail_route_by_recipient;
     } catch (err) {
       showMsg(`Error: ${(err as Error).message}`, "error");
     } finally {
@@ -1062,8 +1075,9 @@
       </div>
     {/if}
 
-    <!-- Email Forwarding (per-user — shown when SMTP server is enabled) -->
-    {#if smtpEnabled}
+    <!-- Email Forwarding (per-user — shown when the SMTP server or mail routing
+         is on; admins always see it to turn routing on) -->
+    {#if smtpEnabled || mailRouting || $currentUser?.is_admin}
       <div class="settings-section">
         <div class="settings-section-title">
           {$t("settings.email_forwarding")}
@@ -1102,6 +1116,24 @@
             />
             <div class="form-hint">{$t("settings.allowed_senders_hint")}</div>
           </div>
+
+          {#if $currentUser?.is_admin}
+            <div class="form-group">
+              <label
+                class="form-label"
+                style="display:flex;align-items:center;gap:var(--space-sm)"
+              >
+                <input
+                  type="checkbox"
+                  data-testid="mail-route-by-recipient"
+                  bind:checked={mailRouteByRecipient}
+                  style="width:auto;margin:0"
+                />
+                {$t("settings.mail_route_by_recipient")}
+              </label>
+              <div class="form-hint">{$t("settings.mail_route_by_recipient_hint")}</div>
+            </div>
+          {/if}
 
           {#if settingsMsg}
             <div

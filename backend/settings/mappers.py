@@ -22,4 +22,6 @@ def settings_to_dto(settings: UserSettings) -> SettingsDTO:
         default_currency=settings.default_currency,
         smtp_server_port=settings.smtp_server_port,
         oidc_auto_signup=settings.oidc_auto_signup,
+        mail_route_by_recipient=settings.mail_route_by_recipient,
+        mail_routing=settings.mail_routing,
     )

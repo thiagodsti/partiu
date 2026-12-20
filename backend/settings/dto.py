@@ -19,6 +19,8 @@ class SettingsDTO(BaseModel):
     default_currency: str
     smtp_server_port: int | None = None
     oidc_auto_signup: bool | None = None
+    mail_route_by_recipient: bool | None = None
+    mail_routing: bool = False
 
 
 class SettingsUpdateDTO(BaseModel):
@@ -40,6 +42,8 @@ class SettingsUpdateDTO(BaseModel):
     smtp_server_enabled: bool | None = None
     smtp_server_port: int | None = None
     oidc_auto_signup: bool | None = None
+    # Admin only: this user's mailbox collects mail for everyone, routed by recipient.
+    mail_route_by_recipient: bool | None = None
     smtp_domain: str | None = None
 
 

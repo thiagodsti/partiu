@@ -133,6 +133,38 @@ def get_email_body_and_html(msg) -> tuple[str, str | None, list[bytes], list[str
     return text_body, raw_html, pdf_bytes_list, ics_texts
 
 
+# Who a mail is for: the visible recipients first. The delivery headers
+# forwarders and mail servers add are only a fallback (a Bcc copy names its
+# address nowhere else), because they can name the mailbox the mail was routed
+# into rather than the address the sender typed.
+VISIBLE_RECIPIENT_HEADERS = ("To", "Cc")
+DELIVERY_RECIPIENT_HEADERS = (
+    "Delivered-To",
+    "X-Original-To",
+    "X-Forwarded-To",
+    "Envelope-To",
+    "X-Envelope-To",
+)
+
+
+def _addresses(msg, headers: tuple[str, ...]) -> list[str]:
+    values: list[str] = []
+    for header in headers:
+        values.extend(str(v) for v in msg.get_all(header, []) or [])
+    seen: list[str] = []
+    for _name, addr in email.utils.getaddresses(values):
+        addr = addr.strip().lower()
+        if addr and "@" in addr and addr not in seen:
+            seen.append(addr)
+    return seen
+
+
+def message_recipients(msg) -> tuple[list[str], list[str]]:
+    """(visible, delivery) recipient addresses of an ``email.message.Message``,
+    lower-case: To and Cc, then the delivery headers."""
+    return _addresses(msg, VISIBLE_RECIPIENT_HEADERS), _addresses(msg, DELIVERY_RECIPIENT_HEADERS)
+
+
 class EmailMessage:
     """Lightweight container for a fetched email."""
 
@@ -147,6 +179,8 @@ class EmailMessage:
         pdf_attachments: list[bytes] | None = None,
         raw_eml: bytes | None = None,
         ics_texts: list[str] | None = None,
+        recipients: list[str] | None = None,
+        delivered_to: list[str] | None = None,
     ):
         self.message_id = message_id
         self.sender = sender
@@ -157,6 +191,10 @@ class EmailMessage:
         self.pdf_attachments: list[bytes] = pdf_attachments or []
         self.raw_eml: bytes | None = raw_eml
         self.ics_texts: list[str] = ics_texts or []
+        # Who the mail was sent to (To, Cc) and the addresses delivery headers
+        # name (sync/mail_routing.py reads these).
+        self.recipients: list[str] = recipients or []
+        self.delivered_to: list[str] = delivered_to or []
 
     def get_pdf_text(self) -> str:
         """Extract text from any stored PDF attachments (requires pdfplumber)."""
@@ -349,6 +387,7 @@ def fetch_emails_imap(
                     message_id = msg.get("Message-ID", f"imap-{msg_id.decode()}")
 
                     body, raw_html, pdf_bytes_list, ics_texts = get_email_body_and_html(msg)
+                    visible, delivered = message_recipients(msg)
 
                     # Parse date
                     date_str = msg.get("Date", "")
@@ -370,6 +409,8 @@ def fetch_emails_imap(
                             pdf_attachments=pdf_bytes_list,
                             raw_eml=raw_email,
                             ics_texts=ics_texts,
+                            recipients=visible,
+                            delivered_to=delivered,
                         )
                     )
                 except Exception as e:

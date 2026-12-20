@@ -10,6 +10,7 @@ from .repository import SettingsRepository
 
 _GLOBAL_FIELD_COLUMNS = {
     "oidc_auto_signup",
+    "mail_route_by_recipient",
     "sync_interval_minutes",
     "first_sync_days",
     "smtp_server_enabled",
@@ -44,6 +45,9 @@ class SettingsService:
             default_currency=user.get("default_currency") or "EUR",
             smtp_server_port=None,
         )
+        from ..sync.mail_routing import collector_user_id
+
+        settings.mail_routing = collector_user_id() is not None
         if user.get("is_admin"):
             from ..auth.oidc import oidc_service
 
@@ -51,6 +55,7 @@ class SettingsService:
                 self._repository.get_global_setting("smtp_server_port", "2525")
             )
             settings.oidc_auto_signup = oidc_service.auto_signup()
+            settings.mail_route_by_recipient = collector_user_id() == user["id"]
         return settings
 
     def update_settings(self, user: dict, updates: dict) -> None:
@@ -97,6 +102,7 @@ class SettingsService:
                 raise ValidationError(f"Unsupported currency: {updates['default_currency']}")
             user_updates["default_currency"] = currency
 
+        self._check_routing_address(user, updates, user_updates)
         if user_updates:
             self._repository.update_user_settings(user["id"], user_updates)
 
@@ -129,6 +135,34 @@ class SettingsService:
                 from ..auth.oidc import oidc_service
 
                 oidc_service.set_auto_signup(bool(updates["oidc_auto_signup"]))
+            if "mail_route_by_recipient" in updates:
+                from ..sync.mail_routing import set_collector
+
+                set_collector(user["id"], bool(updates["mail_route_by_recipient"]))
+
+    @staticmethod
+    def _check_routing_address(user: dict, updates: dict, user_updates: dict) -> None:
+        """A collector mailbox (sync/mail_routing.py) routes the domain of its
+        owner's recipient address: while routing is to be on for this user,
+        that address must be a full one. Checked before anything is saved."""
+        from ..sync.mail_routing import collector_user_id, is_routable_address
+
+        if "mail_route_by_recipient" in updates:
+            if not user.get("is_admin"):
+                return  # refused as a global setting below
+            on = bool(updates["mail_route_by_recipient"])
+        else:
+            on = collector_user_id() == user["id"]
+        if not on:
+            return
+        address = user_updates.get(
+            "smtp_recipient_address", user.get("smtp_recipient_address") or ""
+        )
+        if not is_routable_address(address):
+            raise ValidationError(
+                "Mail routing needs your recipient address (name@your-domain): "
+                "its domain is the one routed"
+            )
 
     def test_imap(
         self,
