@@ -190,32 +190,24 @@ class TestAllowedHosts:
 
 class TestTrailingDot:
     def test_allowlist_entry_with_a_dot_matches(self, monkeypatch):
-        import socket
+        from unittest.mock import patch
 
         import backend.config as cfg
         from backend.validation import validate_external_url
 
         monkeypatch.setattr(cfg.settings, "SSRF_ALLOWED_HOSTS", "immich.home.lan.")
-        monkeypatch.setattr(
-            socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", ("192.168.1.188", 0))]
-        )
-        assert validate_external_url("https://immich.home.lan", "Immich URL", strict=True)
-        assert validate_external_url("https://immich.home.lan.", "Immich URL", strict=True)
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("192.168.1.188", 0))]):
+            assert validate_external_url("https://immich.home.lan", "Immich URL", strict=True)
+            assert validate_external_url("https://immich.home.lan.", "Immich URL", strict=True)
 
-    def test_lookup_keeps_the_absolute_name(self, monkeypatch):
-        import socket
+    def test_lookup_keeps_the_absolute_name(self):
+        from unittest.mock import patch
 
         from backend.validation import validate_external_host
 
-        seen = []
-
-        def lookup(host, *a, **k):
-            seen.append(host)
-            return [(2, 1, 6, "", ("8.8.8.8", 0))]
-
-        monkeypatch.setattr(socket, "getaddrinfo", lookup)
-        validate_external_host("imap.example.com.", "IMAP host", strict=True)
-        assert seen == ["imap.example.com."]
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("8.8.8.8", 0))]) as lookup:
+            validate_external_host("imap.example.com.", "IMAP host", strict=True)
+        assert lookup.call_args.args[0] == "imap.example.com."
 
     def test_localhost_with_a_dot_refused(self):
         from backend.validation import validate_external_host

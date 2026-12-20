@@ -41,7 +41,15 @@ def sweep_orphan_files(min_age_seconds: int = _MIN_AGE_SECONDS) -> int:
 
     base = Path(settings.DB_PATH).parent
     with db_conn() as conn:
-        names, payloads = _referenced_names(conn)
+        # One read transaction, so both queries see the same snapshot: a trash
+        # restore committing between them would otherwise move a file's
+        # reference from the trash to a row unseen by either, and the file
+        # would be deleted under the row that just came back.
+        conn.execute("BEGIN")
+        try:
+            names, payloads = _referenced_names(conn)
+        finally:
+            conn.execute("ROLLBACK")
 
     now = time.time()
     removed = 0
