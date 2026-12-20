@@ -445,6 +445,8 @@ export interface SettingsUpdatePayload {
   default_currency?: string;
   /** Admin only: make an account at the first OpenID Connect sign-in. */
   oidc_auto_signup?: boolean;
+  /** Admin only: route the mail in my mailbox to users by recipient. */
+  mail_route_by_recipient?: boolean;
 }
 
 // ---- Notifications ----

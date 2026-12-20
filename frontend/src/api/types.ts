@@ -456,6 +456,8 @@ export interface Settings {
   smtp_domain: string;
   smtp_server_port?: number;        // admin only
   oidc_auto_signup?: boolean | null; // admin only: accounts made at the first OIDC sign-in
+  mail_route_by_recipient?: boolean | null; // admin only: my mailbox routes mail to users by recipient
+  mail_routing?: boolean;           // some mailbox routes by recipient
   smtp_recipient_address: string;   // per-user
   smtp_allowed_senders: string;     // per-user
   immich_url: string;

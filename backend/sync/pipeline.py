@@ -1128,6 +1128,16 @@ def run_email_sync_for_user(user: dict) -> dict:
         # the parse phase (separate from the IMAP fetch counter above).
         _sync_repository.upsert_state(user_id, emails_processed=0, emails_total=len(emails))
 
+        # A collector mailbox (sync/mail_routing.py, off by default) hands each
+        # mail to the users it is addressed to; any other mailbox keeps it all.
+        routed: dict[int, list] = {}
+        from .mail_routing import collector_user_id, route_emails
+
+        if collector_user_id() == user_id:
+            routed = route_emails(emails, user_id)
+            emails = routed.pop(user_id, [])
+            _sync_repository.upsert_state(user_id, emails_processed=0, emails_total=len(emails))
+
         result = _process_emails(
             emails,
             user_id,
@@ -1135,6 +1145,7 @@ def run_email_sync_for_user(user: dict) -> dict:
             progress_callback=lambda n: _sync_repository.upsert_state(user_id, emails_processed=n),
             skip_dedup=rescan,
         )
+        routed_summary = _process_routed_emails(routed, use_llm=incremental, skip_dedup=rescan)
 
         if result["new_flight_ids"]:
             try:
@@ -1157,6 +1168,8 @@ def run_email_sync_for_user(user: dict) -> dict:
             "grouping": result["grouping"],
             "errors": result["errors"],
         }
+        if routed_summary:
+            summary["routed"] = routed_summary
         logger.info("User %d: Sync complete: %s", user_id, summary)
         return summary
 
@@ -1172,6 +1185,34 @@ def run_email_sync_for_user(user: dict) -> dict:
                 _set_sync_status(user_id, "idle")
         except Exception:
             pass
+
+
+def _process_routed_emails(routed: dict[int, list], *, use_llm: bool, skip_dedup: bool) -> dict:
+    """Import the mail a collector mailbox routed to other users, one at a time:
+    one user's failure does not stop the others or the collector's own sync."""
+    summary: dict = {}
+    for other_id, batch in routed.items():
+        if not batch:
+            continue
+        try:
+            other = _process_emails(batch, other_id, use_llm=use_llm, skip_dedup=skip_dedup)
+            if other["new_flight_ids"]:
+                try:
+                    from ..integrations.aircraft.sync import fetch_aircraft_for_new_flights
+
+                    fetch_aircraft_for_new_flights(other["new_flight_ids"])
+                except Exception as e:
+                    logger.warning("User %d: Aircraft sync for new flights failed: %s", other_id, e)
+            _send_sync_notifications(other_id, other["flights_created"])
+            summary[other_id] = {
+                "emails": len(batch),
+                "flights_created": other["flights_created"],
+                "flights_updated": other["flights_updated"],
+            }
+        except Exception as e:
+            logger.error("User %d: routed mail failed: %s", other_id, e, exc_info=True)
+            summary[other_id] = {"emails": len(batch), "error": str(e)}
+    return summary
 
 
 def run_email_sync() -> dict:

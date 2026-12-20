@@ -372,6 +372,8 @@
   "settings.allowed_senders": "Remetentes permitidos",
   "settings.allowed_senders_placeholder": "voce@gmail.com, parceiro@gmail.com",
   "settings.allowed_senders_hint": "Lista separada por vírgulas de endereços de e-mail com permissão para encaminhar para você. Deixe em branco para aceitar de qualquer pessoa.",
+  "settings.mail_route_by_recipient": "Separar os e-mails da minha caixa pelo destinatário",
+  "settings.mail_route_by_recipient_hint": "Para um domínio seu: o endereço de cada usuário (acima) encaminha para a sua caixa, e cada e-mail vai para o usuário a quem foi enviado. E-mail para um endereço desconhecido do domínio não é importado; e-mail sem endereço do domínio continua seu. Contas criadas pelo login único recebem o endereço e o e-mail do provedor como remetente permitido.",
   "settings.airports": "Dados de Aeroportos",
   "settings.airports_loaded": "{n} aeroportos carregados.",
   "settings.airports_unranked": "{n} aeroportos estão sem a classificação de porte, então nomes de aeroportos nos e-mails podem resolver para o aeroporto errado (um voo de “London” pode virar London, Ontário). Coloque um airports.csv atualizado em data/ e recarregue.",

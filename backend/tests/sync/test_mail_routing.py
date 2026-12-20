@@ -1,0 +1,236 @@
+"""Mail routing by recipient (backend/sync/mail_routing.py).
+
+Off by default: nothing changes until an admin marks their mailbox as the
+collector. On, the collector's mail goes to the user it is addressed to, an
+unknown address on the domain imports nowhere, and only the collector routes.
+"""
+
+import email
+from datetime import UTC, datetime
+
+import pytest
+
+from backend.parsers.email_connector import EmailMessage, ImapFetchResult, message_recipients
+
+BODY = "ELECTRONIC TICKET RECEIPT\nBOOKING REF: {ref}\nTP {num} / 10NOV ARN - LIS 19:05 22:35\n"
+_numbers = iter(range(700, 800))
+
+
+def _users(test_db):
+    import backend.database as db_module
+
+    conn = db_module.get_connection(test_db)
+    now = datetime.now(UTC).isoformat()
+    conn.executemany(
+        """INSERT INTO users (id, username, password_hash, is_admin, created_at,
+               smtp_recipient_address, smtp_allowed_senders) VALUES (?,?,?,?,?,?,?)""",
+        [
+            (1, "owner", "x", 1, now, "trips@example.com", ""),
+            (2, "ana", "x", 0, now, "ana@example.com", "ana@gmail.test"),
+            (3, "bob", "x", 0, now, "bob@example.com", ""),
+        ],
+    )
+    conn.executemany(
+        "INSERT OR IGNORE INTO airports (iata_code, name, city_name, country_code) VALUES (?,?,?,?)",
+        [("ARN", "Stockholm Arlanda", "Stockholm", "SE"), ("LIS", "Lisbon", "Lisbon", "PT")],
+    )
+    conn.commit()
+    from backend.parsers.shared import is_valid_iata, resolve_iata
+
+    is_valid_iata.cache_clear()
+    resolve_iata.cache_clear()
+    return conn
+
+
+def _creds(user_id=1):
+    return {
+        "id": user_id,
+        "gmail_address": "box@gmail.test",
+        "gmail_app_password": "x",
+        "imap_host": "imap.example.com",
+        "imap_port": 993,
+    }
+
+
+def _mail(ref, to, sender="tickets@airline.test"):
+    return EmailMessage(
+        message_id=f"<{ref}@example.com>",
+        sender=sender,
+        subject="Electronic ticket receipt",
+        body=BODY.format(ref=ref, num=next(_numbers)),
+        date=datetime(2027, 8, 1, tzinfo=UTC),
+        recipients=to,
+    )
+
+
+@pytest.fixture
+def inbox(monkeypatch):
+    mails: list[EmailMessage] = []
+
+    def fetch(**_kwargs):
+        return ImapFetchResult(success=True, emails=list(mails), error=None)
+
+    monkeypatch.setattr("backend.sync.pipeline.fetch_emails_imap", fetch)
+    return mails
+
+
+def _refs_by_user(conn) -> dict[int, set[str]]:
+    out: dict[int, set[str]] = {}
+    for user_id, ref in conn.execute("SELECT user_id, booking_reference FROM flights"):
+        out.setdefault(user_id, set()).add(ref)
+    return out
+
+
+class TestMessageRecipients:
+    def test_reads_visible_and_delivery_headers(self):
+        msg = email.message_from_string(
+            "To: Ana <ANA@example.com>, x@y.test\n"
+            "Cc: bob@example.com\n"
+            "Delivered-To: box@gmail.test\n"
+            "X-Forwarded-To: box@gmail.test\n"
+            "Subject: hi\n\nbody"
+        )
+        assert message_recipients(msg) == [
+            "ana@example.com",
+            "x@y.test",
+            "bob@example.com",
+            "box@gmail.test",
+        ]
+
+
+@pytest.mark.usefixtures("test_db")
+class TestRouting:
+    def test_off_by_default_everything_stays_with_the_mailbox_owner(self, test_db, inbox):
+        from backend.sync.pipeline import run_email_sync_for_user
+
+        conn = _users(test_db)
+        inbox.append(_mail("RTANA1", ["ana@example.com"], sender="ana@gmail.test"))
+        run_email_sync_for_user(_creds())
+        assert _refs_by_user(conn) == {1: {"RTANA1"}}
+
+    def test_collector_routes_by_recipient(self, test_db, inbox):
+        from backend.sync.mail_routing import set_collector
+        from backend.sync.pipeline import run_email_sync_for_user
+
+        conn = _users(test_db)
+        set_collector(1, True)
+        inbox.extend(
+            [
+                _mail("RTOWN1", ["trips@example.com"]),
+                _mail("RTDIR1", ["box@gmail.test"]),  # no address on the domain
+                _mail("RTANA1", ["ana@example.com"], sender="Ana <ana@gmail.test>"),
+                _mail("RTBOB1", ["bob@example.com"], sender="anyone@else.test"),
+                _mail("RTNOP1", ["anna@example.com"], sender="ana@gmail.test"),  # typo
+                _mail("RTBAD1", ["ana@example.com"], sender="stranger@evil.test"),
+            ]
+        )
+        summary = run_email_sync_for_user(_creds())
+        assert summary["status"] == "success"
+        assert _refs_by_user(conn) == {
+            1: {"RTOWN1", "RTDIR1"},
+            2: {"RTANA1"},
+            3: {"RTBOB1"},  # empty allowed list: anyone, as in the SMTP server
+        }
+        assert set(summary["routed"]) == {2, 3}
+
+    def test_only_the_collector_routes(self, test_db, inbox):
+        """Bob's own mailbox cannot put mail into the owner's account."""
+        from backend.sync.mail_routing import set_collector
+        from backend.sync.pipeline import run_email_sync_for_user
+
+        conn = _users(test_db)
+        set_collector(1, True)
+        inbox.append(_mail("RTBOB2", ["trips@example.com"], sender="bob@example.com"))
+        run_email_sync_for_user(_creds(user_id=3))
+        assert _refs_by_user(conn) == {3: {"RTBOB2"}}
+
+    def test_turning_off_only_clears_its_own_mailbox(self, test_db):
+        from backend.sync.mail_routing import collector_user_id, set_collector
+
+        _users(test_db)
+        set_collector(1, True)
+        set_collector(2, False)
+        assert collector_user_id() == 1
+        set_collector(1, False)
+        assert collector_user_id() is None
+
+
+@pytest.mark.usefixtures("test_db")
+class TestFillAddresses:
+    def _row(self, conn, user_id):
+        return conn.execute(
+            "SELECT smtp_recipient_address, smtp_allowed_senders FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+
+    def _guest(self, conn, user_id=4, username="cleo"):
+        conn.execute(
+            "INSERT INTO users (id, username, password_hash, is_admin) VALUES (?, ?, 'x', 0)",
+            (user_id, username),
+        )
+        conn.commit()
+
+    def test_nothing_without_a_collector(self, test_db):
+        from backend.sync.mail_routing import fill_user_addresses
+
+        conn = _users(test_db)
+        self._guest(conn)
+        fill_user_addresses(4, "cleo@gmail.test")
+        assert tuple(self._row(conn, 4)) == (None, None)
+
+    def test_fills_empty_fields_only(self, test_db):
+        from backend.sync.mail_routing import fill_user_addresses, set_collector
+
+        conn = _users(test_db)
+        set_collector(1, True)
+        self._guest(conn)
+        fill_user_addresses(4, "Cleo@Gmail.test")
+        assert tuple(self._row(conn, 4)) == ("cleo@example.com", "cleo@gmail.test")
+        # Ana already has both: nothing is overwritten.
+        fill_user_addresses(2, "other@gmail.test")
+        assert tuple(self._row(conn, 2)) == ("ana@example.com", "ana@gmail.test")
+
+    def test_taken_address_is_left_empty(self, test_db):
+        from backend.sync.mail_routing import fill_user_addresses, set_collector
+
+        conn = _users(test_db)
+        set_collector(1, True)
+        self._guest(conn, username="trips")
+        fill_user_addresses(4, None)
+        assert tuple(self._row(conn, 4)) == (None, None)
+
+
+@pytest.mark.usefixtures("test_db")
+class TestSettings:
+    def test_admin_turns_it_on_for_their_mailbox(self, test_db):
+        from backend.settings.service import SettingsService
+        from backend.sync.mail_routing import collector_user_id
+
+        _users(test_db)
+        service = SettingsService()
+        owner = {"id": 1, "is_admin": True, "smtp_recipient_address": "trips@example.com"}
+        service.update_settings(owner, {"mail_route_by_recipient": True})
+        assert collector_user_id() == 1
+        assert service.get_settings(owner).mail_route_by_recipient is True
+
+    def test_needs_a_recipient_address(self, test_db):
+        from backend.settings.errors import ValidationError
+        from backend.settings.service import SettingsService
+
+        _users(test_db)
+        with pytest.raises(ValidationError):
+            SettingsService().update_settings(
+                {"id": 1, "is_admin": True, "smtp_recipient_address": ""},
+                {"mail_route_by_recipient": True},
+            )
+
+    def test_not_for_non_admins(self, test_db):
+        from backend.settings.errors import AdminRequiredError
+        from backend.settings.service import SettingsService
+
+        _users(test_db)
+        with pytest.raises(AdminRequiredError):
+            SettingsService().update_settings(
+                {"id": 2, "is_admin": False, "smtp_recipient_address": "ana@example.com"},
+                {"mail_route_by_recipient": True},
+            )

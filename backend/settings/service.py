@@ -10,6 +10,7 @@ from .repository import SettingsRepository
 
 _GLOBAL_FIELD_COLUMNS = {
     "oidc_auto_signup",
+    "mail_route_by_recipient",
     "sync_interval_minutes",
     "first_sync_days",
     "smtp_server_enabled",
@@ -44,6 +45,9 @@ class SettingsService:
             default_currency=user.get("default_currency") or "EUR",
             smtp_server_port=None,
         )
+        from ..sync.mail_routing import collector_user_id
+
+        settings.mail_routing = collector_user_id() is not None
         if user.get("is_admin"):
             from ..auth.oidc import oidc_service
 
@@ -51,6 +55,7 @@ class SettingsService:
                 self._repository.get_global_setting("smtp_server_port", "2525")
             )
             settings.oidc_auto_signup = oidc_service.auto_signup()
+            settings.mail_route_by_recipient = collector_user_id() == user["id"]
         return settings
 
     def update_settings(self, user: dict, updates: dict) -> None:
@@ -129,6 +134,21 @@ class SettingsService:
                 from ..auth.oidc import oidc_service
 
                 oidc_service.set_auto_signup(bool(updates["oidc_auto_signup"]))
+            if "mail_route_by_recipient" in updates:
+                from ..sync.mail_routing import set_collector
+
+                on = bool(updates["mail_route_by_recipient"])
+                if on:
+                    address = (
+                        user_updates.get("smtp_recipient_address")
+                        if "smtp_recipient_address" in user_updates
+                        else user.get("smtp_recipient_address")
+                    ) or ""
+                    if "@" not in address:
+                        raise ValidationError(
+                            "Set your recipient address first: its domain is the one routed"
+                        )
+                set_collector(user["id"], on)
 
     def test_imap(
         self,

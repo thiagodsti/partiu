@@ -44,6 +44,8 @@ def update_settings(
         # A demo is one shared account: letting the provider mint more is
         # exactly what it must never do, whatever the UI shows.
         refuse_on_demo("Creating accounts at sign-in")
+    if body.mail_route_by_recipient:
+        refuse_on_demo("Routing mail by recipient")
     try:
         settings_service.update_settings(user, body.model_dump(exclude_none=True))
     except SmtpConflictError as e:

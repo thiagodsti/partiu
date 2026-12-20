@@ -133,6 +133,32 @@ def get_email_body_and_html(msg) -> tuple[str, str | None, list[bytes], list[str
     return text_body, raw_html, pdf_bytes_list, ics_texts
 
 
+# Where a recipient can be: the visible ones, and the headers forwarders and
+# mail servers add with the address the mail was delivered to.
+RECIPIENT_HEADERS = (
+    "To",
+    "Cc",
+    "Delivered-To",
+    "X-Original-To",
+    "X-Forwarded-To",
+    "Envelope-To",
+    "X-Envelope-To",
+)
+
+
+def message_recipients(msg) -> list[str]:
+    """Every recipient address of an ``email.message.Message``, lower-case."""
+    values: list[str] = []
+    for header in RECIPIENT_HEADERS:
+        values.extend(str(v) for v in msg.get_all(header, []) or [])
+    seen: list[str] = []
+    for _name, addr in email.utils.getaddresses(values):
+        addr = addr.strip().lower()
+        if addr and "@" in addr and addr not in seen:
+            seen.append(addr)
+    return seen
+
+
 class EmailMessage:
     """Lightweight container for a fetched email."""
 
@@ -147,6 +173,7 @@ class EmailMessage:
         pdf_attachments: list[bytes] | None = None,
         raw_eml: bytes | None = None,
         ics_texts: list[str] | None = None,
+        recipients: list[str] | None = None,
     ):
         self.message_id = message_id
         self.sender = sender
@@ -157,6 +184,8 @@ class EmailMessage:
         self.pdf_attachments: list[bytes] = pdf_attachments or []
         self.raw_eml: bytes | None = raw_eml
         self.ics_texts: list[str] = ics_texts or []
+        # Every address the mail was sent or delivered to (sync/mail_routing.py).
+        self.recipients: list[str] = recipients or []
 
     def get_pdf_text(self) -> str:
         """Extract text from any stored PDF attachments (requires pdfplumber)."""
@@ -370,6 +399,7 @@ def fetch_emails_imap(
                             pdf_attachments=pdf_bytes_list,
                             raw_eml=raw_email,
                             ics_texts=ics_texts,
+                            recipients=message_recipients(msg),
                         )
                     )
                 except Exception as e:

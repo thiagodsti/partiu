@@ -1,0 +1,172 @@
+"""Route mail fetched from a shared "collector" mailbox to its users by recipient.
+
+Off by default. An admin can mark their own IMAP mailbox as the collector: an
+address on a domain they own (trips@example.com) and one per user
+(ana@example.com) all forward into it, and each user's
+``smtp_recipient_address`` says which address is theirs, the same field the
+built-in SMTP server routes on.
+
+When the collector syncs, a mail goes to:
+
+- the users whose recipient address is among its recipients (To, Cc and the
+  delivery headers forwarders add), if its sender is in that user's allowed
+  senders (an empty list allows anyone, as in the SMTP server);
+- the collector itself when it names no address on the domain at all (an
+  airline writing straight to the mailbox), as before the feature existed;
+- nobody when it names only addresses on the domain no user has: a mistyped
+  address must not land someone's booking in another person's account.
+
+Only the collector's mailbox is routed. Anyone else's IMAP mailbox imports into
+its own account only, whatever the mail is addressed to: otherwise a user could
+put bookings into another account by mailing themselves "To: trips@...".
+"""
+
+import email.utils
+import logging
+from collections.abc import Iterable
+
+logger = logging.getLogger(__name__)
+
+COLLECTOR_SETTING = "mail_collector_user_id"
+
+
+def collector_user_id() -> int | None:
+    from ..database import get_global_setting
+
+    raw = get_global_setting(COLLECTOR_SETTING, "")
+    try:
+        return int(raw) if raw else None
+    except ValueError:
+        return None
+
+
+def set_collector(user_id: int, on: bool) -> None:
+    """Make ``user_id``'s mailbox the collector, or stop it being one."""
+    from ..database import get_global_setting, set_global_setting
+
+    if on:
+        set_global_setting(COLLECTOR_SETTING, str(user_id))
+    elif get_global_setting(COLLECTOR_SETTING, "") == str(user_id):
+        set_global_setting(COLLECTOR_SETTING, "")
+
+
+def _domain(address: str | None) -> str | None:
+    if not address or "@" not in address:
+        return None
+    return address.rsplit("@", 1)[1].strip().lower() or None
+
+
+def routing_domain() -> str | None:
+    """The domain the collector's own recipient address is on, if routing is on."""
+    collector = collector_user_id()
+    if collector is None:
+        return None
+    from ..database import db_conn
+
+    with db_conn() as conn:
+        row = conn.execute(
+            "SELECT smtp_recipient_address FROM users WHERE id = ?", (collector,)
+        ).fetchone()
+    return _domain(row["smtp_recipient_address"] if row else None)
+
+
+def _parse_allowed(raw: str | None) -> set[str]:
+    return {s.strip().lower() for s in (raw or "").split(",") if s.strip()}
+
+
+def _users_on_domain(domain: str) -> dict[str, tuple[int, set[str]]]:
+    from ..database import db_conn
+
+    with db_conn() as conn:
+        rows = conn.execute(
+            """SELECT id, smtp_recipient_address, smtp_allowed_senders FROM users
+               WHERE lower(smtp_recipient_address) LIKE ?""",
+            ("%@" + domain,),
+        ).fetchall()
+    return {
+        row["smtp_recipient_address"].strip().lower(): (
+            row["id"],
+            _parse_allowed(row["smtp_allowed_senders"]),
+        )
+        for row in rows
+    }
+
+
+def route_emails(emails: Iterable, collector_id: int) -> dict[int, list]:
+    """Split the collector's mail by user id (see the module docstring)."""
+    emails = list(emails)
+    routed: dict[int, list] = {}
+    domain = routing_domain()
+    if domain is None:
+        routed[collector_id] = emails
+        return routed
+
+    users = _users_on_domain(domain)
+    for msg in emails:
+        recipients = getattr(msg, "recipients", None) or []
+        on_domain = [a for a in recipients if _domain(a) == domain]
+        if not on_domain:
+            routed.setdefault(collector_id, []).append(msg)
+            continue
+
+        sender = email.utils.parseaddr(msg.sender or "")[1].strip().lower()
+        targets: list[int] = []
+        for address in on_domain:
+            entry = users.get(address)
+            if entry is None:
+                logger.info("Mail routing: no user has %s, not imported", address)
+                continue
+            user_id, allowed = entry
+            if user_id != collector_id and allowed and sender not in allowed:
+                logger.warning(
+                    "Mail routing: %s is not an allowed sender for %s, not imported",
+                    sender or "(no sender)",
+                    address,
+                )
+                continue
+            if user_id not in targets:
+                targets.append(user_id)
+        for user_id in targets:
+            routed.setdefault(user_id, []).append(msg)
+    return routed
+
+
+def fill_user_addresses(user_id: int, email_address: str | None) -> None:
+    """Give an account made or signed in through the provider its routing fields.
+
+    Only when a collector is set, and only fields still empty: the recipient
+    address becomes ``username@<domain>`` (unless another user has it) and the
+    allowed senders the e-mail the provider vouches for, so a guest can forward
+    bookings from their own address without anyone typing either in.
+    """
+    domain = routing_domain()
+    if domain is None:
+        return
+    from ..database import db_write
+
+    sender = (email_address or "").strip().lower()
+    if "@" not in sender:
+        sender = ""
+    with db_write() as conn:
+        row = conn.execute(
+            """SELECT username, smtp_recipient_address, smtp_allowed_senders
+               FROM users WHERE id = ?""",
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            return
+        address = f"{row['username'].strip().lower()}@{domain}"
+        if not (row["smtp_recipient_address"] or "").strip():
+            taken = conn.execute(
+                "SELECT 1 FROM users WHERE lower(smtp_recipient_address) = ? AND id != ?",
+                (address, user_id),
+            ).fetchone()
+            if not taken:
+                conn.execute(
+                    "UPDATE users SET smtp_recipient_address = ? WHERE id = ?",
+                    (address, user_id),
+                )
+        if sender and not (row["smtp_allowed_senders"] or "").strip():
+            conn.execute(
+                "UPDATE users SET smtp_allowed_senders = ? WHERE id = ?", (sender, user_id)
+            )
