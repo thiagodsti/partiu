@@ -514,7 +514,7 @@
   "trip.leave_confirm": "Sair desta viagem compartilhada? Você perderá o acesso.",
   "trip.merge": "Mesclar em…",
   "trip.merge_title": "Mesclar em outra viagem",
-  "trip.merge_description": "Todos os voos desta viagem serão movidos para a viagem selecionada. Esta viagem será então excluída.",
+  "trip.merge_description": "Tudo desta viagem (voos, hospedagens, trechos, documentos, despesas, roteiro, notas e pessoas) será movido para a viagem selecionada. Esta viagem será então excluída.",
   "trip.merge_loading": "Carregando viagens…",
   "trip.merge_no_trips": "Nenhuma outra viagem disponível para mesclar.",
   "trip.merge_select_placeholder": "Selecione uma viagem…",

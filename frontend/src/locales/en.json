@@ -514,7 +514,7 @@
   "trip.leave_confirm": "Leave this shared trip? You will lose access.",
   "trip.merge": "Merge into…",
   "trip.merge_title": "Merge into another trip",
-  "trip.merge_description": "All flights from this trip will be moved to the selected trip. This trip will then be deleted.",
+  "trip.merge_description": "Everything on this trip (flights, stays, legs, documents, expenses, plan, notes and people) moves to the selected trip. This trip is then deleted.",
   "trip.merge_loading": "Loading trips…",
   "trip.merge_no_trips": "No other trips available to merge into.",
   "trip.merge_select_placeholder": "Select a trip…",
