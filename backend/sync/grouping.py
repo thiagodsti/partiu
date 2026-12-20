@@ -12,13 +12,13 @@ from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
 
 from ..database import db_conn, db_write
+from ..trips.destination import main_destination as _find_trip_destination
 from ..utils import now_iso
 from .stays_import import STAY_TRIP_WINDOW_DAYS
 
 logger = logging.getLogger(__name__)
 
 _MAX_GAP = timedelta(hours=48)
-_CONNECTION_THRESHOLD = timedelta(hours=24)
 
 
 def _dt_from_iso(s: str) -> datetime | None:
@@ -114,37 +114,6 @@ def auto_group_flights(user_id: int | None = None) -> dict:
         "groups_merged": merged,
         "message": f"Created {groups_created} trips with {flights_grouped} flights",
     }
-
-
-def _find_trip_destination(flights: list[dict], origin: str) -> str:
-    """
-    Determine the main destination of a trip.
-
-    For a one-way trip (ARN → FRA → GRU), returns the last arrival (GRU).
-    For a round-trip (ARN → GRU → ARN), returns the first real destination
-    where the traveller stays 24h+ before heading back.
-    """
-    if not flights:
-        return origin
-
-    last_arrival = flights[-1].get("arrival_airport", "")
-
-    if last_arrival != origin:
-        return last_arrival
-
-    # Round-trip: find first long stop
-    for i in range(len(flights) - 1):
-        arr_dt = _dt_from_iso(flights[i].get("arrival_datetime", ""))
-        dep_dt = _dt_from_iso(flights[i + 1].get("departure_datetime", ""))
-        if arr_dt and dep_dt:
-            gap = dep_dt - arr_dt
-            arr_airport = flights[i].get("arrival_airport", "")
-            if gap >= _CONNECTION_THRESHOLD and arr_airport != origin:
-                return arr_airport
-
-    mid = (len(flights) - 1) // 2
-    arr = flights[mid].get("arrival_airport", "")
-    return arr if arr != origin else (flights[0].get("arrival_airport", "") or origin)
 
 
 def _get_city_for_airport(airport_code: str) -> str:

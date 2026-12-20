@@ -144,6 +144,39 @@ class TestCreateFlight:
         assert trip.origin_airport == "GRU"
         assert trip.destination_airport == "LHR"
 
+    def test_round_trip_destination_is_where_the_traveller_went(self, test_db):
+        # Adding the flight home must not turn "Stockholm → Florianópolis"
+        # into "Stockholm → Stockholm": the last arrival of a round trip is home.
+        from backend.flights.service import FlightService
+        from backend.trips.repository import TripRepository
+
+        service = FlightService()
+        user_id = _seed_user(test_db)
+        trip_id = _seed_trip(test_db, user_id)
+        legs = [
+            ("TP781", "ARN", "2026-12-22T13:20:00", "LIS", "2026-12-22T17:00:00"),
+            ("TP109", "LIS", "2026-12-23T11:05:00", "FLN", "2026-12-23T20:00:00"),
+            ("TP82", "FLN", "2027-01-15T14:15:00", "LIS", "2027-01-16T05:00:00"),
+            ("TP780", "LIS", "2027-01-16T08:05:00", "ARN", "2027-01-16T12:30:00"),
+        ]
+        for number, dep, dep_at, arr, arr_at in legs:
+            service.create_flight(
+                user_id,
+                _create_body(
+                    trip_id=trip_id,
+                    flight_number=number,
+                    departure_airport=dep,
+                    departure_datetime=dep_at,
+                    arrival_airport=arr,
+                    arrival_datetime=arr_at,
+                ),
+            )
+
+        trip = TripRepository().get_by_id(trip_id)
+        assert trip is not None
+        assert trip.origin_airport == "ARN"
+        assert trip.destination_airport == "FLN"
+
 
 class TestUpdateFlight:
     def test_update_not_found_raises(self, test_db):
