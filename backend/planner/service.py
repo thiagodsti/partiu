@@ -112,7 +112,7 @@ class PlannerService:
                 a["city_name"], a.get("country_code"), a.get("latitude"), a.get("longitude")
             )
 
-        return propose_route(stays, flights, city_near, city_of_airport)
+        return propose_route(stays, flights, city_near, city_of_airport, MAX_STOP_DAYS)
 
     # --- stops -------------------------------------------------------------
     def create_stop(self, trip_id: str, user_id: int, data: dict) -> str:

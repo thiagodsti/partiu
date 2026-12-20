@@ -450,14 +450,14 @@
   });
   // Re-asked when the bookings change (a stay added from this page, say).
   const bookingsKey = $derived(
-    `${stops.length}|${stays.map((s) => `${s.id}:${s.check_in_date}:${s.check_out_date}:${s.place.lat}`).join(',')}|${flights.map((f) => `${f.id}:${f.departure_datetime}:${f.arrival_datetime}:${f.arrival_airport}`).join(',')}`,
+    `${stops.length}|${stays.map((s) => `${s.id}:${s.check_in_date}:${s.check_out_date}:${s.place.lat},${s.place.lon}:${s.place.name}:${s.place.country_code}`).join(',')}|${flights.map((f) => `${f.id}:${f.departure_datetime}:${f.arrival_datetime}:${f.arrival_airport}`).join(',')}`,
   );
   $effect(() => {
     const key = bookingsKey;
-    if (loading || stops.length > 0 || routeDismissed) {
-      routeSuggestion = [];
-      return;
-    }
+    // Cleared first: a proposal for the old bookings must not be accepted
+    // while the new one is on its way.
+    routeSuggestion = [];
+    if (loading || stops.length > 0 || routeDismissed) return;
     let stale = false;
     plannerApi
       .routeSuggestion(params.id)
@@ -470,16 +470,24 @@
     return Math.round((Date.parse(s.end_date) - Date.parse(s.start_date)) / 86_400_000);
   }
 
+  // All or nothing: if one stop fails, the ones already made are taken back,
+  // so the whole proposal stays on offer instead of half a route.
   async function acceptRouteSuggestion() {
     if (routeSuggestionBusy) return;
     routeSuggestionBusy = true;
+    const created: string[] = [];
     try {
-      for (const s of routeSuggestion) await api.createStop(params.id, s);
+      for (const s of routeSuggestion) created.push((await api.createStop(params.id, s)).id);
       routeSuggestion = [];
     } catch (err) {
       toasts.show((err as Error).message, 'error');
+      for (const id of created) await api.deleteStop(params.id, id).catch(() => {});
     } finally {
-      stops = (await plannerApi.get(params.id)).stops;
+      try {
+        stops = (await plannerApi.get(params.id)).stops;
+      } catch {
+        /* the next load reconciles */
+      }
       routeSuggestionBusy = false;
     }
   }

@@ -131,6 +131,26 @@ class TestStays:
         assert len(propose_route(stays, [], _near, _airport)) == 2
 
 
+class TestLimits:
+    def test_two_remote_stays_with_one_name_stay_two_stops(self):
+        # No airport near either cabin: they are told apart by where they are.
+        stays = [
+            _stay("Cabin", 61.0, 14.0, "2027-07-01", "2027-07-04", "SE"),
+            _stay("Cabin", 63.0, 16.0, "2027-07-04", "2027-07-06", "SE"),
+        ]
+        assert _route(propose_route(stays, [], _near, _airport)) == [
+            ("Cabin", "2027-07-01", "2027-07-04"),
+            ("Cabin", "2027-07-04", "2027-07-06"),
+        ]
+
+    def test_a_run_longer_than_a_stop_may_be_is_split(self):
+        stays = [_stay("Flat", 38.72, -9.14, "2027-01-01", "2027-01-11")]
+        assert _route(propose_route(stays, [], _near, _airport, max_stop_days=7)) == [
+            ("Lisbon", "2027-01-01", "2027-01-08"),
+            ("Lisbon", "2027-01-08", "2027-01-11"),
+        ]
+
+
 class TestFlights:
     def test_a_flights_only_trip_gets_the_cities_between_flights(self):
         assert _route(propose_route([], FLOATING_TRIP, _near, _airport)) == [

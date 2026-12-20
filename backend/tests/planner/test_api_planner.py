@@ -341,3 +341,34 @@ class TestRouteSuggestion:
         trip_id = _trip(auth_client, "Floripa")
         other = _make_user(api_app, "route_other")
         assert other.get(f"/api/trips/{trip_id}/plan/route-suggestion").status_code == 404
+
+
+class TestAirportsNear:
+    """The candidate box behind a stay's city: wide enough at any latitude."""
+
+    @staticmethod
+    def _airport(code: str, city: str, lat: float, lon: float) -> None:
+        from backend.database import db_write
+
+        with db_write() as conn:
+            conn.execute(
+                """INSERT OR REPLACE INTO airports (iata_code, name, city_name, country_code,
+                       latitude, longitude, type, scheduled_service, name_folded, city_folded)
+                   VALUES (?, ?, ?, 'XX', ?, ?, 'medium_airport', 1, ?, ?)""",
+                (code, code, city, lat, lon, code.lower(), city.lower()),
+            )
+
+    def test_high_latitude_reaches_an_airport_a_few_degrees_of_longitude_away(self, client):
+        # 2.5° of longitude at 78°N is ~57 km: inside the 60 km radius.
+        from backend.planner.repository import PlannerRepository
+
+        self._airport("ZZA", "Arcticville", 78.24, 15.5)
+        codes = [a["iata_code"] for a in PlannerRepository().airports_near(78.24, 18.0)]
+        assert "ZZA" in codes
+
+    def test_across_the_antimeridian(self, client):
+        from backend.planner.repository import PlannerRepository
+
+        self._airport("ZZB", "Dateline", -16.7, -179.9)
+        codes = [a["iata_code"] for a in PlannerRepository().airports_near(-16.7, 179.9)]
+        assert "ZZB" in codes

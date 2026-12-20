@@ -5,6 +5,7 @@ reads and writes rows, always scoped by ``trip_id`` so an id from another trip
 never matches.
 """
 
+import math
 import sqlite3
 
 from ..database import db_conn, db_write
@@ -97,16 +98,23 @@ class PlannerRepository:
 
     def airports_near(self, lat: float, lon: float, degrees: float = 1.0) -> list[dict]:
         """Airports with scheduled service in a box around a point (about 110 km
-        a side per degree of latitude); the caller measures the real distance."""
+        a side per degree of latitude); the caller measures the real distance.
+
+        A degree of longitude shrinks with the cosine of the latitude, so the
+        box widens towards the poles, and where it would cross ±180° (or the
+        pole is near) longitude is not filtered at all."""
+        cos_lat = math.cos(math.radians(lat))
+        lon_span = degrees / cos_lat if cos_lat > 0.05 else 360.0
+        sql = """SELECT iata_code, city_name, country_code, latitude, longitude
+                   FROM airports
+                  WHERE scheduled_service = 1
+                    AND latitude BETWEEN ? AND ?"""
+        params: tuple[float, ...] = (lat - degrees, lat + degrees)
+        if -180.0 <= lon - lon_span and lon + lon_span <= 180.0:
+            sql += " AND longitude BETWEEN ? AND ?"
+            params += (lon - lon_span, lon + lon_span)
         with db_conn() as conn:
-            rows = conn.execute(
-                """SELECT iata_code, city_name, country_code, latitude, longitude
-                     FROM airports
-                    WHERE scheduled_service = 1
-                      AND latitude BETWEEN ? AND ?
-                      AND longitude BETWEEN ? AND ?""",
-                (lat - degrees, lat + degrees, lon - degrees * 2, lon + degrees * 2),
-            ).fetchall()
+            rows = conn.execute(sql, params).fetchall()
         return [dict(r) for r in rows]
 
     def airport(self, iata: str) -> dict | None:

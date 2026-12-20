@@ -41,10 +41,16 @@ class City:
     country_code: str | None
     lat: float | None
     lon: float | None
+    # A stay with no airport city in range stands for its own spot, not a city:
+    # two cabins both called "Cabin" are two places.
+    pinned: bool = False
 
     @property
-    def key(self) -> tuple[str, str | None]:
-        return (self.name.casefold(), (self.country_code or "").upper() or None)
+    def key(self) -> tuple:
+        base = (self.name.casefold(), (self.country_code or "").upper() or None)
+        if self.pinned and self.lat is not None and self.lon is not None:
+            return (*base, round(self.lat, 3), round(self.lon, 3))
+        return base
 
 
 @dataclass(frozen=True)
@@ -98,14 +104,18 @@ def propose_route(
     flights: list[FlightLeg],
     city_near: Callable[[float, float], City | None],
     city_of_airport: Callable[[str], City | None],
+    max_stop_days: int = 365,
 ) -> list[dict]:
-    """The proposed stops, in date order: name, lat, lon, country_code, start_date, end_date."""
+    """The proposed stops, in date order: name, lat, lon, country_code, start_date, end_date.
+
+    A run longer than ``max_stop_days`` (the planner's limit on one stop) is
+    split, so accepting the proposal never asks for a stop the planner refuses."""
     nights: dict[date, City] = {}
 
     for s in sorted(stays, key=lambda x: x.check_in_date):
         if s.lat is None or s.lon is None:
             continue
-        city = city_near(s.lat, s.lon) or City(s.name, s.country_code, s.lat, s.lon)
+        city = city_near(s.lat, s.lon) or City(s.name, s.country_code, s.lat, s.lon, pinned=True)
         try:
             start, end = date.fromisoformat(s.check_in_date), date.fromisoformat(s.check_out_date)
         except ValueError:
@@ -142,6 +152,7 @@ def propose_route(
             and current is not None
             and current.key == city.key
             and last["end_date"] == d.isoformat()
+            and (d - date.fromisoformat(last["start_date"])).days < max_stop_days
         ):
             last["end_date"] = (d + timedelta(days=1)).isoformat()
             continue
