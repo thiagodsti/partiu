@@ -450,7 +450,7 @@
   });
   // Re-asked when the bookings change (a stay added from this page, say).
   const bookingsKey = $derived(
-    `${stops.length}|${stays.map((s) => `${s.id}:${s.check_in_date}:${s.check_out_date}:${s.place.lat}`).join(',')}|${flights.map((f) => f.id).join(',')}`,
+    `${stops.length}|${stays.map((s) => `${s.id}:${s.check_in_date}:${s.check_out_date}:${s.place.lat}`).join(',')}|${flights.map((f) => `${f.id}:${f.departure_datetime}:${f.arrival_datetime}:${f.arrival_airport}`).join(',')}`,
   );
   $effect(() => {
     const key = bookingsKey;
@@ -490,6 +490,16 @@
       localStorage.setItem(routeDismissKey, '1');
     } catch {
       /* private mode: hidden until the page is reloaded */
+    }
+  }
+
+  // "Not now" is not "never": the route section offers the proposal again.
+  function restoreRouteSuggestion() {
+    routeDismissed = false;
+    try {
+      localStorage.removeItem(routeDismissKey);
+    } catch {
+      /* private mode: nothing was stored */
     }
   }
 
@@ -1459,6 +1469,9 @@
           {/if}
         {/each}
         <button class="btn btn-secondary btn-sm" data-testid="add-stop" onclick={openNewStop}>+ {$t('organizer.add_city')}</button>
+        {#if routeDismissed && stops.length === 0 && (stays.length > 0 || flights.length > 0)}
+          <button class="btn btn-secondary btn-sm" data-testid="route-suggestion-restore" onclick={restoreRouteSuggestion}>✨ {$t('organizer.route_suggestion_show')}</button>
+        {/if}
       </div>
 
       {#if stopForm}

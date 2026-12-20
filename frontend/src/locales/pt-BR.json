@@ -826,6 +826,7 @@
   "organizer.route_suggestion_intro": "Pelo que já está reservado, o roteiro seria:",
   "organizer.route_suggestion_accept": "Usar este roteiro",
   "organizer.route_suggestion_dismiss": "Agora não",
+  "organizer.route_suggestion_show": "Sugerir roteiro",
   "organizer.city": "Cidade",
   "organizer.arrive": "Chegada",
   "organizer.leave": "Saída",

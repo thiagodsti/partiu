@@ -826,6 +826,7 @@
   "organizer.route_suggestion_intro": "From what is already booked, the route would be:",
   "organizer.route_suggestion_accept": "Use this route",
   "organizer.route_suggestion_dismiss": "Not now",
+  "organizer.route_suggestion_show": "Suggest a route",
   "organizer.city": "City",
   "organizer.arrive": "Arrive",
   "organizer.leave": "Leave",
