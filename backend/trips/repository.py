@@ -410,14 +410,18 @@ class TripRepository:
     # where the target has none (UPDATE OR IGNORE leaves the clashing ones).
     # Budget members follow their budget, a clashing budget's into the target's.
     _MERGE_MOVE_UNLESS_TAKEN: tuple[str, ...] = (
+        # The roster: expenses that moved name these guests as payer or
+        # participant. A collaborator may put their own guests on a trip
+        # shared with them (guests_service.add_to_trip), so this is no grant.
+        "trip_guests",
         "trip_budgets",
         "trip_budget_members",
         "trip_immich_albums",
     )
-    # Who sees the trip and who is on it: the source owner's to give, so they
-    # move only into a trip the same user owns. Merging into a trip someone
-    # shared with you must not hand your shares access to their trip.
-    _MERGE_MOVE_IF_SAME_OWNER: tuple[str, ...] = ("trip_shares", "trip_guests")
+    # Who sees the trip: the source owner's to give, so shares move only into a
+    # trip the same user owns. Merging into a trip someone shared with you
+    # must not hand your shares access to their trip.
+    _MERGE_MOVE_IF_SAME_OWNER: tuple[str, ...] = ("trip_shares",)
 
     def merge_trips(self, source_trip_id: str, target_trip_id: str, user_id: int, now: str) -> None:
         """Move everything on the source trip into the target, delete the source,
@@ -428,8 +432,8 @@ class TripRepository:
         Flights and every child move; where the target already has the one row a
         key allows (a day's note, a budget) the two are combined or the
         target's is kept; the note is appended, the booking references joined,
-        the planned span widened. Shares and guests move only between two trips
-        of the same owner.
+        the planned span widened. Shares move only between two trips of the
+        same owner.
         """
         with db_write() as conn:
             # trip_budget_members points at trip_budgets by (trip_id, user_id)

@@ -446,7 +446,8 @@ class TestMergeKeepsEverything:
 
     def test_merging_into_a_trip_shared_with_you_moves_no_access(self, test_db):
         """A collaborator merging their trip into someone else's must not give
-        their own shares access to it, nor put their guests on it."""
+        their own shares access to it. Their guests do move: the moved expenses
+        name them, and a collaborator may put their guests on a shared trip."""
         import sqlite3
 
         from backend.trips.repository import TripRepository
@@ -475,7 +476,10 @@ class TestMergeKeepsEverything:
             r[0] for r in conn.execute("SELECT user_id FROM trip_shares WHERE trip_id = 'target'")
         }
         assert shares == {alice}
-        assert conn.execute("SELECT COUNT(*) FROM trip_guests").fetchone()[0] == 0
+        assert (
+            conn.execute("SELECT COUNT(*) FROM trip_guests WHERE trip_id = 'target'").fetchone()[0]
+            == 1
+        )
         # The content itself still moves.
         assert (
             conn.execute("SELECT COUNT(*) FROM trip_stays WHERE trip_id = 'target'").fetchone()[0]
