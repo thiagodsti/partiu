@@ -51,6 +51,8 @@ class UserService:
         # case-insensitive lookup then has to choose between.
         if self._repository.find_by_username(normalized) is not None:
             raise ValidationError("Username already taken")
+        if smtp_recipient_address is not None:
+            smtp_recipient_address = smtp_recipient_address.strip()
         _check_recipient(None, smtp_recipient_address)
 
         try:
@@ -92,6 +94,7 @@ class UserService:
         if is_admin is not None:
             updates["is_admin"] = 1 if is_admin else 0
         if smtp_recipient_address is not None:
+            smtp_recipient_address = smtp_recipient_address.strip()
             _check_recipient(user_id, smtp_recipient_address)
             updates["smtp_recipient_address"] = smtp_recipient_address
         if new_password is not None:

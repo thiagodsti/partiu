@@ -197,6 +197,15 @@ class TestRouting:
         pipeline.run_email_sync_for_user(_creds())  # incremental
         assert [s for s in seen if s[0] == 3] == [(3, True), (3, False)]
 
+    def test_delivery_headers_past_the_collector_hop(self, test_db):
+        from backend.sync.mail_routing import route_emails, set_collector
+
+        _users(test_db)
+        set_collector(1, True)
+        hop = _mail("RTHOP1", ["x@y.test"], delivered=["trips@example.com", "bob@example.com"])
+        two = _mail("RTHOP2", ["x@y.test"], delivered=["ana@example.com", "bob@example.com"])
+        assert route_emails([hop, two], 1) == {3: [hop]}
+
     def test_another_collector_meanwhile_routes_nothing(self, test_db):
         from backend.sync.mail_routing import route_emails, set_collector
 
@@ -395,6 +404,20 @@ class TestUsersApiRules:
             UserService().update_user(1, 3, None, "ANA@example.com", None)
         with pytest.raises(ValidationError, match="already in use"):
             UserService().create_user(1, "dora", "password1", False, "ana@example.com")
+
+    def test_padding_of_any_kind_is_the_same_address(self, test_db):
+        from backend.sync.mail_routing import route_emails, set_collector
+        from backend.users.errors import ValidationError
+        from backend.users.service import UserService
+
+        conn = _users(test_db)
+        conn.execute("UPDATE users SET smtp_recipient_address = '\tana@example.com\t' WHERE id = 2")
+        conn.commit()
+        with pytest.raises(ValidationError, match="already in use"):
+            UserService().update_user(1, 3, None, "ana@example.com", None)
+        set_collector(1, True)
+        mail = _mail("RTPAD1", ["ana@example.com"], sender="ana@gmail.test")
+        assert route_emails([mail], 1) == {2: [mail]}
 
     def test_collector_address_stays_full(self, test_db):
         from backend.sync.mail_routing import set_collector

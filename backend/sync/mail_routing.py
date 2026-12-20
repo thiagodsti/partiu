@@ -47,12 +47,45 @@ def collector_user_id() -> int | None:
 
 def set_collector(user_id: int, on: bool) -> None:
     """Make ``user_id``'s mailbox the collector, or stop it being one."""
-    from ..database import get_global_setting, set_global_setting
+    from ..database import db_write, set_global_setting
 
     if on:
         set_global_setting(COLLECTOR_SETTING, str(user_id))
-    elif get_global_setting(COLLECTOR_SETTING, "") == str(user_id):
-        set_global_setting(COLLECTOR_SETTING, "")
+        return
+    # One conditional write: another admin who took the collector meanwhile
+    # keeps it.
+    with db_write() as conn:
+        conn.execute(
+            "UPDATE global_settings SET value = '' WHERE key = ? AND value = ?",
+            (COLLECTOR_SETTING, str(user_id)),
+        )
+
+
+def normalize_address(address: str | None) -> str:
+    """How an address is stored and compared: Python whitespace stripped
+    (tabs too, which SQLite's trim() leaves), lower-case."""
+    return (address or "").strip().lower()
+
+
+def address_holders(address: str | None, exclude_user_id: int | None = None) -> list[int]:
+    """The users whose recipient address is ``address`` once both are
+    normalized, compared in Python so stored padding of any kind matches."""
+    target = normalize_address(address)
+    if not target:
+        return []
+    from ..database import db_conn
+
+    with db_conn() as conn:
+        rows = conn.execute(
+            "SELECT id, smtp_recipient_address FROM users"
+            " WHERE smtp_recipient_address IS NOT NULL AND smtp_recipient_address != ''"
+        ).fetchall()
+    return [
+        row["id"]
+        for row in rows
+        if row["id"] != exclude_user_id
+        and normalize_address(row["smtp_recipient_address"]) == target
+    ]
 
 
 def _domain(address: str | None) -> str | None:
@@ -99,12 +132,13 @@ def _users_on_domain(domain: str) -> dict[str, tuple[int, set[str] | frozenset[s
     with db_conn() as conn:
         rows = conn.execute(
             """SELECT id, smtp_recipient_address, smtp_allowed_senders FROM users
-               WHERE lower(trim(smtp_recipient_address)) LIKE ?""",
-            ("%@" + domain,),
+               WHERE smtp_recipient_address IS NOT NULL AND smtp_recipient_address != ''"""
         ).fetchall()
     owners: dict[str, tuple[int, set[str] | frozenset[str]]] = {}
     for row in rows:
-        address = row["smtp_recipient_address"].strip().lower()
+        address = normalize_address(row["smtp_recipient_address"])
+        if _domain(address) != domain:
+            continue
         if address in owners:
             logger.warning("Mail routing: %s belongs to more than one user, not routed", address)
             owners[address] = _AMBIGUOUS
@@ -129,7 +163,10 @@ def route_emails(emails: Iterable, collector_id: int) -> dict[int, list]:
         # collector's own address for a mail sent to a mistyped one.
         on_domain = [a for a in getattr(msg, "recipients", []) if _domain(a) == domain]
         if not on_domain:
-            on_domain = [a for a in getattr(msg, "delivered_to", []) if _domain(a) == domain]
+            on_domain = _delivery_address(msg, domain, collector_id, users)
+            if on_domain is None:
+                logger.info("Mail routing: several delivery addresses on the domain, not imported")
+                continue
         if not on_domain:
             routed.setdefault(collector_id, []).append(msg)
             continue
@@ -164,6 +201,17 @@ def route_emails(emails: Iterable, collector_id: int) -> dict[int, list]:
     return routed
 
 
+def _delivery_address(msg, domain: str, collector_id: int, users: dict) -> list[str] | None:
+    """The one address on the domain the delivery headers name, as a list
+    ([] for none, None when they name several). The collector's own address is
+    the hop a mail took into the mailbox when another one is there too."""
+    found = [a for a in getattr(msg, "delivered_to", []) if _domain(a) == domain]
+    others = [a for a in found if users.get(a, (None,))[0] != collector_id]
+    if len(others) > 1:
+        return None
+    return others or found[:1]
+
+
 def fill_user_addresses(user_id: int, email_address: str | None) -> None:
     """Give an account made or signed in through the provider its routing fields.
 
@@ -192,10 +240,14 @@ def fill_user_addresses(user_id: int, email_address: str | None) -> None:
         if not is_routable_address(address):  # a username such as "ana@elsewhere"
             address = ""
         if address and not (row["smtp_recipient_address"] or "").strip():
-            taken = conn.execute(
-                "SELECT 1 FROM users WHERE lower(trim(smtp_recipient_address)) = ? AND id != ?",
-                (address, user_id),
-            ).fetchone()
+            taken = any(
+                other["id"] != user_id
+                and normalize_address(other["smtp_recipient_address"]) == address
+                for other in conn.execute(
+                    "SELECT id, smtp_recipient_address FROM users"
+                    " WHERE smtp_recipient_address IS NOT NULL AND smtp_recipient_address != ''"
+                )
+            )
             if not taken:
                 conn.execute(
                     "UPDATE users SET smtp_recipient_address = ? WHERE id = ?",

@@ -1,7 +1,7 @@
 """Repository for global settings, per-user setting columns, airport counts, and the
 admin-managed non-flight sender domain blocklist."""
 
-from ..database import db_conn, db_write, get_global_setting, set_global_setting
+from ..database import db_write, get_global_setting, set_global_setting
 
 
 class SettingsRepository:
@@ -12,13 +12,9 @@ class SettingsRepository:
         set_global_setting(key, value)
 
     def has_smtp_conflict(self, recipient: str, exclude_user_id: int) -> bool:
-        with db_conn() as conn:
-            row = conn.execute(
-                "SELECT id FROM users WHERE lower(trim(smtp_recipient_address)) = lower(trim(?))"
-                " AND id != ?",
-                (recipient, exclude_user_id),
-            ).fetchone()
-        return row is not None
+        from ..sync.mail_routing import address_holders
+
+        return bool(address_holders(recipient, exclude_user_id))
 
     def update_user_settings(self, user_id: int, updates: dict) -> None:
         set_clause = ", ".join(f"{k} = ?" for k in updates)
