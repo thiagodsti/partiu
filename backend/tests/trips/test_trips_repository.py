@@ -262,3 +262,142 @@ class TestRatingAndNote:
         trip = repo.get_by_id("t1")
         assert trip is not None
         assert trip.note == "Great trip!"
+
+
+class TestMergeKeepsEverything:
+    """Deleting the source cascades to every table that points at trips, so a
+    merge must move all of it first: nothing on the source may be lost."""
+
+    SIMPLE = (
+        "trip_stays",
+        "trip_segments",
+        "trip_car_rentals",
+        "trip_documents",
+        "trip_expenses",
+        "trip_plan_stops",
+        "trip_plan_items",
+        "trip_plan_tasks",
+        "packing_items",
+        "trip_destinations",
+    )
+
+    @staticmethod
+    def _insert(conn, table: str, **values) -> None:
+        """A row with every required column filled in generically."""
+        for _cid, name, ctype, notnull, default, pk in conn.execute(f"PRAGMA table_info({table})"):
+            if name in values:
+                continue
+            if pk and "INT" in (ctype or "").upper():
+                continue
+            if pk or name == "id":
+                values[name] = str(uuid.uuid4())
+            elif notnull and default is None:
+                t = (ctype or "").upper()
+                values[name] = (
+                    1
+                    if "INT" in t
+                    else 1.0
+                    if ("REAL" in t or "NUM" in t)
+                    else ("2027-03-01" if "date" in name else "x")
+                )
+        cols = ", ".join(values)
+        marks = ", ".join("?" for _ in values)
+        conn.execute(f"INSERT INTO {table} ({cols}) VALUES ({marks})", tuple(values.values()))
+
+    def test_every_child_moves_and_clashes_are_combined(self, test_db):
+        import json
+        import sqlite3
+
+        from backend.trips.repository import TripRepository
+
+        repo = TripRepository()
+        owner = _seed_user(test_db)
+        friend = _seed_user(test_db)
+        other = _seed_user(test_db)
+        repo.create("source", "Source", '["ABC123"]', "", "", "", "", owner, "now")
+        repo.create("target", "Target", '["XYZ789"]', "", "", "", "", owner, "now")
+
+        conn = sqlite3.connect(test_db)
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute(
+            "UPDATE trips SET note = 'target note', planned_start_date = '2027-03-05',"
+            " planned_end_date = '2027-03-10' WHERE id = 'target'"
+        )
+        conn.execute(
+            "UPDATE trips SET note = 'source note', rating = 4.5,"
+            " planned_start_date = '2027-03-01', planned_end_date = '2027-03-07'"
+            " WHERE id = 'source'"
+        )
+        for table in self.SIMPLE:
+            self._insert(conn, table, trip_id="target")
+            self._insert(conn, table, trip_id="source")
+        # Same client_ref on both trips (unique per trip).
+        conn.execute("UPDATE trip_expenses SET client_ref = 'same-ref'")
+        # Day notes: one clashing date, one only on the source.
+        self._insert(conn, "trip_day_notes", trip_id="target", date="2027-03-02", content="T")
+        self._insert(conn, "trip_day_notes", trip_id="source", date="2027-03-02", content="S")
+        self._insert(conn, "trip_day_notes", trip_id="source", date="2027-03-03", content="S2")
+        # Shares: the friend (moves), the target's own owner (dropped), a clash.
+        self._insert(conn, "trip_shares", trip_id="source", user_id=friend, invited_by=owner)
+        self._insert(conn, "trip_shares", trip_id="source", user_id=other, invited_by=owner)
+        self._insert(conn, "trip_shares", trip_id="target", user_id=other, invited_by=owner)
+        self._insert(conn, "guests", owner_id=owner, name="Ana", created_at="now")
+        guest_id = conn.execute("SELECT id FROM guests").fetchone()[0]
+        self._insert(conn, "trip_guests", trip_id="source", guest_id=guest_id)
+        self._insert(conn, "trip_budgets", trip_id="target", user_id=owner)
+        self._insert(conn, "trip_budgets", trip_id="source", user_id=owner)
+        self._insert(conn, "trip_budgets", trip_id="source", user_id=friend)
+        self._insert(conn, "trip_immich_albums", trip_id="source", user_id=owner, album_id="a1")
+        conn.commit()
+        conn.close()
+
+        repo.merge_trips("source", "target", owner, "2027-03-11T00:00:00")
+
+        conn = sqlite3.connect(test_db)
+        conn.row_factory = sqlite3.Row
+        assert repo.get_by_id("source") is None
+        for table in self.SIMPLE:
+            n = conn.execute(f"SELECT COUNT(*) FROM {table} WHERE trip_id = 'target'").fetchone()[0]
+            assert n == 2, table
+        # The source's ordered rows come after the target's.
+        for table in ("trip_plan_tasks", "packing_items", "trip_destinations"):
+            orders = [
+                r[0]
+                for r in conn.execute(
+                    f"SELECT sort_order FROM {table} WHERE trip_id = 'target' ORDER BY rowid"
+                )
+            ]
+            assert orders[1] > orders[0], table
+        notes = {
+            r["date"]: r["content"]
+            for r in conn.execute(
+                "SELECT date, content FROM trip_day_notes WHERE trip_id = 'target'"
+            )
+        }
+        assert notes == {"2027-03-02": "T\n\nS", "2027-03-03": "S2"}
+        shares = {
+            r[0] for r in conn.execute("SELECT user_id FROM trip_shares WHERE trip_id = 'target'")
+        }
+        assert shares == {friend, other}
+        assert (
+            conn.execute("SELECT COUNT(*) FROM trip_guests WHERE trip_id = 'target'").fetchone()[0]
+            == 1
+        )
+        budgets = {
+            r[0] for r in conn.execute("SELECT user_id FROM trip_budgets WHERE trip_id = 'target'")
+        }
+        assert budgets == {owner, friend}
+        assert (
+            conn.execute(
+                "SELECT album_id FROM trip_immich_albums WHERE trip_id = 'target'"
+            ).fetchone()[0]
+            == "a1"
+        )
+        trip = conn.execute("SELECT * FROM trips WHERE id = 'target'").fetchone()
+        assert json.loads(trip["booking_refs"]) == ["XYZ789", "ABC123"]
+        assert trip["note"] == "target note\n\nsource note"
+        assert trip["rating"] == 4.5
+        assert (trip["planned_start_date"], trip["planned_end_date"]) == (
+            "2027-03-01",
+            "2027-03-10",
+        )
