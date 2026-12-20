@@ -1145,7 +1145,11 @@ def run_email_sync_for_user(user: dict) -> dict:
             progress_callback=lambda n: _sync_repository.upsert_state(user_id, emails_processed=n),
             skip_dedup=rescan,
         )
-        routed_summary = _process_routed_emails(routed, use_llm=incremental, skip_dedup=rescan)
+        # A full sync (checkpoint cleared) or a rescan re-reads the routed
+        # users' mail too: their ledgers were not the ones reset.
+        routed_summary = _process_routed_emails(
+            routed, use_llm=incremental, skip_dedup=rescan or not last_synced_at
+        )
 
         if result["new_flight_ids"]:
             try:
@@ -1158,11 +1162,12 @@ def run_email_sync_for_user(user: dict) -> dict:
         _send_sync_notifications(user_id, result["flights_created"])
 
         failed = [str(uid) for uid, r in routed_summary.items() if r.get("failed")]
+        routed_error = None
         if failed:
             # The checkpoint stays where it was, so the next sync fetches the
             # failed users' mail again (what was imported is in the ledger).
-            err_msg = "Routed mail could not be imported for user(s) " + ", ".join(failed)
-            _set_sync_status(user_id, "error", err_msg)
+            routed_error = "Routed mail could not be imported for user(s) " + ", ".join(failed)
+            _set_sync_status(user_id, "error", routed_error)
         else:
             _set_sync_complete(user_id, now_iso())
 
@@ -1177,6 +1182,9 @@ def run_email_sync_for_user(user: dict) -> dict:
         }
         if routed_summary:
             summary["routed"] = routed_summary
+        if routed_error:
+            summary["status"] = "error"
+            summary["error"] = routed_error
         logger.info("User %d: Sync complete: %s", user_id, summary)
         return summary
 

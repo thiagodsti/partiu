@@ -6,6 +6,22 @@ from .errors import SelfDeleteError, UserNotFoundError, ValidationError
 from .repository import UserRepository
 
 
+def _check_recipient(user_id: int | None, address: str | None) -> None:
+    """The rules Settings applies to a recipient address, for the admin's
+    Users API too: no two users with one address (any case), and a mail
+    routing collector's address stays a full one (sync/mail_routing.py)."""
+    from ..settings.repository import SettingsRepository
+    from ..sync.mail_routing import collector_user_id, is_routable_address
+
+    address = (address or "").strip()
+    if address and SettingsRepository().has_smtp_conflict(address, user_id or -1):
+        raise ValidationError(f'"{address}" is already in use by another user')
+    if user_id is not None and collector_user_id() == user_id and not is_routable_address(address):
+        raise ValidationError(
+            "This user's mailbox routes mail by recipient: the address must be name@your-domain"
+        )
+
+
 class UserService:
     def __init__(self, repository: UserRepository | None = None):
         self._repository = repository or UserRepository()
@@ -35,6 +51,7 @@ class UserService:
         # case-insensitive lookup then has to choose between.
         if self._repository.find_by_username(normalized) is not None:
             raise ValidationError("Username already taken")
+        _check_recipient(None, smtp_recipient_address)
 
         try:
             user_id = self._repository.create_user(
@@ -75,6 +92,7 @@ class UserService:
         if is_admin is not None:
             updates["is_admin"] = 1 if is_admin else 0
         if smtp_recipient_address is not None:
+            _check_recipient(user_id, smtp_recipient_address)
             updates["smtp_recipient_address"] = smtp_recipient_address
         if new_password is not None:
             if len(new_password) < 8:

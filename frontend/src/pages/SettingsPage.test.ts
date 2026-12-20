@@ -225,6 +225,22 @@ describe('SettingsPage', () => {
     );
   });
 
+  it('does not resend an unchanged routing toggle', async () => {
+    mockSettingsUpdate.mockResolvedValue({});
+    mockSettingsGet.mockResolvedValue({
+      ...SETTINGS,
+      smtp_recipient_address: 'trips@example.com',
+      mail_route_by_recipient: true,
+      mail_routing: true,
+    });
+    const { container } = render(SettingsPage);
+    await waitFor(() => expect(container.querySelector('.loading-screen')).not.toBeInTheDocument());
+    const form = container.querySelector<HTMLInputElement>('#gmail-address')?.closest('form');
+    await fireEvent.submit(form!);
+    await waitFor(() => expect(mockSettingsUpdate).toHaveBeenCalled());
+    expect(mockSettingsUpdate.mock.calls[0][0]).not.toHaveProperty('mail_route_by_recipient');
+  });
+
   it('shows admin-only Push Notifications section for admin user', async () => {
     const { container } = render(SettingsPage);
     await waitFor(() => expect(container.textContent).toContain('settings.push_title'));

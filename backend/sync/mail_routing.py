@@ -8,10 +8,12 @@ built-in SMTP server routes on.
 
 When the collector syncs, a mail goes to:
 
-- the users whose recipient address is among its recipients (To and Cc; the
+- the user whose recipient address is among its recipients (To and Cc; the
   delivery headers forwarders add only when those name no address on the
-  domain), if its sender is in that user's allowed
-  senders (an empty list allows anyone, as in the SMTP server);
+  domain), if its sender is in that user's allowed senders (an empty list
+  allows anyone, as in the SMTP server; the collector's own address takes any
+  sender, as its mailbox always did); one account per mail, the first address
+  that qualifies;
 - the collector itself when it names no address on the domain at all (an
   airline writing straight to the mailbox), as before the feature existed;
 - nobody when it names only addresses on the domain no user has: a mistyped
@@ -85,22 +87,30 @@ def _parse_allowed(raw: str | None) -> set[str]:
     return {s.strip().lower() for s in (raw or "").split(",") if s.strip()}
 
 
-def _users_on_domain(domain: str) -> dict[str, tuple[int, set[str]]]:
+_AMBIGUOUS = (-1, frozenset[str]())
+
+
+def _users_on_domain(domain: str) -> dict[str, tuple[int, set[str] | frozenset[str]]]:
+    """Each address on the domain and its owner. An address two users hold
+    (written before the Users API checked for that) belongs to neither: mail to
+    it is not imported rather than handed to whichever row came last."""
     from ..database import db_conn
 
     with db_conn() as conn:
         rows = conn.execute(
             """SELECT id, smtp_recipient_address, smtp_allowed_senders FROM users
-               WHERE lower(smtp_recipient_address) LIKE ?""",
+               WHERE lower(trim(smtp_recipient_address)) LIKE ?""",
             ("%@" + domain,),
         ).fetchall()
-    return {
-        row["smtp_recipient_address"].strip().lower(): (
-            row["id"],
-            _parse_allowed(row["smtp_allowed_senders"]),
-        )
-        for row in rows
-    }
+    owners: dict[str, tuple[int, set[str] | frozenset[str]]] = {}
+    for row in rows:
+        address = row["smtp_recipient_address"].strip().lower()
+        if address in owners:
+            logger.warning("Mail routing: %s belongs to more than one user, not routed", address)
+            owners[address] = _AMBIGUOUS
+        else:
+            owners[address] = (row["id"], _parse_allowed(row["smtp_allowed_senders"]))
+    return owners
 
 
 def route_emails(emails: Iterable, collector_id: int) -> dict[int, list]:
@@ -124,14 +134,22 @@ def route_emails(emails: Iterable, collector_id: int) -> dict[int, list]:
             routed.setdefault(collector_id, []).append(msg)
             continue
 
+        # One account per mail: a flight's source key (message id and flight
+        # number) is unique across accounts, so a second copy would import
+        # nothing. The first address, in the order the sender wrote them, that
+        # belongs to a user accepting this sender takes it; sharing the trip
+        # gives the others access.
         sender = email.utils.parseaddr(msg.sender or "")[1].strip().lower()
-        targets: list[int] = []
+        target: int | None = None
         for address in on_domain:
-            entry = users.get(address)
-            if entry is None:
+            user_id, allowed = users.get(address, (None, frozenset()))
+            if user_id is None:
                 logger.info("Mail routing: no user has %s, not imported", address)
                 continue
-            user_id, allowed = entry
+            if user_id == _AMBIGUOUS[0]:
+                continue
+            # The collector's own address keeps importing everything, as its
+            # mailbox always did: an airline may have been given it directly.
             if user_id != collector_id and allowed and sender not in allowed:
                 logger.warning(
                     "Mail routing: %s is not an allowed sender for %s, not imported",
@@ -139,10 +157,10 @@ def route_emails(emails: Iterable, collector_id: int) -> dict[int, list]:
                     address,
                 )
                 continue
-            if user_id not in targets:
-                targets.append(user_id)
-        for user_id in targets:
-            routed.setdefault(user_id, []).append(msg)
+            target = user_id
+            break
+        if target is not None:
+            routed.setdefault(target, []).append(msg)
     return routed
 
 
@@ -171,7 +189,9 @@ def fill_user_addresses(user_id: int, email_address: str | None) -> None:
         if row is None:
             return
         address = f"{row['username'].strip().lower()}@{domain}"
-        if not (row["smtp_recipient_address"] or "").strip():
+        if not is_routable_address(address):  # a username such as "ana@elsewhere"
+            address = ""
+        if address and not (row["smtp_recipient_address"] or "").strip():
             taken = conn.execute(
                 "SELECT 1 FROM users WHERE lower(smtp_recipient_address) = ? AND id != ?",
                 (address, user_id),

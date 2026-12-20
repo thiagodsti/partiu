@@ -274,7 +274,7 @@ The same mailbox can take bookings for everyone on the instance: give each user 
 - no address on the domain at all (an airline writing straight to the mailbox) → the mailbox owner, as before;
 - only addresses on the domain that no user has (a typo) → nobody: it stays in the mailbox, logged, rather than in someone else's account.
 
-Only that mailbox routes: a mailbox a user connects themselves always imports into their own account. With routing on, an account made or signed in through single sign-on gets, where still empty, `username@yourdomain.com` as its address and the provider's e-mail as its allowed sender; add a route for that address at the routing service (or a catch-all) and the user can forward bookings from their own address.
+Only that mailbox routes: a mailbox a user connects themselves always imports into their own account. With routing on, an account made or signed in through single sign-on gets, where still empty, `username@yourdomain.com` as its address and the provider's e-mail as its allowed sender; add a route for that address at the routing service (or a catch-all) and the user can forward bookings from their own address. A sign-in through the installed app's code hand-off fills the address only: the sender is filled at the next sign-in in a browser, or set it by hand. A mail goes to one account — the first of its addresses that qualifies — so for a trip together, import it once and share it; the mailbox owner's own address takes any sender, as that mailbox always did.
 
 ### Inbound SMTP server (advanced, off by default)
 

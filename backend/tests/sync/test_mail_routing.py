@@ -160,6 +160,43 @@ class TestRouting:
         run_email_sync_for_user(_creds())
         assert _refs_by_user(conn) == {2: {"RTBCC1"}}
 
+    def test_one_account_per_mail_the_first_that_qualifies(self, test_db):
+        from backend.sync.mail_routing import route_emails, set_collector
+
+        _users(test_db)
+        set_collector(1, True)
+        # Ana does not accept this sender, so Bob (next in the To line) gets it.
+        to_both = _mail("RTTWO1", ["ana@example.com", "bob@example.com"], sender="x@y.test")
+        assert route_emails([to_both], 1) == {3: [to_both]}
+
+    def test_an_address_two_users_hold_routes_nowhere(self, test_db):
+        from backend.sync.mail_routing import route_emails, set_collector
+
+        conn = _users(test_db)
+        conn.execute("UPDATE users SET smtp_recipient_address = 'BOB@example.com' WHERE id = 2")
+        conn.commit()
+        set_collector(1, True)
+        assert route_emails([_mail("RTAMB1", ["bob@example.com"])], 1) == {}
+
+    def test_full_sync_rereads_routed_mail(self, test_db, inbox, monkeypatch):
+        import backend.sync.pipeline as pipeline
+        from backend.sync.mail_routing import set_collector
+
+        _users(test_db)
+        set_collector(1, True)
+        inbox.append(_mail("RTFUL1", ["bob@example.com"]))
+        seen = []
+        real = pipeline._process_emails
+
+        def spy(emails, user_id, **kwargs):
+            seen.append((user_id, kwargs.get("skip_dedup")))
+            return real(emails, user_id, **kwargs)
+
+        monkeypatch.setattr(pipeline, "_process_emails", spy)
+        pipeline.run_email_sync_for_user(_creds())  # first: no checkpoint yet
+        pipeline.run_email_sync_for_user(_creds())  # incremental
+        assert [s for s in seen if s[0] == 3] == [(3, True), (3, False)]
+
     def test_another_collector_meanwhile_routes_nothing(self, test_db):
         from backend.sync.mail_routing import route_emails, set_collector
 
@@ -186,6 +223,7 @@ class TestRouting:
         monkeypatch.setattr(pipeline, "_process_emails", flaky)
         summary = pipeline.run_email_sync_for_user(_creds())
         assert summary["routed"][3]["failed"] is True
+        assert summary["status"] == "error"
         state = SyncRepository().get_latest_state(1)
         assert state is not None
         assert state.status == "error"
@@ -247,6 +285,15 @@ class TestFillAddresses:
         # Ana already has both: nothing is overwritten.
         fill_user_addresses(2, "other@gmail.test")
         assert tuple(self._row(conn, 2)) == ("ana@example.com", "ana@gmail.test")
+
+    def test_username_that_makes_no_address(self, test_db):
+        from backend.sync.mail_routing import fill_user_addresses, set_collector
+
+        conn = _users(test_db)
+        set_collector(1, True)
+        self._guest(conn, username="cleo@elsewhere.test")
+        fill_user_addresses(4, "cleo@gmail.test")
+        assert tuple(self._row(conn, 4)) == (None, "cleo@gmail.test")
 
     def test_taken_address_is_left_empty(self, test_db):
         from backend.sync.mail_routing import fill_user_addresses, set_collector
@@ -324,3 +371,27 @@ class TestSettings:
                 {"id": 2, "is_admin": False, "smtp_recipient_address": "ana@example.com"},
                 {"mail_route_by_recipient": True},
             )
+
+
+@pytest.mark.usefixtures("test_db")
+class TestUsersApiRules:
+    def test_no_two_users_with_one_address(self, test_db):
+        from backend.users.errors import ValidationError
+        from backend.users.service import UserService
+
+        _users(test_db)
+        with pytest.raises(ValidationError, match="already in use"):
+            UserService().update_user(1, 3, None, "ANA@example.com", None)
+        with pytest.raises(ValidationError, match="already in use"):
+            UserService().create_user(1, "dora", "password1", False, "ana@example.com")
+
+    def test_collector_address_stays_full(self, test_db):
+        from backend.sync.mail_routing import set_collector
+        from backend.users.errors import ValidationError
+        from backend.users.service import UserService
+
+        _users(test_db)
+        set_collector(1, True)
+        with pytest.raises(ValidationError, match="routes mail"):
+            UserService().update_user(1, 1, None, "trips@", None)
+        UserService().update_user(1, 1, None, "box@example.com", None)  # still full: fine
