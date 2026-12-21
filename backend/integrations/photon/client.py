@@ -354,7 +354,10 @@ def search_places(
         # Rounded so nearby callers share a cache entry; a degree is plenty
         # for a ranking hint.
         near = (round(near[0], 1), round(near[1], 1))
-    cache_key = ("search", query.casefold(), kind or "", limit, near, within_km)
+    # A filtered search depends on its exact centre (what lies within the
+    # radius), so it is keyed on it rather than on the rounded ranking hint.
+    filter_center = (round(center[0], 3), round(center[1], 3)) if within_km and center is not None else None
+    cache_key = ("search", query.casefold(), kind or "", limit, near, within_km, filter_center)
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached

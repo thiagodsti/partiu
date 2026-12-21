@@ -823,3 +823,15 @@ class TestDaySearchStaysNearby:
             r = auth_client.get("/api/places/search?q=wall&kind=poi&lat=39.9&lon=116.4&within_km=150")
         assert r.status_code == 200
         assert search.call_args.kwargs == {"near": (39.9, 116.4), "within_km": 150.0}
+
+    def test_a_filtered_search_is_cached_per_centre(self, photon_enabled):
+        from backend.integrations.photon import client
+
+        features = [_feature("Old Gate", 116.40, 39.90, city="Beijing", countrycode="CN", osm_key="historic")]
+        with patch("backend.integrations.photon.client.httpx.get", return_value=_mock_response(features)) as get:
+            near = client.search_places("gate", "poi", 8, near=(39.90, 116.40), within_km=1)
+            # 0.04° further: the same rounded ranking hint, but the gate is ~4 km away.
+            far = client.search_places("gate", "poi", 8, near=(39.94, 116.40), within_km=1)
+        assert [r["name"] for r in near] == ["Old Gate"]
+        assert far == []
+        assert get.call_count >= 2

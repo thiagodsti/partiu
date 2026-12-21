@@ -47,7 +47,9 @@
     const key = walkKey;
     const on = routing;
     if (!on || walk.length < 2) {
+      // Forget the walk too, so the same one coming back asks (or reuses) again.
       legs = null;
+      legsFor = '';
       return;
     }
     if (key === legsFor) return;
@@ -69,7 +71,10 @@
       asked.set(key, request);
     }
     request.then((found) => {
-      if (legsFor === key) legs = found;
+      if (legsFor !== key) return;
+      legs = found;
+      // A failed ask is not an answer: the same walk on the next render asks again.
+      if (!found) legsFor = '';
     });
   });
 
@@ -83,6 +88,7 @@
       // What is behind you is drawn small and pale; the stays stay plain.
       active: w.kind === 'item' && !(w.at && w.at.getTime() < now.getTime()),
       label: w.number ? String(w.number) : undefined,
+      color: '#334155',
     })),
   );
   const lines = $derived<MapLine[]>(
@@ -92,7 +98,8 @@
         id: `${walk[i].key}>${w.key}`,
         from: [walk[i].lat, walk[i].lon],
         to: [w.lat, w.lon],
-        color: leg ? (leg.mode === 'walk' ? '#2563eb' : '#64748b') : '#64748b',
+        // Neutral greys: colour on this app means status, and a route is not one.
+        color: leg?.mode === 'walk' ? '#334155' : '#64748b',
         dashed: !leg,
         via: leg?.coords,
       };

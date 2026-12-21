@@ -307,7 +307,8 @@
         { id, title, date, time, notes: null, place_name: null, lat: null, lon: null, status: 'todo', sort_order: items.length },
       ];
     } catch {
-      draft = raw;
+      // Give the draft back, unless something new has been typed meanwhile.
+      if (!draft.trim()) draft = raw;
     }
   }
 
@@ -333,6 +334,9 @@
     detailsPlace = { name: item.place_name ?? '', lat: item.lat, lon: item.lon };
   }
 
+  /** Per item, the latest save: an older one failing must not roll back a newer one. */
+  const detailSaves = new Map<string, number>();
+
   async function saveDetails(item: PlanItem) {
     const time = detailsTime || null;
     const name = detailsPlace.name.trim();
@@ -342,10 +346,12 @@
     const before = { time: item.time, place_name: item.place_name, lat: item.lat, lon: item.lon };
     Object.assign(item, { time, place_name, lat, lon });
     detailsFor = null;
+    const save = (detailSaves.get(item.id) ?? 0) + 1;
+    detailSaves.set(item.id, save);
     try {
       await plannerApi.updateItem(tripId, item.id, { time, place_name, lat, lon });
     } catch {
-      Object.assign(item, before);
+      if (detailSaves.get(item.id) === save) Object.assign(item, before);
     }
   }
 

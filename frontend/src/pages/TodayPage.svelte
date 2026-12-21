@@ -533,8 +533,8 @@
     border-radius: 50%;
     display: grid;
     place-items: center;
-    background: #3b82f6;
-    color: #fff;
+    background: var(--text);
+    color: var(--bg);
     font-size: 0.7rem;
     font-weight: 700;
   }

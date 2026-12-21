@@ -103,4 +103,35 @@ describe('TripDayCard', () => {
     await fireEvent.input(screen.getByPlaceholderText('organizer.place_placeholder'), { target: { value: 'muralha da china' } });
     expect(await screen.findByTestId('place-none-near', {}, { timeout: 2000 })).toBeTruthy();
   });
+
+  it('an older save failing does not undo a newer one', async () => {
+    let failFirst!: (e: Error) => void;
+    mockUpdateItem
+      .mockImplementationOnce(() => new Promise((_, reject) => (failFirst = reject)))
+      .mockResolvedValueOnce({});
+    renderCard();
+    for (const time of ['08:00', '09:00']) {
+      await fireEvent.click(screen.getByTestId('item-details'));
+      const form = screen.getByTestId('item-details-form');
+      await fireEvent.input(form.querySelector('input[type="time"]')!, { target: { value: time } });
+      await fireEvent.submit(form);
+    }
+    failFirst(new Error('500'));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.getByText('09:00')).toBeTruthy();
+    expect(screen.queryByText('08:00')).toBeNull();
+  });
+
+  it('a failed add gives the draft back, but not over something typed since', async () => {
+    let fail!: (e: Error) => void;
+    mockCreateItem.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    renderCard();
+    const add = screen.getByPlaceholderText('organizer.add_item') as HTMLInputElement;
+    await fireEvent.input(add, { target: { value: '07:20 Muralha' } });
+    await fireEvent.submit(add.closest('form')!);
+    await fireEvent.input(add, { target: { value: 'Almoço' } });
+    fail(new Error('500'));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(add.value).toBe('Almoço');
+  });
 });
