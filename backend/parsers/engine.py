@@ -89,7 +89,11 @@ WORD = rf"[^\W\d_](?:[^\W\d_]|[{_mark_ranges()}])*"
 
 
 def _is_word(key: str) -> bool:
-    return bool(key) and all(c.isalpha() or unicodedata.category(c).startswith("M") for c in key)
+    """Letters and marks, with inner hyphens ("quarta-feira")."""
+    return bool(key) and all(
+        part and all(c.isalpha() or unicodedata.category(c).startswith("M") for c in part)
+        for part in key.split("-")
+    )
 
 
 def _month_key(name: str) -> str:
@@ -154,7 +158,7 @@ def _weekday_names() -> frozenset[str]:
     return frozenset(names)
 
 
-_LEADING_WORD_RE = re.compile(rf"^({WORD})\.?,?\s+")
+_LEADING_WORD_RE = re.compile(rf"^({WORD}(?:-{WORD})*)\.?,?\s+")
 # "16 de mar. de 2026", "16 Mar 2026", "23. Apr. 2025", "16 Mar 26". A
 # two-digit year is never followed by ":" — in "16 Nov 15:40" the 15 is a clock.
 _DAY_MONTH_YEAR_RE = re.compile(
@@ -167,7 +171,11 @@ _COMPACT_RE = re.compile(rf"(\d{{1,2}})({WORD})(\d{{4}}|\d{{2}})$")
 
 
 def _year(raw: str) -> int:
-    return int(raw) + 2000 if len(raw) == 2 else int(raw)
+    """A four-digit year, or a two-digit one with `strptime`'s pivot: 69-99 are
+    1969-1999, 00-68 are 2000-2068."""
+    if len(raw) != 2:
+        return int(raw)
+    return int(raw) + (1900 if int(raw) >= 69 else 2000)
 
 
 def _date_or_none(year: int, month: int | None, day: int) -> date_type | None:

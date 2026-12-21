@@ -115,6 +115,21 @@ class TestParseFlightDate:
 
     def test_two_digit_years(self):
         assert parse_flight_date("Wed, 23 Apr 25") == date(2025, 4, 23)
+        # strptime's pivot, which the old fallback used: 69-99 are 19xx.
+        assert parse_flight_date("24JAN19") == date(2019, 1, 24)
+        assert parse_flight_date("24JAN68") == date(2068, 1, 24)
+        assert parse_flight_date("24JAN69") == date(1969, 1, 24)
+        assert parse_flight_date("24 Jan 99") == date(1999, 1, 24)
+
+    def test_a_hyphenated_weekday(self):
+        for weekday in (
+            "segunda-feira",
+            "terça-feira",
+            "quarta-feira",
+            "quinta-feira",
+            "sexta-feira",
+        ):
+            assert parse_flight_date(f"{weekday}, 23 de abr. de 2025") == date(2025, 4, 23)
 
     def test_a_clock_is_not_a_two_digit_year(self):
         # Hertz and Sixt pass date-and-time lines: the 15 here is an hour.
