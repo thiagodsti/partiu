@@ -24,6 +24,7 @@ dependencies = [
     "cryptography>=41.0.0",
     "pillow>=12.1.1",
     "anthropic>=2.14.0",
+    "babel>=2.14",
 ]
 
 [dependency-groups]

@@ -64,6 +64,7 @@ from functools import lru_cache
 from bs4 import BeautifulSoup
 
 from ..utils import fold_text, validate_flight_number
+from .engine import WORD
 
 logger = logging.getLogger(__name__)
 
@@ -140,7 +141,7 @@ _DATETIME_LINE_PATTERNS: list[re.Pattern] = [
     # "2026-03-02 13:20"  (ISO date)
     re.compile(r"(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})"),
     # "2 Mar 2026 13:20"  or  "02 Mar 2026, 13:20"  (month-name)
-    re.compile(r"(\d{1,2}\s+[A-Za-zÀ-ÿ]+\.?\s+\d{4})[,\s]+(\d{2}:\d{2})"),
+    re.compile(rf"(\d{{1,2}}\s+{WORD}\.?\s+\d{{4}})[,\s]+(\d{{2}}:\d{{2}})"),
     # "02/03 • 13:20"  or  "02/03 · 13:20"  (no year, bullet separator)
     re.compile(r"(\d{2}/\d{2})\s*[•·]\s*(\d{2}:\d{2})"),
     # "02/03 - 13:20"  or  "02/03 – 13:20"  (no year, dash separator)

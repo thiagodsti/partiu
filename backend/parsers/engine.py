@@ -8,126 +8,178 @@ Flow:
   2. Also try the generic PDF extractor and merge any richer fields it finds.
 """
 
-import calendar
 import email
 import email.policy
 import logging
 import re
+import unicodedata
 from datetime import date as date_type
 from datetime import datetime
+from functools import cache
 
+from ..utils.text import fold_text
 from .email_connector import EmailMessage
 
 logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# Multilingual month-name → month-number map
+# Month names, from CLDR
 # ---------------------------------------------------------------------------
+#
+# Month names come from the Unicode CLDR data that ships with Babel — wide and
+# abbreviated, "format" and "stand-alone" — rather than from a hand-kept list of
+# words. That list grew one language at a time, as each airline's mail turned
+# up, and still missed Swedish "januari", "februari" and "mars".
+#
+# **Every CLDR language** (about 1,100 locales) gives its names of four letters
+# or more: "stycznia", "kesäkuuta", "listopadu" — about 2,100 names, and none of
+# them looks like anything else that sits between a day and a year.
+#
+# **Three-letter names come only from `SHORT_MONTH_LANGUAGES`**, because three
+# letters is the shape of an airport code. Across all locales nearly 900 appear —
+# "can", "par", "was", and codes such as "gru" (Polish December: Guarulhos) and
+# "lis" (Polish November: Lisbon). `parse_flight_date` is what decides whether
+# "<day> <word> <year>" is a date — the SAS block split trusts it, so "5 SK 2601"
+# must not be one — and a code read as a month invents a date. Add a language
+# there when its airline mail abbreviates months; its long names already work.
+#
+# Names are compared folded (lower case, no diacritics, Turkish dotless ı as
+# i), because senders strip accents. A folded name that means different months
+# in different languages ("listopad" is November in Polish and Czech, October
+# in Croatian) takes the month most of them agree on, and a tie is dropped: a
+# wrong month moves a booking by weeks, a missing one only fails to read it.
+SHORT_MONTH_LANGUAGES = (
+    "en", "pt", "es", "fr", "de", "it", "nl", "sv", "da", "nb", "nn", "fi", "tr",
+)  # fmt: skip
 
 
-def _build_month_map() -> dict[str, int]:
+def _mark_ranges() -> str:
+    """Every Unicode combining mark, as a regex character-class body.
+
+    `re` counts a mark as neither a letter nor part of a word, and many scripts
+    write vowels as marks: Hindi "फ़रवरी" (February) is letters and marks.
     """
-    Build a lowercase month-name → month-number mapping.
+    import sys
 
-    English names and abbreviations are generated from the standard library so
-    we don't have to hardcode them. Only the non-English extras are listed
-    explicitly, grouped by language.
+    ranges: list[str] = []
+    start = prev = None
+    for code in range(sys.maxunicode + 1):
+        if unicodedata.category(chr(code)).startswith("M"):
+            if start is None:
+                start = code
+            elif prev is not None and code != prev + 1:
+                ranges.append(_char_range(start, prev))
+                start = code
+            prev = code
+    if start is not None and prev is not None:
+        ranges.append(_char_range(start, prev))
+    return "".join(ranges)
+
+
+def _char_range(start: int, end: int) -> str:
+    return (
+        re.escape(chr(start)) if start == end else f"{re.escape(chr(start))}-{re.escape(chr(end))}"
+    )
+
+
+# A word in any script: a letter, then letters and combining marks. Shared with
+# `shared.py`'s line patterns.
+WORD = rf"[^\W\d_](?:[^\W\d_]|[{_mark_ranges()}])*"
+
+
+def _is_word(key: str) -> bool:
+    return bool(key) and all(c.isalpha() or unicodedata.category(c).startswith("M") for c in key)
+
+
+def _month_key(name: str) -> str:
+    return fold_text(name).replace("ı", "i").strip().rstrip(".")
+
+
+@cache
+def _month_names() -> dict[str, int]:
+    """Folded month name → month number, built once from CLDR."""
+    from babel import Locale, UnknownLocaleError, localedata
+
+    votes: dict[str, dict[int, set[str]]] = {}
+    for identifier in localedata.locale_identifiers():
+        language = identifier.split("_")[0]
+        short_ok = language in SHORT_MONTH_LANGUAGES
+        try:
+            months = Locale.parse(identifier).months
+        except (UnknownLocaleError, ValueError):
+            continue
+        for context in ("format", "stand-alone"):
+            for width in ("wide", "abbreviated"):
+                for number, name in months[context][width].items():
+                    key = _month_key(name)
+                    if _is_word(key) and (len(key) >= 4 or (len(key) == 3 and short_ok)):
+                        votes.setdefault(key, {}).setdefault(number, set()).add(language)
+
+    names: dict[str, int] = {}
+    for key, by_month in votes.items():
+        ranked = sorted(by_month.items(), key=lambda item: len(item[1]), reverse=True)
+        if len(ranked) == 1 or len(ranked[0][1]) > len(ranked[1][1]):
+            names[key] = ranked[0][0]
+    return names
+
+
+def month_number(name: str) -> int | None:
+    """The month a month name means: "mars" → 3, "Şubat" → 2, "stycznia" → 1."""
+    return _month_names().get(_month_key(name))
+
+
+@cache
+def _weekday_names() -> frozenset[str]:
+    """Folded weekday names, wide and abbreviated, in every CLDR language.
+
+    Used only to drop a leading weekday ("qua., 23 de abr. de 2025") and only
+    when the date does not read without dropping it — "mar" is Tuesday in
+    Spanish and March nearly everywhere else.
     """
-    mapping: dict[str, int] = {}
+    from babel import Locale, UnknownLocaleError, localedata
 
-    # English — full names ("january") and 3-letter abbreviations ("jan")
-    for n in range(1, 13):
-        mapping[calendar.month_name[n].lower()] = n
-        mapping[calendar.month_abbr[n].lower()] = n
-    mapping["sept"] = 9  # common 4-letter variant not produced by calendar
-
-    # Non-English month names (only entries not already covered by English)
-    _EXTRA: dict[str, int] = {
-        # Portuguese
-        "janeiro": 1,
-        "fevereiro": 2,
-        "março": 3,
-        "abril": 4,
-        "maio": 5,
-        "junho": 6,
-        "julho": 7,
-        "agosto": 8,
-        "setembro": 9,
-        "outubro": 10,
-        "novembro": 11,
-        "dezembro": 12,
-        "fev": 2,
-        "abr": 4,
-        "mai": 5,
-        "ago": 8,
-        "set": 9,
-        "out": 10,
-        "dez": 12,
-        # Spanish
-        "enero": 1,
-        "febrero": 2,
-        "marzo": 3,
-        "mayo": 5,
-        "junio": 6,
-        "julio": 7,
-        "septiembre": 9,
-        "octubre": 10,
-        "noviembre": 11,
-        "diciembre": 12,
-        "ene": 1,
-        "dic": 12,
-        # German
-        "märz": 3,
-        "oktober": 10,
-        "dezember": 12,
-        "mär": 3,
-        # Scandinavian (Swedish / Norwegian / Danish)
-        "marts": 3,
-        "maj": 5,
-        "juni": 6,
-        "juli": 7,
-        "augusti": 8,
-        "okt": 10,
-        "des": 12,
-        # Turkish — both the diacritic spelling the emails use and the folded
-        # form, because some senders strip the diacritics.
-        "ocak": 1,
-        "şubat": 2,
-        "subat": 2,
-        "mart": 3,
-        "nisan": 4,
-        "mayıs": 5,
-        "mayis": 5,
-        "haziran": 6,
-        "temmuz": 7,
-        "ağustos": 8,
-        "agustos": 8,
-        "eylül": 9,
-        "eylul": 9,
-        "ekim": 10,
-        "kasım": 11,
-        "kasim": 11,
-        "aralık": 12,
-        "aralik": 12,
-    }
-    mapping.update(_EXTRA)
-    return mapping
+    names: set[str] = set()
+    for identifier in localedata.locale_identifiers():
+        try:
+            days = Locale.parse(identifier).days
+        except (UnknownLocaleError, ValueError):
+            continue
+        for context in ("format", "stand-alone"):
+            for width in ("wide", "abbreviated", "short"):
+                for name in days[context][width].values():
+                    key = _month_key(name)
+                    if len(key) >= 2 and _is_word(key):
+                        names.add(key)
+    return frozenset(names)
 
 
-MONTH_MAP = _build_month_map()
+_LEADING_WORD_RE = re.compile(rf"^({WORD})\.?,?\s+")
+# "16 de mar. de 2026", "16 Mar 2026", "23. Apr. 2025", "16 Mar 26". A
+# two-digit year is never followed by ":" — in "16 Nov 15:40" the 15 is a clock.
+_DAY_MONTH_YEAR_RE = re.compile(
+    rf"(\d{{1,2}})\.?\s+(?:de\s+)?({WORD})\.?,?\s+(?:de\s+)?(\d{{4}}(?!\d)|\d{{2}}(?![\d:]))"
+)
+# "Mar 16, 2026"
+_MONTH_DAY_YEAR_RE = re.compile(rf"({WORD})\.?\s+(\d{{1,2}}),?\s+(\d{{4}})(?!\d)")
+# "24JAN2019", "23FEV26", "23OKT2026"
+_COMPACT_RE = re.compile(rf"(\d{{1,2}})({WORD})(\d{{4}}|\d{{2}})$")
 
 
-def parse_flight_date(raw: str) -> date_type | None:
-    """
-    Parse a date string that may use multilingual month names.
-    Handles formats like "16 de mar. de 2026", "16 Mar 2026", "2026-03-16",
-    and day-of-week prefixes like "Wed, 23 Apr 25".
-    """
-    raw = raw.strip()
-    # Strip leading day-of-week: "Wed, 23 Apr 25" → "23 Apr 25"
-    raw = re.sub(r"^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\w*,?\s+", "", raw, flags=re.IGNORECASE)
+def _year(raw: str) -> int:
+    return int(raw) + 2000 if len(raw) == 2 else int(raw)
 
+
+def _date_or_none(year: int, month: int | None, day: int) -> date_type | None:
+    if not month:
+        return None
+    try:
+        return date_type(year, month, day)
+    except ValueError:
+        return None
+
+
+def _parse_date_text(raw: str) -> date_type | None:
     # ISO and common numeric formats (with year)
     for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d.%m.%Y", "%d-%m-%Y"):
         try:
@@ -135,34 +187,34 @@ def parse_flight_date(raw: str) -> date_type | None:
         except ValueError:
             continue
 
-    # "16 de mar. de 2026" or "16 Mar 2026"
-    m = re.match(r"(\d{1,2})\s+(?:de\s+)?([A-Za-zÀ-ÿ]+)\.?\s+(?:de\s+)?(\d{4})", raw)
+    m = _DAY_MONTH_YEAR_RE.match(raw)
+    if m and (d := _date_or_none(_year(m.group(3)), month_number(m.group(2)), int(m.group(1)))):
+        return d
+
+    m = _MONTH_DAY_YEAR_RE.match(raw)
+    if m and (d := _date_or_none(int(m.group(3)), month_number(m.group(1)), int(m.group(2)))):
+        return d
+
+    m = _COMPACT_RE.match(raw)
     if m:
-        month = MONTH_MAP.get(m.group(2).lower().rstrip("."))
-        if month:
-            try:
-                return date_type(int(m.group(3)), month, int(m.group(1)))
-            except ValueError:
-                pass
+        return _date_or_none(_year(m.group(3)), month_number(m.group(2)), int(m.group(1)))
+    return None
 
-    # "Mar 16, 2026"
-    m = re.match(r"([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})", raw)
-    if m:
-        month = MONTH_MAP.get(m.group(1).lower())
-        if month:
-            try:
-                return date_type(int(m.group(3)), month, int(m.group(2)))
-            except ValueError:
-                pass
 
-    # Last resort: Python's strptime with locale month names
-    # Includes compact no-space variants (24JAN2019, 24JAN19) and 2-digit years
-    for fmt in ("%d %b %Y", "%d %B %Y", "%b %d, %Y", "%B %d, %Y", "%d%b%Y", "%d%b%y", "%d %b %y"):
-        try:
-            return datetime.strptime(raw, fmt).date()
-        except ValueError:
-            continue
-
+def parse_flight_date(raw: str) -> date_type | None:
+    """
+    Parse a date string with month and weekday names in any language CLDR
+    knows (see `month_number`): "16 de mar. de 2026", "16 Mar 2026",
+    "23. Apr. 2025", "2026-03-16", "Mar 16, 2026", compact "23FEV2026", and a
+    leading weekday — "Wed, 23 Apr 25", "qua., 23 de abr. de 2025".
+    """
+    raw = raw.strip()
+    parsed = _parse_date_text(raw)
+    if parsed:
+        return parsed
+    m = _LEADING_WORD_RE.match(raw)
+    if m and _month_key(m.group(1)) in _weekday_names():
+        return _parse_date_text(raw[m.end() :])
     return None
 
 
