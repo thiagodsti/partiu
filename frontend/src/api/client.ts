@@ -5,6 +5,9 @@
 
 import type {
   DirectionsResponse,
+  CalendarSubscription,
+  CalendarSubscriptionInput,
+  CreatedCalendarSubscription,
   PlanItem,
   PlanStop,
   PlanTask,
@@ -930,4 +933,12 @@ export const apiKeysApi = {
   create: (body: { name: string; scope: ApiKeyScope; expires_in_days: number | null }) =>
     post<CreatedApiKey>('/api/api-keys', body),
   revoke: (id: number) => del<null>(`/api/api-keys/${id}`),
+};
+
+export const calendarSubscriptionsApi = {
+  list: () => get<CalendarSubscription[]>('/api/calendar-subscriptions'),
+  create: (body: CalendarSubscriptionInput) => post<CreatedCalendarSubscription>('/api/calendar-subscriptions', body),
+  update: (id: number, body: CalendarSubscriptionInput) => patch<CalendarSubscription>(`/api/calendar-subscriptions/${id}`, body),
+  regenerate: (id: number) => post<CreatedCalendarSubscription>(`/api/calendar-subscriptions/${id}/regenerate`),
+  revoke: (id: number) => del<null>(`/api/calendar-subscriptions/${id}`),
 };

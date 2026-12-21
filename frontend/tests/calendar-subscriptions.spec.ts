@@ -1,0 +1,36 @@
+import { test, expect, request } from '@playwright/test';
+import { ACCOUNTS } from './support/accounts';
+import { requireSeededServer } from './support/seed';
+import { signInPage } from './support/session';
+
+test('creates and revokes a calendar subscription', async ({ page }) => {
+  requireSeededServer();
+  await signInPage(page, ACCOUNTS.calendarUser.username, ACCOUNTS.calendarUser.password);
+  await page.goto('/#/settings');
+  const panel = page.locator('.calendar-subscriptions-panel');
+  await panel.locator('#calendar-name').fill('My calendar');
+  await panel.getByRole('button', { name: /create subscription|criar assinatura/i }).click();
+  const url = await panel.getByLabel(/subscription URL|URL da assinatura/i).inputValue();
+  const anonymous = await request.newContext();
+  expect((await anonymous.get(url)).status()).toBe(200);
+  await panel.getByRole('button', { name: /edit|editar/i }).click();
+  await panel.locator('#calendar-scope').selectOption('owned');
+  await panel.getByRole('button', { name: /save|salvar/i }).click();
+  const subscriptionRow = panel.getByText('My calendar', { exact: true }).locator('..');
+  await expect(subscriptionRow).toContainText('My trips');
+  await expect(panel.getByLabel(/subscription URL|URL da assinatura/i)).toHaveValue(url);
+  expect((await anonymous.get(url)).status()).toBe(200);
+  page.once('dialog', dialog => dialog.accept());
+  await panel.getByRole('button', { name: /regenerate URL|gerar nova URL/i }).click();
+  const rotatedUrlField = panel.getByLabel(/subscription URL|URL da assinatura/i);
+  await expect(rotatedUrlField).toBeVisible();
+  await expect(rotatedUrlField).not.toHaveValue(url);
+  const rotatedUrl = await rotatedUrlField.inputValue();
+  expect((await anonymous.get(url)).status()).toBe(404);
+  expect((await anonymous.get(rotatedUrl)).status()).toBe(200);
+  page.once('dialog', dialog => dialog.accept());
+  await panel.getByRole('button', { name: /revoke|revogar/i }).click();
+  await expect(panel.getByLabel(/subscription URL|URL da assinatura/i)).toHaveCount(0);
+  expect((await anonymous.get(rotatedUrl)).status()).toBe(404);
+  await anonymous.dispose();
+});

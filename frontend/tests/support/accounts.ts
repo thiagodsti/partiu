@@ -21,6 +21,7 @@ export const E2E_ADMIN: E2EAccount = { username: 'e2e_admin', password: 'E2eAdmi
 export const E2E_BROWSER: E2EAccount = { username: 'e2e_browser', password: 'E2eBrowser1!' };
 
 export const ACCOUNTS = {
+  calendarUser: { username: 'e2e_calendar_user', password: 'E2eCalendarUser1!' },
   apiKeysUser: { username: 'e2e_api_keys_user', password: 'E2eApiKeysUser1!' },
   bookingCarUser: { username: 'e2e_booking_car_user', password: 'E2eBookingCarUser1!' },
   integrationsAdmin: { username: 'e2e_integrations_admin', password: 'E2eIntegrations1!', admin: true },

@@ -91,6 +91,15 @@ describe('service worker API routing', () => {
     vi.restoreAllMocks();
   });
 
+  it('leaves calendar feeds and management requests to the network', () => {
+    loadServiceWorker();
+    for (const [path, method] of [['/api/calendar-feeds/secret/travel.ics', 'GET'], ['/api/calendar-subscriptions', 'GET'], ['/api/calendar-subscriptions/1', 'DELETE']]) {
+      let handled = false;
+      fetchHandler({ request: new Request(`https://partiu.test${path}`, { method }), respondWith: () => { handled = true; }, waitUntil: () => {} });
+      expect(handled).toBe(false);
+    }
+  });
+
   it('purges the API cache before a mutation resolves, not after', async () => {
     loadServiceWorker();
     vi.stubGlobal(

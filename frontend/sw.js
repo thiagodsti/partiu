@@ -85,6 +85,9 @@ self.addEventListener('fetch', (event) => {
   // requests, so the responses are opaque.
   if (url.origin !== self.location.origin) return;
 
+  // Calendar credentials and feeds must never enter caches or the offline outbox.
+  if (/^\/api\/(calendar-subscriptions|calendar-feeds)(\/|$)/.test(url.pathname)) return;
+
   if (url.pathname.startsWith('/api/')) {
     // A trip's live stream (Server-Sent Events) never goes through the
     // worker: caching or re-wrapping it would buffer an endless response, and

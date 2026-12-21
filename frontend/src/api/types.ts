@@ -846,3 +846,24 @@ export interface DirectionsResponse {
   /** One per consecutive pair of points; null where there is no way. */
   legs: (DirectionsLeg | null)[];
 }
+
+export type CalendarScope = 'owned' | 'shared' | 'all' | 'trip';
+export type CalendarFilter = 'flights' | 'stays' | 'segments' | 'car_rentals' | 'plan_items' | 'trip_overview';
+export interface CalendarSubscription {
+  id: number;
+  name: string;
+  scope: CalendarScope;
+  trip_id: string | null;
+  event_filters: CalendarFilter[];
+  created_at: string;
+  updated_at: string;
+}
+export interface CalendarSubscriptionInput {
+  name: string;
+  scope: CalendarScope;
+  trip_id: string | null;
+  event_filters: CalendarFilter[];
+}
+export interface CreatedCalendarSubscription extends CalendarSubscription {
+  feed_path: string;
+}
