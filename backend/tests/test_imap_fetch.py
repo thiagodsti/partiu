@@ -6,6 +6,7 @@ flights, and reports progress in steps instead of after every email.
 """
 
 import email
+from email.header import Header
 
 import pytest
 
@@ -14,6 +15,9 @@ from backend.parsers.email_connector import fetch_emails_imap
 
 
 def _raw(n: int, sender: str, subject: str) -> bytes:
+    # A subject outside ASCII travels RFC 2047-encoded, as real mail does.
+    if not subject.isascii():
+        subject = Header(subject, "utf-8").encode()
     return (
         f"From: {sender}\r\nSubject: {subject}\r\nMessage-ID: <m{n}@example.com>\r\n"
         f"Date: Mon, 02 Nov 2026 10:00:00 +0000\r\n\r\nBody {n}\r\n"
@@ -82,7 +86,12 @@ def test_sender_pattern_match_is_downloaded(server):
     assert sorted(m.message_id for m in result.emails) == ["<m1@example.com>", "<m2@example.com>"]
 
 
-@pytest.mark.parametrize("prefix", ["Fwd:", "FW:", "fwd :"])
+@pytest.mark.parametrize(
+    "prefix",
+    # Gmail, then Outlook in pt, es, de, fr, it, sv, da/no, fi, nl, pl, tr.
+    ["Fwd:", "FW:", "fwd :", "ENC:", "RV:", "WG:", "TR:", "I:", "VB:", "VS:", "VL:",
+     "Doorst:", "PD:", "İLT:", "[Fwd:"],
+)  # fmt: skip
 def test_forwarded_mail_is_downloaded_even_without_a_flight_word(monkeypatch, prefix):
     """Autoforward replaces the sender with the forwarder and may leave a
     subject with no flight keyword. The parsers read the original headers from
@@ -105,9 +114,7 @@ def test_booking_com_car_confirmation_is_downloaded(monkeypatch):
     from backend.parsers.car_rental import CAR_RENTAL_SENDER_PATTERNS
 
     subject = "Thanks! Your car rental with Budget at Lisbon Airport is confirmed"
-    fake = FakeImap(
-        {b"1": _raw(1, "Booking.com <no-reply@cars.booking.com>", subject)}
-    )
+    fake = FakeImap({b"1": _raw(1, "Booking.com <no-reply@cars.booking.com>", subject)})
     monkeypatch.setattr(email_connector, "connect_imap", lambda *a, **k: fake)
 
     result = _fetch(sender_patterns=CAR_RENTAL_SENDER_PATTERNS)
@@ -125,3 +132,34 @@ def test_progress_is_reported_in_steps_and_at_the_end(server):
     _fetch(progress_callback=lambda fetched, total: reports.append((fetched, total)))
 
     assert reports == [(0, 60), (25, 60), (50, 60), (60, 60)]
+
+
+@pytest.mark.parametrize(
+    "subject",
+    [
+        "Buchungsbestätigung",
+        "Confirmación de reserva",
+        "Bokningsbekräftelse",
+        "Votre réservation",
+        "Conferma prenotazione",
+        "Rezervasyon onayı",
+        "Your trip ab1234",
+    ],
+)
+def test_a_booking_subject_in_another_language_is_downloaded(monkeypatch, subject):
+    """An airline with no rule: only the subject can get it fetched, and it
+    used to have to be English (or "viagem"/"voo")."""
+    fake = FakeImap({b"1": _raw(1, "noreply@unknown-airline.example", subject)})
+    monkeypatch.setattr(email_connector, "connect_imap", lambda *a, **k: fake)
+
+    result = _fetch()
+
+    assert [m.message_id for m in result.emails] == ["<m1@example.com>"]
+
+
+@pytest.mark.parametrize("subject", ["Dinner on Friday?", "Info: new opening hours"])
+def test_an_ordinary_subject_is_still_not_downloaded(monkeypatch, subject):
+    fake = FakeImap({b"1": _raw(1, "friend@example.com", subject)})
+    monkeypatch.setattr(email_connector, "connect_imap", lambda *a, **k: fake)
+
+    assert _fetch().emails == []

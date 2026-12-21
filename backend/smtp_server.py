@@ -19,6 +19,8 @@ from email.utils import parsedate_to_datetime
 
 from aiosmtpd.controller import Controller
 
+from .parsers.email_connector import FORWARDED_SUBJECT_RE
+
 logger = logging.getLogger(__name__)
 
 _controller: Controller | None = None
@@ -170,8 +172,10 @@ def _process_raw_message(raw_msg, sender_address: str, user_id: int | None = Non
     effective_sender = from_header or sender_address
 
     # For forwarded emails (FWD:/FW: prefix), try to recover the original airline sender.
-    subject_check = _decode_mime_header(raw_msg.get("Subject", "") or "").lower().lstrip()
-    if re.match(r"^(fwd?|fw)\s*:", subject_check):
+    # Not lowercased: "İLT:".lower() is "i̇lt:" (i plus a combining dot), which
+    # the shared pattern — already case-insensitive — would not match.
+    subject_check = _decode_mime_header(raw_msg.get("Subject", "") or "").lstrip()
+    if FORWARDED_SUBJECT_RE.match(subject_check):
         original = _extract_original_sender(raw_msg)
         if original:
             logger.info(

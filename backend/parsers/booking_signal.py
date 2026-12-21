@@ -43,7 +43,7 @@ import re
 # digit either way round), an optional space, then 1-4 digits.
 _FLIGHT_NUMBER = re.compile(r"\b(?:[A-Z]{2}|[A-Z]\d|\d[A-Z])\s?\d{1,4}\b")
 
-_FLIGHT_SUBJECT = re.compile(
+FLIGHT_SUBJECT = re.compile(
     r"confirm|booking|itinerar|e-?ticket|ticket|receipt|reserv|rezerv|"
     r"flight|trip|journey|check-?in|boarding|travel documents|"
     # pt / es
@@ -89,7 +89,7 @@ def may_describe_a_flight(subject: str | None, body: str | None) -> bool:
     text = f"{subject}\n{(body or '')[:_BODY_WINDOW]}"
     if not _FLIGHT_NUMBER.search(text):
         return False
-    return bool(_FLIGHT_SUBJECT.search(subject) or _REFERENCE_LABEL.search(text))
+    return bool(FLIGHT_SUBJECT.search(subject) or _REFERENCE_LABEL.search(text))
 
 
 # A subject that is about a booking itself, not a check-in or boarding reminder

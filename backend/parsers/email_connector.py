@@ -13,6 +13,8 @@ import logging
 import re
 from datetime import datetime
 
+from .booking_signal import FLIGHT_SUBJECT
+
 logger = logging.getLogger(__name__)
 
 
@@ -239,19 +241,24 @@ def connect_imap(
     return conn
 
 
-# Subject keywords that suggest a flight-related email from any airline.
-# Used to catch emails from unknown senders that might contain itinerary data.
-_FLIGHT_SUBJECT_KEYWORDS = re.compile(
-    r"\b(?:itinerary?|e-?ticket|boarding|reservat\w*|booking\s*confirm\w*|"
-    r"confirmation|check-?in|flight\s*confirm\w*|viagem|voo)\b"
-    r"|\b[A-Z]{2}\d{3,4}\b",
-    re.IGNORECASE,
-)
+# Subjects worth downloading from senders no rule knows: the multilingual
+# booking words `booking_signal` uses for the LLM gate (pt, es, sv, no, da, de,
+# fr, it, tr as well as English), or a flight number. This used to be its own,
+# English-only list (plus "viagem" and "voo"), so a "Buchungsbestätigung" or a
+# "Confirmación de reserva" from an airline with no rule was never fetched.
+_FLIGHT_NUMBER_IN_SUBJECT = re.compile(r"\b[A-Z]{2}\d{3,4}\b", re.IGNORECASE)
+
 # Forwarded mail carries the forwarder in the From header, so it matches none of
 # the airline sender patterns and its original subject may have no flight word
 # either. Download it on the strength of the Fwd: prefix and let the parsers —
 # which read the original From:/Subject: out of the body — decide what it is.
-_FORWARDED_SUBJECT_RE = re.compile(r"^\s*(?:fw|fwd)\s*:", re.IGNORECASE)
+# The forward prefix in the forwarder's mail client language: Gmail always
+# writes "Fwd:", Outlook translates it — ENC (pt), RV (es), WG (de), TR (fr),
+# I (it), VB (sv), VS (da, no), VL (fi), Doorst (nl), PD (pl), İLT (tr). Shared
+# with the SMTP server.
+FORWARDED_SUBJECT_RE = re.compile(
+    r"^\s*\[?(?:fwd?|fw|enc|rv|wg|tr|i|vb|vs|vl|doorst|pd|ilt)\s*:", re.IGNORECASE
+)
 
 
 def _matches_flight_filter(
@@ -268,13 +275,14 @@ def _matches_flight_filter(
       - subject is a forward, OR
       - subject contains a flight-like keyword (catches unknown airlines)
     """
-    if _FORWARDED_SUBJECT_RE.search(subject or ""):
+    if FORWARDED_SUBJECT_RE.search(subject or ""):
         return True
     if sender_patterns:
         for pattern in sender_patterns:
             if re.search(pattern, sender, re.IGNORECASE):
                 return True
-    return bool(_FLIGHT_SUBJECT_KEYWORDS.search(subject))
+    subject = subject or ""
+    return bool(FLIGHT_SUBJECT.search(subject) or _FLIGHT_NUMBER_IN_SUBJECT.search(subject))
 
 
 def _fetch_part(conn: imaplib.IMAP4, msg_id: bytes, parts: str) -> bytes | None:
