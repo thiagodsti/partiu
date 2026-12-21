@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 # When a sync detects a version mismatch, it performs a full rescan
 # instead of an incremental one (deduplication prevents duplicate flights).
 PARSER_VERSION = (
-    "40"  # month and weekday names from CLDR: a rescan reads dates the old word list missed
+    "41"  # forward prefixes and booking subjects in more languages: a rescan fetches what the filter skipped
 )
 # Every one of these is a mail that already matched its rule and was marked
 # processed after yielding nothing, so only the full rescan a bump triggers

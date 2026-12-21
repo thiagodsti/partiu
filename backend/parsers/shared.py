@@ -740,7 +740,7 @@ def _extract_booking_ref_text(text: str) -> str:
     """Extract a booking / PNR reference from a plain-text string.
 
     Covers all major airline label formats across English, Portuguese, Spanish,
-    German, and Scandinavian.
+    German, French, Italian, Turkish and Scandinavian.
 
     Design decisions:
     - Separator allows spaces, colons, brackets, hash, newlines, and an optional
@@ -778,6 +778,8 @@ def _extract_booking_ref_text(text: str) -> str:
         r"|\bBokning(?:snummer)?"  # SV
         r"|PNR\b(?:\s*(?:no\.?|nr\.?|number))?"  # Universal; "PNR No:" (Pegasus)
         r"|Buchungscode|Buchungsnummer|Reservierungscode|Buchungsreferenz"  # DE
+        r"|R[ée]f[ée]rence\s+de\s+(?:r[ée]servation|dossier)|Num[ée]ro\s+de\s+dossier"  # FR
+        r"|Codice\s+(?:di\s+)?prenotazione"  # IT
         r"|confirmation\s*(?:code|number)"  # EN
         r"|Flight\s+confirmation\s+code"  # EN (Wizz Air)
         r"|e-?ticket\s+(?:number|no\.?)"  # EN — sub-keyword required
@@ -859,11 +861,13 @@ def _extract_passenger_text(text: str) -> str:
     if m:
         return m.group(1).strip()
 
-    # "Passagier / Reisender / passager / passasjer: NAME" (DE/FR/NO/SV)
-    # \b after the label: without it "passager" matches inside the Swedish
-    # "Passagerare" and the captured "name" is the word's tail, "are".
+    # "Passagier / Reisender / passager / passasjer / Pasajero / Passeggero:
+    # NAME" (DE/FR/NO/SV/ES/IT). \b after the label: without it "passager"
+    # matches inside the Swedish "Passagerare" and the captured "name" is the
+    # word's tail, "are". Not the Turkish "Yolcu": its label is "Yolcu Adı",
+    # and "Adı" would be read as the name.
     m = re.search(
-        r"(?:Passagier|Reisender|passager|passasjer)\b"
+        r"(?:Passagier|Reisender|passager|passasjer|Pasajero|Passeggero)\b"
         r"[\s:]*[-•·]?\s*"
         r"([A-ZÀ-ÿ][a-zA-ZÀ-ÿ]+(?:[ \t]+[A-ZÀ-ÿ][a-zA-ZÀ-ÿ]+)*)",
         text,
@@ -903,7 +907,7 @@ def _extract_seat_text(text: str) -> str:
     like ``12A``.  Returns an empty string when nothing is found.
     """
     m = re.search(
-        r"(?:Seat|Asiento|Assento|Posto|Sitz|Si[eè]ge)"
+        r"(?:Seat|Asiento|Assento|Posto|Sitz|Si[eè]ge|Plats|Sete|S[æa]de|Koltuk)"
         r"[\s:/*\n]+"
         r"(\d{1,3}[A-F])\b",
         text,
