@@ -24,6 +24,8 @@ from .auth import oidc_routes as auth_oidc_routes
 from .auth import routes as auth_routes
 from .auth import validate_secret_key
 from .boarding_passes import routes as boarding_passes_routes
+from .calendar_subscriptions import routes as calendar_subscription_routes
+from .calendar_subscriptions.access_log import CalendarFeedAccessLogFilter
 from .car_rentals import routes as car_rentals_routes
 from .database import init_database
 from .day_notes import routes as day_notes_routes
@@ -63,6 +65,7 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 logger = logging.getLogger(__name__)
+logging.getLogger("uvicorn.access").addFilter(CalendarFeedAccessLogFilter())
 logging.getLogger("pdfminer.pdffont").setLevel(logging.ERROR)
 
 _FRONTEND_DIR = Path(__file__).parent.parent / "frontend" / "dist"
@@ -206,6 +209,7 @@ app.include_router(version_routes.router)
 app.include_router(trash_routes.router)
 app.include_router(activity_routes.router)
 app.include_router(api_keys_routes.router)
+app.include_router(calendar_subscription_routes.router)
 app.include_router(profile_routes.router)
 
 

@@ -47,6 +47,8 @@ def _is_session_only(method: str, path: str) -> bool:
     path = "/" + "/".join(p for p in path.split("/") if p)
     if path == "/api/api-keys" or path.startswith("/api/api-keys/"):
         return True
+    if path == "/api/calendar-subscriptions" or path.startswith("/api/calendar-subscriptions/"):
+        return True
     if path.startswith("/api/auth/"):
         return not (method in _SAFE_METHODS and path == "/api/auth/me")
     if path == "/api/users" or path.startswith("/api/users/"):
