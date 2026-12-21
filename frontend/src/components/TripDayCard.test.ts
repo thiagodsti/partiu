@@ -134,4 +134,61 @@ describe('TripDayCard', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(add.value).toBe('Almoço');
   });
+
+  it('two failed saves put back what the server last confirmed', async () => {
+    const fails: ((e: Error) => void)[] = [];
+    mockUpdateItem.mockImplementation(() => new Promise((_, reject) => fails.push(reject)));
+    renderCard();
+    for (const time of ['08:00', '09:00']) {
+      await fireEvent.click(screen.getByTestId('item-details'));
+      const form = screen.getByTestId('item-details-form');
+      await fireEvent.input(form.querySelector('input[type="time"]')!, { target: { value: time } });
+      await fireEvent.submit(form);
+    }
+    fails[1](new Error('500'));
+    await new Promise((r) => setTimeout(r, 0));
+    fails[0](new Error('500'));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByText('08:00')).toBeNull();
+    expect(screen.queryByText('09:00')).toBeNull();
+  });
+
+  it('an older save succeeding after a newer one failed is what the card shows', async () => {
+    const answers: { ok: (v: unknown) => void; fail: (e: Error) => void }[] = [];
+    mockUpdateItem.mockImplementation(() => new Promise((ok, fail) => answers.push({ ok, fail })));
+    renderCard();
+    for (const time of ['08:00', '09:00']) {
+      await fireEvent.click(screen.getByTestId('item-details'));
+      const form = screen.getByTestId('item-details-form');
+      await fireEvent.input(form.querySelector('input[type="time"]')!, { target: { value: time } });
+      await fireEvent.submit(form);
+    }
+    answers[1].fail(new Error('500'));
+    await new Promise((r) => setTimeout(r, 0));
+    answers[0].ok({});
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.getByText('08:00')).toBeTruthy();
+  });
+
+  it('three saves out of order: the one the server took is shown', async () => {
+    const answers: { ok: (v: unknown) => void; fail: (e: Error) => void }[] = [];
+    mockUpdateItem.mockImplementation(() => new Promise((ok, fail) => answers.push({ ok, fail })));
+    renderCard();
+    const submit = async (time: string) => {
+      await fireEvent.click(screen.getByTestId('item-details'));
+      const form = screen.getByTestId('item-details-form');
+      await fireEvent.input(form.querySelector('input[type="time"]')!, { target: { value: time } });
+      await fireEvent.submit(form);
+    };
+    await submit('08:00');
+    await submit('09:00');
+    answers[1].fail(new Error('500'));
+    await new Promise((r) => setTimeout(r, 0));
+    await submit('10:00');
+    answers[0].ok({});
+    await new Promise((r) => setTimeout(r, 0));
+    answers[2].fail(new Error('500'));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.getByText('08:00')).toBeTruthy();
+  });
 });

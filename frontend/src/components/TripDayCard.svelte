@@ -334,8 +334,15 @@
     detailsPlace = { name: item.place_name ?? '', lat: item.lat, lon: item.lon };
   }
 
-  /** Per item, the latest save: an older one failing must not roll back a newer one. */
-  const detailSaves = new Map<string, number>();
+  type Details = Pick<PlanItem, 'time' | 'place_name' | 'lat' | 'lon'>;
+  /** Per item while saves are on their way: the latest save's number, how many
+   * are still out, and what the server last confirmed. Only the latest save
+   * rolls back on failure, to the confirmed values; when the last one is back,
+   * the card shows what was confirmed, whatever order the answers came in. */
+  const detailSaves = new Map<
+    string,
+    { latest: number; pending: number; confirmedBy: number; confirmed: Details }
+  >();
 
   async function saveDetails(item: PlanItem) {
     const time = detailsTime || null;
@@ -343,15 +350,30 @@
     const place_name = name || null;
     const lat = name ? detailsPlace.lat : null;
     const lon = name ? detailsPlace.lon : null;
-    const before = { time: item.time, place_name: item.place_name, lat: item.lat, lon: item.lon };
-    Object.assign(item, { time, place_name, lat, lon });
+    const sent: Details = { time, place_name, lat, lon };
+    const entry = detailSaves.get(item.id) ?? {
+      latest: 0,
+      pending: 0,
+      confirmedBy: 0,
+      confirmed: { time: item.time, place_name: item.place_name, lat: item.lat, lon: item.lon },
+    };
+    const save = ++entry.latest;
+    entry.pending++;
+    detailSaves.set(item.id, entry);
+    Object.assign(item, sent);
     detailsFor = null;
-    const save = (detailSaves.get(item.id) ?? 0) + 1;
-    detailSaves.set(item.id, save);
     try {
-      await plannerApi.updateItem(tripId, item.id, { time, place_name, lat, lon });
+      await plannerApi.updateItem(tripId, item.id, sent);
+      if (save > entry.confirmedBy) {
+        entry.confirmedBy = save;
+        entry.confirmed = sent;
+      }
     } catch {
-      if (detailSaves.get(item.id) === save) Object.assign(item, before);
+      if (entry.latest === save) Object.assign(item, entry.confirmed);
+    }
+    if (--entry.pending === 0) {
+      Object.assign(item, entry.confirmed);
+      detailSaves.delete(item.id);
     }
   }
 
