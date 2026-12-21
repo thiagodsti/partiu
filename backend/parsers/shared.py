@@ -865,9 +865,11 @@ def _extract_passenger_text(text: str) -> str:
     # NAME" (DE/FR/NO/SV/ES/IT). \b after the label: without it "passager"
     # matches inside the Swedish "Passagerare" and the captured "name" is the
     # word's tail, "are". Not the Turkish "Yolcu": its label is "Yolcu Adı",
-    # and "Adı" would be read as the name.
+    # and "Adı" would be read as the name. Nor a frequent-flyer label
+    # ("Pasajero frecuente: 123456"), whose qualifier would be the "name".
     m = re.search(
         r"(?:Passagier|Reisender|passager|passasjer|Pasajero|Passeggero)\b"
+        r"(?![\s:]*(?:frecuente|frequente|frequent|fr[ée]quent|habituel)\b)"
         r"[\s:]*[-•·]?\s*"
         r"([A-ZÀ-ÿ][a-zA-ZÀ-ÿ]+(?:[ \t]+[A-ZÀ-ÿ][a-zA-ZÀ-ÿ]+)*)",
         text,
@@ -907,7 +909,7 @@ def _extract_seat_text(text: str) -> str:
     like ``12A``.  Returns an empty string when nothing is found.
     """
     m = re.search(
-        r"(?:Seat|Asiento|Assento|Posto|Sitz|Si[eè]ge|Plats|Sete|S[æa]de|Koltuk)"
+        r"\b(?:Seat|Asiento|Assento|Posto|Sitz|Si[eè]ge|Plats|Sete|S[æa]de|Koltuk)"
         r"[\s:/*\n]+"
         r"(\d{1,3}[A-F])\b",
         text,

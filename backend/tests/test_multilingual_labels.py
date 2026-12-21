@@ -36,6 +36,11 @@ class TestPassenger:
     def test_a_passenger_count_is_not_a_name(self):
         assert _extract_passenger_text("Pasajeros 1") == ""
 
+    def test_a_frequent_flyer_label_is_not_a_name(self):
+        assert _extract_passenger_text("Hola Juan\nPasajero frecuente: 123456") == "Juan"
+        text = "Pasajero frecuente: 123456\nPasajero: Juan Perez"
+        assert _extract_passenger_text(text) == "Juan Perez"
+
     def test_the_turkish_label_is_not_read(self):
         # "Yolcu Adı": the second word is part of the label, not the name.
         assert _extract_passenger_text("Yolcu Adı\nAhmet Yilmaz") == ""
@@ -50,3 +55,32 @@ class TestSeat:
 
     def test_the_word_without_a_seat_code_is_nothing(self):
         assert _extract_seat_text("Platsbokning 12345") == ""
+
+    def test_a_label_inside_a_longer_word_is_nothing(self):
+        assert _extract_seat_text("Parkeringsplats 12A") == ""
+
+
+class TestSmtpForwardPrefix:
+    """The SMTP server recognises the same prefixes as the IMAP filter,
+    the Turkish dotted capital included."""
+
+    @pytest.mark.parametrize("prefix", ["Fwd:", "ENC:", "İLT:"])
+    def test_the_original_sender_is_recovered(self, prefix):
+        from email.message import EmailMessage
+        from unittest.mock import patch
+
+        from backend import smtp_server
+
+        msg = EmailMessage()
+        msg["From"] = "friend@example.com"
+        msg["Subject"] = f"{prefix} Booking"
+        msg.set_content("From: noreply@airline.example\nYour flight")
+        with (
+            patch.object(
+                smtp_server, "_extract_original_sender", return_value="noreply@airline.example"
+            ) as extract,
+            patch("backend.sync.pipeline.process_inbound_email") as process,
+        ):
+            smtp_server._process_raw_message(msg, "friend@example.com", user_id=1)
+        extract.assert_called_once()
+        assert process.call_args.args[0].sender == "noreply@airline.example"
