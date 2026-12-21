@@ -73,6 +73,9 @@ class MeResponseDTO(UserResponseDTO):
     # Whether this account is linked to the OpenID Connect provider (Settings
     # shows "connect" or "disconnect"); false whenever sign-in through it is off.
     oidc_linked: bool = False
+    # A router is configured (ROUTING_URL): the Today map asks for the way
+    # between its places instead of drawing straight lines.
+    routing: bool = False
 
 
 class PublicConfigDTO(BaseModel):

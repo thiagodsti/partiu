@@ -6,6 +6,9 @@
   import { untrack } from 'svelte';
   import { splitLinks } from '../lib/linkify';
   import { t, locale } from '../lib/i18n';
+  import { parseItemDraft } from '../lib/planDraft';
+  import { dayBias, DAY_RADIUS_KM } from '../lib/placeBias';
+  import PlaceInput from './PlaceInput.svelte';
 
   interface ChecklistItem {
     text: string;
@@ -33,7 +36,7 @@
     planItems?: PlanItem[];
     /** The route's cities on this day, the one slept in first; it colours
      * the card the way the planner frames its days. */
-    cities?: { id: string; name: string; color: string }[];
+    cities?: { id: string; name: string; color: string; lat?: number | null; lon?: number | null }[];
     /** The planner's items could not be loaded: show that rather than an
      * empty, editable list that would hide what is really there. */
     itemsUnavailable?: boolean;
@@ -292,17 +295,57 @@
   }
 
   async function addItem() {
-    const title = draft.trim();
-    if (!title) return;
+    const raw = draft.trim();
+    if (!raw) return;
+    // "07:20 Muralha" sets the time, as on the planner.
+    const { title, time } = parseItemDraft(raw);
     draft = '';
     try {
-      const { id } = await plannerApi.createItem(tripId, { title, date, status: 'todo' });
+      const { id } = await plannerApi.createItem(tripId, { title, time, date, status: 'todo' });
       items = [
         ...items,
-        { id, title, date, time: null, notes: null, place_name: null, lat: null, lon: null, status: 'todo', sort_order: items.length },
+        { id, title, date, time, notes: null, place_name: null, lat: null, lon: null, status: 'todo', sort_order: items.length },
       ];
     } catch {
-      draft = title;
+      draft = raw;
+    }
+  }
+
+  /* Time and place, the two things the planner's item editor has and the card
+   * had no way to set: opened per item under its line, saved with "Save". */
+  let detailsFor = $state<string | null>(null);
+  let detailsTime = $state('');
+  let detailsPlace = $state<{ name: string; lat: number | null; lon: number | null }>({ name: '', lat: null, lon: null });
+
+  /** Place search looks first in the day's city (lib/placeBias). */
+  const near = $derived.by(() => {
+    const point = dayBias(date, cities, stays, items);
+    return point ? { ...point, km: DAY_RADIUS_KM } : null;
+  });
+
+  function openDetails(item: PlanItem) {
+    if (detailsFor === item.id) {
+      detailsFor = null;
+      return;
+    }
+    detailsFor = item.id;
+    detailsTime = item.time ?? '';
+    detailsPlace = { name: item.place_name ?? '', lat: item.lat, lon: item.lon };
+  }
+
+  async function saveDetails(item: PlanItem) {
+    const time = detailsTime || null;
+    const name = detailsPlace.name.trim();
+    const place_name = name || null;
+    const lat = name ? detailsPlace.lat : null;
+    const lon = name ? detailsPlace.lon : null;
+    const before = { time: item.time, place_name: item.place_name, lat: item.lat, lon: item.lon };
+    Object.assign(item, { time, place_name, lat, lon });
+    detailsFor = null;
+    try {
+      await plannerApi.updateItem(tripId, item.id, { time, place_name, lat, lon });
+    } catch {
+      Object.assign(item, before);
     }
   }
 
@@ -427,6 +470,15 @@
               aria-label={$t('organizer.item_title')}
               onblur={(e) => renameItem(item, e.currentTarget as HTMLTextAreaElement)}
             ></textarea>
+            <button
+              class="dc-details-toggle"
+              class:on={detailsFor === item.id}
+              aria-expanded={detailsFor === item.id}
+              aria-label={$t('planner.item_details')}
+              title={$t('planner.item_details')}
+              data-testid="item-details"
+              onclick={() => openDetails(item)}
+            >🕒📍</button>
             {#if item.notes}
               <button
                 class="dc-notes-toggle"
@@ -446,6 +498,30 @@
             </p>
           {/if}
           {#if item.place_name}<span class="dc-place">📍 {item.place_name}</span>{/if}
+          {#if detailsFor === item.id}
+            <form class="dc-details" data-testid="item-details-form" onsubmit={(e) => { e.preventDefault(); saveDetails(item); }}>
+              <label class="dc-details-time">
+                <span>{$t('organizer.time')}</span>
+                <input class="form-input" type="time" bind:value={detailsTime} />
+              </label>
+              <div class="dc-details-place">
+                <span>{$t('organizer.place')}</span>
+                <PlaceInput
+                  kind="poi"
+                  {near}
+                  value={detailsPlace.name}
+                  lat={detailsPlace.lat}
+                  lon={detailsPlace.lon}
+                  placeholder={$t('organizer.place_placeholder')}
+                  onchange={(p) => (detailsPlace = { name: p.name, lat: p.lat, lon: p.lon })}
+                />
+              </div>
+              <div class="dc-details-actions">
+                <button class="btn btn-primary btn-sm" type="submit">{$t('organizer.save')}</button>
+                <button class="btn btn-secondary btn-sm" type="button" onclick={() => (detailsFor = null)}>{$t('organizer.cancel')}</button>
+              </div>
+            </form>
+          {/if}
         </div>
         <button class="dc-delete" onclick={() => deleteItem(item)} aria-label={$t('planner.delete_item')}>✕</button>
       </div>
@@ -481,6 +557,11 @@
     border-left: 5px solid var(--frame, var(--border));
     border-radius: var(--radius-md);
     overflow: hidden;
+  }
+  /* The place search's suggestions hang below the field; a clipping card cut
+   * them off at its own edge, so the list could not be scrolled to its end. */
+  .day-card:has(.dc-details) {
+    overflow: visible;
   }
   .dc-head {
     display: flex;
@@ -604,6 +685,44 @@
     font-size: 0.75rem;
     color: var(--text-secondary);
     margin-top: 2px;
+  }
+  .dc-details-toggle {
+    flex: none;
+    border: none;
+    background: none;
+    padding: 0 2px;
+    font-size: 0.75rem;
+    cursor: pointer;
+    opacity: 0.55;
+    letter-spacing: -2px;
+  }
+  .dc-details-toggle.on,
+  .dc-details-toggle:hover { opacity: 1; }
+  .dc-details {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .dc-details-time,
+  .dc-details-place {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+  }
+  .dc-details-time { flex: 0 0 7.5rem; }
+  .dc-details-place { flex: 1 1 12rem; min-width: 0; }
+  .dc-details-actions {
+    display: flex;
+    gap: 6px;
+    flex-basis: 100%;
+  }
+  @media print {
+    .dc-details-toggle,
+    .dc-details { display: none; }
   }
   .dc-delete {
     flex: none;

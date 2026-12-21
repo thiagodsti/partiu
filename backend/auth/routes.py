@@ -73,6 +73,7 @@ def _me_dto(summary: UserSummary) -> MeResponseDTO:
         settings.CARTO_API_KEY,
         settings.DEMO_MODE,
         oidc_linked=settings.oidc_enabled and oidc_service.is_linked(summary.id),
+        routing=bool((settings.ROUTING_URL or "").strip()),
     )
 
 

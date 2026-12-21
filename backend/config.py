@@ -34,6 +34,11 @@ class Settings:
     # komoot's public instance; point at a self-hosted one, or blank it out to
     # disable the lookup and leave the picker as plain free-text entry.
     PHOTON_URL: str = os.getenv("PHOTON_URL", "https://photon.komoot.io")
+    # A self-hosted Valhalla (integrations/directions): the Today screen's map
+    # draws the way between the day's places along the streets. Off unless set;
+    # there is deliberately no public default, since the public routers limit
+    # use the way komoot's Photon does.
+    ROUTING_URL: str = os.getenv("ROUTING_URL", "")
 
     # KDE Itinerary's extractor, an extraction tier between the schema.org
     # reader and the LLM (parsers/kitinerary.py). The Docker image installs

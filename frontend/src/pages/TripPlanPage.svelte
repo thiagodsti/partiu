@@ -42,6 +42,8 @@
   import PresenceBadges from '../components/PresenceBadges.svelte';
   import ChangedBanner from '../components/ChangedBanner.svelte';
   import PlaceInput from '../components/PlaceInput.svelte';
+  import { parseItemDraft } from '../lib/planDraft';
+  import { dayBias, DAY_RADIUS_KM } from '../lib/placeBias';
   import SuggestPanel from '../components/SuggestPanel.svelte';
   import TripStays from '../components/TripStays.svelte';
   import TripTransport from '../components/TripTransport.svelte';
@@ -531,20 +533,11 @@
   let drafts = $state<Record<string, string>>({});
   const IDEAS = '__ideas__';
 
-  /** "07:20 Muralha" sets the time; everything else is the title. */
-  function parseDraft(raw: string): { title: string; time: string | null } {
-    const m = raw.trim().match(/^(\d{1,2})[:h](\d{2})\s+(.+)$/);
-    if (m && Number(m[1]) < 24 && Number(m[2]) < 60) {
-      return { time: `${m[1].padStart(2, '0')}:${m[2]}`, title: m[3] };
-    }
-    return { time: null, title: raw.trim() };
-  }
-
   async function addItem(date: string | null) {
     const key = date ?? IDEAS;
     const raw = drafts[key] ?? '';
     if (!raw.trim()) return;
-    const { title, time } = parseDraft(raw);
+    const { title, time } = parseItemDraft(raw);
     drafts[key] = '';
     try {
       const { id } = await api.createItem(params.id, { title, time, date, status: date ? 'todo' : 'idea' });
@@ -1118,6 +1111,15 @@
   }
 
   /** Where you sleep on `date`, else where the day starts. */
+  /** The item editor's place search: kept to the day's surroundings when the
+   * item is on a day that has some (lib/placeBias), else ranked towards the
+   * middle of the route. */
+  const editingNear = $derived.by(() => {
+    const date = editing?.date;
+    const point = date ? dayBias(date, [cityOf(date)], stays, itemsOn(date)) : null;
+    return point ? { ...point, km: DAY_RADIUS_KM } : routeCenter;
+  });
+
   function cityOf(date: string): PlanStop | undefined {
     return (
       stops.find((s) => s.start_date <= date && date < s.end_date) ??
@@ -1921,7 +1923,7 @@
             <span class="form-label">{$t('organizer.place')}</span>
             <PlaceInput
               kind="poi"
-              near={routeCenter}
+              near={editingNear}
               value={editing.place_name ?? ''}
               lat={editing.lat}
               lon={editing.lon}

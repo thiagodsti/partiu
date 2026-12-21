@@ -48,6 +48,7 @@ export const ACCOUNTS = {
   lodgingUser: { username: 'e2e_lodging_user', password: 'E2eLodgingUser1!' },
   planOwner: { username: 'e2e_plan_owner', password: 'E2ePlanOwner1!' },
   todayUser: { username: 'e2e_today_user', password: 'E2eTodayUser1!' },
+  dayCardUser: { username: 'e2e_day_card_user', password: 'E2eDayCardUser1!' },
   rentalOther: { username: 'e2e_rental_other', password: 'E2eRentalOther1!' },
   reviewUser: { username: 'e2e_review_user', password: 'E2eReviewUser1!' },
   rentalOwner: { username: 'e2e_rental_owner', password: 'E2eRentalOwner1!' },

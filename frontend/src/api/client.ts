@@ -4,6 +4,7 @@
  */
 
 import type {
+  DirectionsResponse,
   PlanItem,
   PlanStop,
   PlanTask,
@@ -608,6 +609,12 @@ export interface SegmentWriteData {
   notes?: string | null;
 }
 
+/** The way between the Today map's places, from the operator's router. */
+export const directionsApi = {
+  legs: (points: [number, number][]) =>
+    post<DirectionsResponse>('/api/directions', { points: points.map(([lat, lon]) => ({ lat, lon })) }),
+};
+
 export const segmentsApi = {
   list: (tripId: string) => get<TripSegment[]>(`/api/trips/${tripId}/segments`),
   create: (tripId: string, data: SegmentWriteData) =>
@@ -698,10 +705,13 @@ export const stationsApi = {
 export const placesApi = {
   /* `near` biases the ranking towards a point: the organizer passes the middle
    * of the trip's route, so a sight's name finds the one on this trip. */
-  search: (q: string, kind: 'stay' | 'poi' = 'stay', near?: { lat: number; lon: number } | null) =>
+  /* With `km` the ranking becomes a filter: only what lies that close to the
+   * point, unless the query names another city (a search for one day). */
+  search: (q: string, kind: 'stay' | 'poi' = 'stay', near?: { lat: number; lon: number; km?: number } | null) =>
     get<PlaceResult[]>(
       `/api/places/search?q=${encodeURIComponent(q)}&kind=${kind}` +
-        (near ? `&lat=${near.lat.toFixed(2)}&lon=${near.lon.toFixed(2)}` : ''),
+        (near ? `&lat=${near.lat.toFixed(2)}&lon=${near.lon.toFixed(2)}` : '') +
+        (near?.km ? `&within_km=${near.km}` : ''),
     ),
 };
 

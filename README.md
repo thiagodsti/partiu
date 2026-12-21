@@ -56,7 +56,7 @@ Want to try it before self-hosting? A public demo is available at:
 - Deleted trips and flights go to a trash in Settings and can be restored
 
 ### Trip planner
-- A "Today" screen while a trip is on: what comes next with a countdown, the day in time order, tonight's stay with directions (Amap in China) and its address in the local language shown big for a taxi driver, and tomorrow at a glance
+- A "Today" screen while a trip is on: what comes next with a countdown, the day in time order with its places on a map (numbered in that order, hotel to hotel; along the streets, with walking or driving times, when a self-hosted Valhalla is configured), where you sleep tonight, with directions (Amap in China) and its address in the local language shown big for a taxi driver, and tomorrow at a glance
 - A profile with your name and photo, shown to the people you travel with
 - Plan together: everyone with the trip open sees the others' photos (or initials) over the page, and one person's changes reach the other's planner without a reload
 - Plan a trip with AI from scratch: say where, when and what you like, edit the proposed route and daily ideas, then create it as an ordinary trip in the planner
@@ -68,6 +68,7 @@ Want to try it before self-hosting? A public demo is available at:
 - Search for places to visit near the route, keep unscheduled ideas, and track before-the-trip to-dos with an assignee
 - A map of the whole plan; click a day to focus on it. Place names follow your profile language (English or Portuguese)
 - Everything saves as you go; on a phone the board becomes stacked day cards
+- The trip page's day cards add items the same way — "07:20 Great Wall" sets the time — and give each one a time and a place without opening the planner
 
 ### Money and people
 - Itemised expenses per trip in 41 currencies, split between the people on the trip, with per-person balances
@@ -154,6 +155,7 @@ Open `https://your-domain` and complete the first-run setup to create your admin
 | `AVIATIONSTACK_API_KEY` | | Free API key for aircraft type lookup |
 | `CARTO_API_KEY` | | Key for the trip map's CARTO Voyager basemap tiles (see below). Unset, the map uses plain OpenStreetMap tiles |
 | `PHOTON_URL` | | Geocoder for the station, hotel and address pickers (default: `https://photon.komoot.io`). Point at a self-hosted [Photon](https://github.com/komoot/photon) instance, or set it empty to disable the lookup and type places as plain text — note that a place with no coordinates gets no map pin, no timezone conversion, and does not count toward visited countries |
+| `ROUTING_URL` | | Optional, off by default. A self-hosted [Valhalla](https://github.com/valhalla/valhalla) router: the Today screen's day map then follows the streets between the day's places, with walking or driving times, instead of straight lines |
 | `KITINERARY_EXTRACTOR` | | Path to KDE Itinerary's `kitinerary-extractor`, which reads booking emails from airlines Partiu has no rule for. The Docker image ships it (x86_64) and this points at it by default; set it empty only to switch it off |
 | `AI_SUGGESTIONS_PROVIDER` | | AI place suggestions in the planner: `anthropic`, `openai`, `ollama` or `openai-compatible`, with `AI_SUGGESTIONS_API_KEY`, `AI_SUGGESTIONS_MODEL` and `AI_SUGGESTIONS_BASE_URL` as the provider needs (see `.env.example`). Unset, the "Suggest ideas" buttons do not appear |
 | `OLLAMA_URL` | | Ollama endpoint for the LLM parsing fallback (e.g. `http://ollama:11434`). Unset, the fallback is disabled and only the built-in airline rules run |
@@ -381,6 +383,7 @@ Run any of them with `uv run python -m backend.tools.<name> --help`.
 | Aircraft data | AviationStack (primary) + OpenSky Network (fallback) |
 | Photo albums | Immich (optional, self-hosted) |
 | Station lookup | Photon / OpenStreetMap (optional, self-hostable) |
+| Directions on the Today map | Valhalla / OpenStreetMap (optional, self-hosted) |
 | Extra email extractors | [KItinerary](https://invent.kde.org/pim/kitinerary) (KDE), static build bundled in the image |
 | Maps | Leaflet with CARTO / OpenStreetMap tiles; the planner map uses MapLibre with OpenFreeMap vector tiles |
 
