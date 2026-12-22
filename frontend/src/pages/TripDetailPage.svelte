@@ -767,7 +767,7 @@
             style="font-size:0.85rem"
             data-testid="open-today"
           >
-            ☀️ {$t("today.title")}
+            🎒 {$t("today.title")}
           </a>
         {/if}
         {#if !isCompleted}

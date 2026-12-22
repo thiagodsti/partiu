@@ -260,7 +260,7 @@
       {#each ongoingTrips as trip (trip.id)}
         {@const day = bannerDay(trip)}
         <a class="today-banner" href="#/trips/{trip.id}/today" data-testid="today-banner">
-          <span class="today-banner-icon" aria-hidden="true">☀️</span>
+          <span class="today-banner-icon" aria-hidden="true">🎒</span>
           <span class="today-banner-text">
             <strong>{$t("today.banner")}</strong>
             <span>
