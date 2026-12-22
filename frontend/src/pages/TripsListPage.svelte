@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { tripsApi, syncApi } from "../api/client";
+  import { tripsApi, syncApi, staysApi } from "../api/client";
   import { tripImageBust } from "../lib/tripImageStore";
-  import type { Trip, SyncStatus } from "../api/types";
+  import type { Trip, SyncStatus, TripStay } from "../api/types";
+  import { todayAt, tripDayOf } from "../lib/today";
   import { inferTripStatus, timeUntilTrip } from "../lib/utils";
   import LoadingScreen from "../components/LoadingScreen.svelte";
   import EmptyState from "../components/EmptyState.svelte";
@@ -154,6 +155,39 @@
   const activeTrips = $derived(
     tripsList.filter((t) => inferTripStatus(t) !== "completed"),
   );
+
+  // ---- Today banner ----
+  // "Today" is the date where the traveller sleeps, as on the Today screen
+  // (lib/today.todayAt): a phone still on home time can be a day off. So the
+  // ongoing trips' stays are read whenever the list is (on load, and after an
+  // import or a sync, which may have added a hotel); until they arrive, or if
+  // they cannot be read (this time: an older reading is dropped), the
+  // device's date stands in.
+  const ongoingTrips = $derived(activeTrips.filter((tr) => inferTripStatus(tr) === "ongoing"));
+  let bannerStays = $state<Record<string, TripStay[]>>({});
+  let staysRead = 0;
+  $effect(() => {
+    const trips = ongoingTrips;
+    const seq = ++staysRead;
+    for (const trip of trips) {
+      staysApi
+        .list(trip.id)
+        .then((stays) => {
+          // A newer reading of the list has asked again; this answer is older.
+          if (seq === staysRead) bannerStays = { ...bannerStays, [trip.id]: stays };
+        })
+        .catch(() => {
+          // An older reading must not stand in: the device's date does, as on
+          // the Today screen when its stays cannot be read.
+          if (seq !== staysRead) return;
+          const { [trip.id]: _dropped, ...rest } = bannerStays;
+          bannerStays = rest;
+        });
+    }
+  });
+  function bannerDay(trip: Trip) {
+    return tripDayOf(trip, todayAt(bannerStays[trip.id] ?? [], new Date(now)));
+  }
 </script>
 
 <TopNav title={$t("trips.title")}>
@@ -230,12 +264,17 @@
     {:else}
       <!-- A trip happening now opens on its day: the screen to read on the
            street, one tap from the list. -->
-      {#each activeTrips.filter((tr) => inferTripStatus(tr) === 'ongoing') as trip (trip.id)}
+      {#each ongoingTrips as trip (trip.id)}
+        {@const day = bannerDay(trip)}
         <a class="today-banner" href="#/trips/{trip.id}/today" data-testid="today-banner">
-          <span class="today-banner-icon" aria-hidden="true">☀️</span>
+          <span class="today-banner-icon" aria-hidden="true">🎒</span>
           <span class="today-banner-text">
             <strong>{$t("today.banner")}</strong>
-            <span>{trip.name}</span>
+            <span>
+              {trip.name}{#if day}<span data-testid="today-banner-day">
+                  · {$t("today.day_of", { values: { n: day.n, total: day.total } })}</span
+                >{/if}
+            </span>
           </span>
           <span aria-hidden="true">→</span>
         </a>

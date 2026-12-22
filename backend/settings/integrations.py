@@ -110,6 +110,12 @@ def integration_statuses() -> list[IntegrationStatus]:
             "set" if (settings.ROUTING_URL or "").strip() else "unset",
             "ROUTING_URL",
         ),
+        IntegrationStatus(
+            "weather",
+            bool((settings.WEATHER_URL or "").strip()),
+            "set" if (settings.WEATHER_URL or "").strip() else "disabled",
+            "WEATHER_URL",
+        ),
         _kitinerary_status(),
         _ai_suggestions_status(),
         IntegrationStatus(

@@ -165,6 +165,8 @@ describe('service worker API routing', () => {
     '/api/trips/t1/car-rentals',
     '/api/trips/t1/expenses/participants',
     '/api/trips/t1/packing',
+    // The forecast: a copy days old carries no day the Today screen asks for.
+    '/api/weather?lat=-27.6&lon=-48.5',
   ])(
     'reads %s from the network even when a copy is cached',
     async (path) => {

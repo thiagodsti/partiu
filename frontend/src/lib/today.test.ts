@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Flight, PlanItem, TripSegment, TripStay } from '../api/types';
-import { addressLang, dateKeyIn, dayWalk, formatDuration, eventsOn, isCalendarDate, mapLinks, nextEvent, todayAt, untilParts, wallClockToInstant, zoneOfDay } from './today';
+import { addressLang, dateKeyIn, dayWalk, formatDuration, eventsOn, isCalendarDate, mapLinks, nextEvent, todayAt, tripDayOf, untilParts, wallClockToInstant, zoneOfDay } from './today';
 
 const stay = (over: Partial<TripStay> = {}): TripStay =>
   ({
@@ -269,5 +269,24 @@ describe('formatDuration', () => {
     expect(formatDuration(25 * 60)).toBe('25 min');
     expect(formatDuration(80 * 60)).toBe('1 h 20 min');
     expect(formatDuration(2 * 3600)).toBe('2 h');
+  });
+});
+
+describe('tripDayOf', () => {
+  const trip = { start_date: '2026-12-21', end_date: '2026-12-25' };
+
+  it('numbers the days from one, the last day included', () => {
+    expect(tripDayOf(trip, '2026-12-21')).toEqual({ n: 1, total: 5 });
+    expect(tripDayOf(trip, '2026-12-25')).toEqual({ n: 5, total: 5 });
+  });
+
+  it('is null outside the trip or without both dates', () => {
+    expect(tripDayOf(trip, '2026-12-20')).toBeNull();
+    expect(tripDayOf(trip, '2026-12-26')).toBeNull();
+    expect(tripDayOf({ start_date: '2026-12-21', end_date: null }, '2026-12-22')).toBeNull();
+  });
+
+  it('crosses a month and a daylight-saving change by calendar days', () => {
+    expect(tripDayOf({ start_date: '2027-03-27', end_date: '2027-04-02' }, '2027-04-01')).toEqual({ n: 6, total: 7 });
   });
 });

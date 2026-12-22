@@ -96,9 +96,12 @@ function randomDay(): { token: string; next: string } {
   return { token: `${pad(d)}${m}`, next: `${pad(d + 1)}${m}` };
 }
 
-// Issue dates far enough back that every day of next year resolves forward from them.
+// Both mails are issued on the same day, hours apart: a year-less date resolves
+// forward from the issue date, so on different days a leg dated between them
+// (a random 03JAN against 04 and 05 Jan) landed in two different years and
+// came back as two rows. The later hour still makes the change the newer mail.
 const ISSUED = 'Mon, 04 Jan 2027 10:00:00 +0000';
-const CHANGED = 'Tue, 05 Jan 2027 10:00:00 +0000';
+const CHANGED = 'Mon, 04 Jan 2027 16:00:00 +0000';
 
 test('a reissued receipt with new times keeps the previous ones on the row', async () => {
   const ctx = await ensureUser();

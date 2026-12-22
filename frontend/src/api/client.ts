@@ -612,6 +612,37 @@ export interface SegmentWriteData {
 /** The way between the Today map's places, from the operator's router. */
 export const DIRECTIONS_MAX_POINTS = 25; // backend/directions/routes.py MAX_POINTS
 
+/** One day of forecast, dated in the place's own timezone. */
+export interface WeatherDay {
+  date: string;
+  /** WMO weather code (lib/weather.describeWeather). */
+  code: number;
+  max_c: number;
+  min_c: number;
+  rain_chance: number | null;
+}
+
+/** One hour of forecast; `at` is the hour's start as a UTC instant. */
+export interface WeatherHour {
+  at: string;
+  code: number;
+  temp_c: number;
+  rain_chance: number | null;
+}
+
+export interface Forecast {
+  days: WeatherDay[];
+  hours: WeatherHour[];
+}
+
+export const weatherApi = {
+  /** The coming days at a point; `days` is empty when the service failed. */
+  forecast: (lat: number, lon: number) =>
+    get<{ available: boolean } & Forecast>(
+      `/api/weather?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`,
+    ),
+};
+
 export const directionsApi = {
   /** Asked in runs of at most DIRECTIONS_MAX_POINTS points, each sharing its
    * first point with the previous run's last, so a long day is not refused
