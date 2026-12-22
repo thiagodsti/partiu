@@ -96,12 +96,19 @@ def _ask(lat: float, lon: float, zone: str) -> dict | None:
         )
         response.raise_for_status()
         body = response.json()
+        # Open-Meteo stamps each day as local midnight under ONE offset, the
+        # answer's `utc_offset_seconds`, not the zone's offset on that day: read
+        # through the zone's rules, the day after a clock change went back would
+        # land on 23:00 the day before. Adding the offset is what its docs say.
+        offset = body.get("utc_offset_seconds")
         tz = ZoneInfo(body.get("timezone") or zone)
         daily = body["daily"]
         days = []
         for i, stamp in enumerate(daily["time"]):
-            # Local midnight as an instant: its date where the place is.
-            date = datetime.fromtimestamp(int(stamp), tz).date().isoformat()
+            if isinstance(offset, int):
+                date = datetime.fromtimestamp(int(stamp) + offset, UTC).date().isoformat()
+            else:
+                date = datetime.fromtimestamp(int(stamp), tz).date().isoformat()
             code = daily["weather_code"][i]
             high = daily["temperature_2m_max"][i]
             low = daily["temperature_2m_min"][i]

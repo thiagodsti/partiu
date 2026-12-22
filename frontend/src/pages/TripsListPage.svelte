@@ -161,7 +161,8 @@
   // (lib/today.todayAt): a phone still on home time can be a day off. So the
   // ongoing trips' stays are read whenever the list is (on load, and after an
   // import or a sync, which may have added a hotel); until they arrive, or if
-  // they cannot be read, the device's date stands in.
+  // they cannot be read (this time: an older reading is dropped), the
+  // device's date stands in.
   const ongoingTrips = $derived(activeTrips.filter((tr) => inferTripStatus(tr) === "ongoing"));
   let bannerStays = $state<Record<string, TripStay[]>>({});
   let staysRead = 0;
@@ -175,7 +176,13 @@
           // A newer reading of the list has asked again; this answer is older.
           if (seq === staysRead) bannerStays = { ...bannerStays, [trip.id]: stays };
         })
-        .catch(() => {});
+        .catch(() => {
+          // An older reading must not stand in: the device's date does, as on
+          // the Today screen when its stays cannot be read.
+          if (seq !== staysRead) return;
+          const { [trip.id]: _dropped, ...rest } = bannerStays;
+          bannerStays = rest;
+        });
     }
   });
   function bannerDay(trip: Trip) {

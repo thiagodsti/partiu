@@ -270,6 +270,19 @@ describe('TripsListPage', () => {
       expect(mockStays.mock.calls.length).toBeGreaterThanOrEqual(2);
     });
 
+    it('drops the stays read before when a later reading fails', async () => {
+      mockList.mockResolvedValue({ trips: [ONGOING] });
+      mockStays.mockResolvedValueOnce([BEIJING_STAY]).mockRejectedValue(new Error('offline'));
+      mockUploadEml.mockResolvedValue({ flights_created: 0, flights_updated: 0, stays_created: 1 });
+      const { findByTestId, container } = render(TripsListPage);
+      await waitFor(async () => expect((await findByTestId('today-banner-day')).textContent).toContain('day 3 of 5'));
+      const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+      const file = new File(['x'], 'hotel.eml', { type: 'message/rfc822' });
+      Object.defineProperty(input, 'files', { value: [file] });
+      await fireEvent.change(input);
+      await waitFor(async () => expect((await findByTestId('today-banner-day')).textContent).toContain('day 2 of 5'));
+    });
+
     it("falls back to the device's date when the stays cannot be read", async () => {
       mockList.mockResolvedValue({ trips: [ONGOING] });
       mockStays.mockRejectedValue(new Error('offline'));

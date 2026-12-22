@@ -6,7 +6,9 @@ the whole suite in conftest.py and set here only through patch.object.
 
 import threading
 from concurrent.futures import Future
+from datetime import datetime
 from unittest.mock import MagicMock, patch
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -23,11 +25,19 @@ _DAY = 86400
 _NINE_22 = _MIDNIGHT_22 + 9 * 3600  # 2026-12-22T09:00-03:00 = 12:00Z
 
 
+def _offset(zone: str, stamp: int) -> int:
+    """The zone's UTC offset at `stamp`, as Open-Meteo reports the answer's."""
+    delta = datetime.fromtimestamp(stamp, ZoneInfo(zone)).utcoffset()
+    assert delta is not None
+    return int(delta.total_seconds())
+
+
 def _answer(status=200, zone="America/Sao_Paulo"):
     resp = MagicMock()
     resp.status_code = status
     resp.json.return_value = {
         "timezone": zone,
+        "utc_offset_seconds": _offset(zone, _MIDNIGHT_22),
         "daily": {
             "time": [_MIDNIGHT_22, _MIDNIGHT_22 + _DAY, _MIDNIGHT_22 + 2 * _DAY],
             "weather_code": [1, 61, None],
@@ -94,6 +104,37 @@ class TestClient:
         ]
         url = get.call_args.args[0]
         assert url == "https://api.open-meteo.com/v1/forecast"
+
+    def test_days_across_a_clock_change_keep_their_dates(self, weather_on):
+        """Lisbon goes back an hour on 2026-10-25. Open-Meteo stamps every day
+        with the offset of the answer (+01:00, summer time), so the 26th's
+        midnight is 2026-10-25T23:00Z: read through the zone's rules (+00:00
+        by then) it would be 23:00 on the 25th."""
+        first = 1792796400  # 2026-10-24T00:00+01:00
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.raise_for_status.return_value = None
+        resp.json.return_value = {
+            "timezone": "Europe/Lisbon",
+            "utc_offset_seconds": 3600,
+            "daily": {
+                "time": [first, first + _DAY, first + 2 * _DAY],
+                "weather_code": [1, 2, 3],
+                "temperature_2m_max": [20, 21, 22],
+                "temperature_2m_min": [10, 11, 12],
+                "precipitation_probability_max": [0, 0, 0],
+            },
+            "hourly": {
+                "time": [],
+                "weather_code": [],
+                "temperature_2m": [],
+                "precipitation_probability": [],
+            },
+        }
+        with patch("backend.integrations.weather.client.httpx.get", return_value=resp):
+            answer = client.forecast(38.7108, -9.1416)
+        assert answer is not None
+        assert [d["date"] for d in answer["days"]] == ["2026-10-24", "2026-10-25", "2026-10-26"]
 
     def test_reads_the_hours(self, weather_on):
         with patch("backend.integrations.weather.client.httpx.get", return_value=_answer()):
