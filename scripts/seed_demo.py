@@ -10,6 +10,9 @@ at dates relative to today, so the demo always looks current:
   - "Rio de Janeiro"     — departing in ~10 days  (Brazilian-centric, Azul + LATAM)
   - "Lisbon & Oslo"      — departing in ~5 weeks  (International, TAP / Norwegian / LATAM),
                             with two stays and a filled-in trip planner
+  - "Florianópolis"      — under way (started yesterday), so the Today screen
+                            has a trip to show: a stay and pinned places on
+                            every day, for the day map and its street directions
 
 Usage:
     python scripts/seed_demo.py                        # defaults to http://localhost:8000
@@ -111,6 +114,9 @@ def build_trips(now: datetime) -> list[dict]:
     past_long = now - timedelta(weeks=8)  # European Tour start
     future_short = now + timedelta(days=10)  # Upcoming Rio
     future_long = now + timedelta(weeks=5)  # Upcoming Lisbon & Oslo
+    # Started yesterday and ends in four days, so whichever day a visitor
+    # arrives between two resets (and in whichever zone) the trip is on.
+    ongoing = now - timedelta(days=1)  # Florianópolis, under way
 
     return [
         # ------------------------------------------------------------------ #
@@ -505,6 +511,188 @@ def build_trips(now: datetime) -> list[dict]:
                     {"text": "Book the fjord cruise", "done": True},
                     {"text": "Get an Oslo Pass", "done": False},
                     {"text": "Pack rain jackets", "done": False},
+                ],
+            },
+        },
+        # ------------------------------------------------------------------ #
+        # 5. Florianópolis — under way, for the Today screen                 #
+        # ------------------------------------------------------------------ #
+        # Every day has pinned places, so Today shows the day map (and, where
+        # ROUTING_URL is set, street directions between them: the demo's
+        # Valhalla covers Brazil). Walks and drives are both in it.
+        {
+            "name": "Florianópolis",
+            "note": "Island week: Lagoa, beaches and oysters.",
+            "expenses": [
+                {"description": "Flights (LATAM + Azul)", "amount": 940.00, "currency": "BRL"},
+                {"description": "Hotel (4 nights)", "amount": 2100.00, "currency": "BRL"},
+                {"description": "Oyster dinner", "amount": 260.00, "currency": "BRL"},
+            ],
+            "flights": [
+                {
+                    "flight_number": "LA3296",
+                    "airline_name": "LATAM Airlines",
+                    "airline_code": "LA",
+                    "departure_airport": "GRU",
+                    "arrival_airport": "FLN",
+                    "departure_datetime": dt(ongoing, hours=8, minutes=10),
+                    "arrival_datetime": dt(ongoing, hours=9, minutes=25),
+                    "booking_reference": "LTFL22",
+                    "seat": "12A",
+                    "cabin_class": "Economy",
+                    "departure_terminal": "2",
+                },
+                {
+                    "flight_number": "AD4849",
+                    "airline_name": "Azul Brazilian Airlines",
+                    "airline_code": "AD",
+                    "departure_airport": "FLN",
+                    "arrival_airport": "VCP",
+                    "departure_datetime": dt(ongoing, days=4, hours=18, minutes=40),
+                    "arrival_datetime": dt(ongoing, days=4, hours=19, minutes=50),
+                    "booking_reference": "AZFL48",
+                    "seat": "7C",
+                    "cabin_class": "Economy",
+                },
+            ],
+            "stays": [
+                {
+                    "kind": "hotel",
+                    "place": {
+                        "name": "Hotel Boutique Quinta das Videiras",
+                        "address": "Rua Afonso Luiz Borba 113, Lagoa da Conceição, Florianópolis",
+                        "lat": -27.6040845,
+                        "lon": -48.4660952,
+                        "country_code": "BR",
+                    },
+                    "check_in": (0, "15:00"),
+                    "check_out": (4, "11:00"),
+                },
+            ],
+            "plan": {
+                "stops": [
+                    {
+                        "name": "Florianópolis",
+                        "lat": -27.5954,
+                        "lon": -48.548,
+                        "country_code": "BR",
+                        "start": 0,
+                        "end": 4,
+                    },
+                ],
+                "items": [
+                    {
+                        "title": "Sunset at Santo Antônio de Lisboa",
+                        "day": 0,
+                        "time": "18:00",
+                        "status": "todo",
+                        "place_name": "Santo Antônio de Lisboa",
+                        "lat": -27.5061508,
+                        "lon": -48.5188698,
+                    },
+                    {"title": "Oyster dinner", "day": 0, "time": "20:00", "status": "todo"},
+                    {
+                        "title": "Mercado Público",
+                        "day": 1,
+                        "time": "09:00",
+                        "status": "todo",
+                        "place_name": "Mercado Público",
+                        "lat": -27.5973289,
+                        "lon": -48.55306,
+                    },
+                    {
+                        "title": "Metropolitan Cathedral",
+                        "day": 1,
+                        "time": "10:30",
+                        "status": "todo",
+                        "place_name": "Catedral Metropolitana",
+                        "lat": -27.5964453,
+                        "lon": -48.5492633,
+                    },
+                    {
+                        "title": "Hercílio Luz Bridge",
+                        "day": 1,
+                        "time": "11:30",
+                        "status": "todo",
+                        "place_name": "Hercílio Luz Bridge",
+                        "lat": -27.5938202,
+                        "lon": -48.5654433,
+                    },
+                    {
+                        "title": "Walk around Lagoa da Conceição",
+                        "day": 1,
+                        "time": "14:00",
+                        "status": "todo",
+                        "place_name": "Lagoa da Conceição",
+                        "lat": -27.5697194,
+                        "lon": -48.4515809,
+                    },
+                    {
+                        "title": "Joaquina beach",
+                        "day": 1,
+                        "time": "16:30",
+                        "status": "todo",
+                        "place_name": "Praia da Joaquina",
+                        "lat": -27.6342805,
+                        "lon": -48.4543517,
+                    },
+                    {"title": "Buy sunscreen", "day": 1, "status": "idea"},
+                    {
+                        "title": "Boat to Costa da Lagoa",
+                        "day": 2,
+                        "time": "09:00",
+                        "status": "todo",
+                        "place_name": "Costa da Lagoa",
+                        "lat": -27.5431463,
+                        "lon": -48.4609777,
+                    },
+                    {
+                        "title": "Lunch at Costa da Lagoa",
+                        "day": 2,
+                        "time": "13:00",
+                        "status": "todo",
+                    },
+                    {
+                        "title": "Praia Mole",
+                        "day": 2,
+                        "time": "16:00",
+                        "status": "todo",
+                        "place_name": "Praia Mole",
+                        "lat": -27.6021418,
+                        "lon": -48.4329658,
+                    },
+                    {
+                        "title": "São José da Ponta Grossa fortress",
+                        "day": 3,
+                        "time": "10:00",
+                        "status": "todo",
+                        "place_name": "Fortaleza de São José da Ponta Grossa",
+                        "lat": -27.4315348,
+                        "lon": -48.5178891,
+                    },
+                    {
+                        "title": "Campeche beach",
+                        "day": 3,
+                        "time": "15:00",
+                        "status": "todo",
+                        "place_name": "Praia do Campeche",
+                        "lat": -27.6859294,
+                        "lon": -48.4804975,
+                    },
+                    {
+                        "title": "Oysters in Ribeirão da Ilha",
+                        "day": 4,
+                        "time": "12:30",
+                        "status": "todo",
+                        "place_name": "Ostradamus",
+                        "lat": -27.720099,
+                        "lon": -48.564204,
+                    },
+                    {"title": "Lagoinha do Leste trail", "status": "idea"},
+                ],
+                "tasks": [
+                    {"text": "Book the Costa da Lagoa boat", "done": True},
+                    {"text": "Reserve the oyster dinner", "done": False},
                 ],
             },
         },
