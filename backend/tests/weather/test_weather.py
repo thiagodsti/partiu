@@ -64,7 +64,7 @@ class _Waiters:
 
         self.future = _Future
 
-    def reached(self, n: int, timeout: float = 5.0) -> bool:
+    def reached(self, n: int, timeout: float = 30.0) -> bool:
         with self._changed:
             return self._changed.wait_for(lambda: self._count >= n, timeout)
 
@@ -109,12 +109,18 @@ class TestClient:
         gate = threading.Event()
 
         def slow(*args, **kwargs):
-            gate.wait(2)
+            gate.wait(30)
             return _answer()
 
         waiting = _Waiters()
         with (
             patch("backend.integrations.weather.client.Future", waiting.future),
+            # The zone lookup is not what these measure, and its first load can
+            # take seconds on a CI runner: the others would not be waiting yet.
+            patch(
+                "backend.integrations.weather.client.get_timezone_for_coords",
+                return_value="America/Sao_Paulo",
+            ),
             patch("backend.integrations.weather.client.httpx.get", side_effect=slow) as get,
         ):
             results = []
@@ -136,12 +142,18 @@ class TestClient:
         gate = threading.Event()
 
         def slow_failure(*args, **kwargs):
-            gate.wait(2)
+            gate.wait(30)
             raise Exception("timeout")
 
         waiting = _Waiters()
         with (
             patch("backend.integrations.weather.client.Future", waiting.future),
+            # The zone lookup is not what these measure, and its first load can
+            # take seconds on a CI runner: the others would not be waiting yet.
+            patch(
+                "backend.integrations.weather.client.get_timezone_for_coords",
+                return_value="America/Sao_Paulo",
+            ),
             patch("backend.integrations.weather.client.httpx.get", side_effect=slow_failure) as get,
         ):
             results = []
