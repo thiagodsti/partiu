@@ -26,6 +26,9 @@ export interface User {
   /** A router is configured (ROUTING_URL): the Today map asks for the way
    * between its places instead of drawing straight lines. */
   routing?: boolean;
+  /** A forecast service is configured (WEATHER_URL): the Today screen shows
+   * today's and tomorrow's weather where the traveller sleeps. */
+  weather?: boolean;
   /** Linked to the OpenID Connect provider (Settings offers connect/disconnect). */
   oidc_linked?: boolean;
 }

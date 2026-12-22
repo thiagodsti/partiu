@@ -1,0 +1,250 @@
+"""The Today screen's forecast: the Open-Meteo client and GET /api/weather.
+
+No test reaches Open-Meteo: httpx is patched, and WEATHER_URL is emptied for
+the whole suite in conftest.py and set here only through patch.object.
+"""
+
+import threading
+from concurrent.futures import Future
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from backend.config import settings
+from backend.integrations.weather import client
+
+FLORIPA = (-27.6040845, -48.4660952)
+
+
+def _answer(status=200):
+    resp = MagicMock()
+    resp.status_code = status
+    resp.json.return_value = {
+        "daily": {
+            "time": ["2026-12-22", "2026-12-23", "2026-12-24"],
+            "weather_code": [1, 61, None],
+            "temperature_2m_max": [30.6, 26.2, 27.0],
+            "temperature_2m_min": [21.4, 20.5, 19.0],
+            "precipitation_probability_max": [10, 85, None],
+        },
+        "hourly": {
+            "time": ["2026-12-22T09:00", "2026-12-22T10:00", "2026-12-22T11:00"],
+            "weather_code": [2, 61, None],
+            "temperature_2m": [24.4, 25.6, 26.0],
+            "precipitation_probability": [5, 70, 0],
+        },
+    }
+    resp.raise_for_status.return_value = None
+    return resp
+
+
+class _Waiters:
+    """Counts the callers waiting on the request under way, so a test can
+    release it once they are all there rather than after a guessed sleep."""
+
+    def __init__(self):
+        self._count = 0
+        self._changed = threading.Condition()
+        outer = self
+
+        class _Future(Future):
+            def result(self, timeout=None):
+                with outer._changed:
+                    outer._count += 1
+                    outer._changed.notify_all()
+                return super().result(timeout)
+
+        self.future = _Future
+
+    def reached(self, n: int, timeout: float = 5.0) -> bool:
+        with self._changed:
+            return self._changed.wait_for(lambda: self._count >= n, timeout)
+
+
+@pytest.fixture
+def weather_on():
+    client.clear_cache()
+    with patch.object(settings, "WEATHER_URL", "https://api.open-meteo.com/"):
+        yield
+    client.clear_cache()
+
+
+class TestClient:
+    def test_off_asks_nothing(self):
+        with patch("backend.integrations.weather.client.httpx.get") as get:
+            assert client.forecast(*FLORIPA) is None
+        get.assert_not_called()
+
+    def test_reads_the_daily_forecast(self, weather_on):
+        with patch("backend.integrations.weather.client.httpx.get", return_value=_answer()) as get:
+            answer = client.forecast(*FLORIPA)
+        assert answer is not None
+        days = answer["days"]
+        assert days == [
+            {"date": "2026-12-22", "code": 1, "max_c": 31, "min_c": 21, "rain_chance": 10},
+            {"date": "2026-12-23", "code": 61, "max_c": 26, "min_c": 20, "rain_chance": 85},
+        ]
+        url = get.call_args.args[0]
+        assert url == "https://api.open-meteo.com/v1/forecast"
+
+    def test_reads_the_hours(self, weather_on):
+        with patch("backend.integrations.weather.client.httpx.get", return_value=_answer()):
+            answer = client.forecast(*FLORIPA)
+        assert answer is not None
+        hours = answer["hours"]
+        assert hours == [
+            {"time": "2026-12-22T09:00", "code": 2, "temp_c": 24, "rain_chance": 5},
+            {"time": "2026-12-22T10:00", "code": 61, "temp_c": 26, "rain_chance": 70},
+        ]
+
+    def test_callers_arriving_together_ask_once(self, weather_on):
+        gate = threading.Event()
+
+        def slow(*args, **kwargs):
+            gate.wait(2)
+            return _answer()
+
+        waiting = _Waiters()
+        with (
+            patch("backend.integrations.weather.client.Future", waiting.future),
+            patch("backend.integrations.weather.client.httpx.get", side_effect=slow) as get,
+        ):
+            results = []
+            threads = [
+                threading.Thread(target=lambda: results.append(client.forecast(*FLORIPA)))
+                for _ in range(4)
+            ]
+            for t in threads:
+                t.start()
+            # Release the first request only once the other three wait on it.
+            assert waiting.reached(3)
+            gate.set()
+            for t in threads:
+                t.join()
+        assert get.call_count == 1
+        assert len(results) == 4 and all(r and r["days"] for r in results)
+
+    def test_callers_waiting_on_a_failure_share_it_and_a_later_call_retries(self, weather_on):
+        gate = threading.Event()
+
+        def slow_failure(*args, **kwargs):
+            gate.wait(2)
+            raise Exception("timeout")
+
+        waiting = _Waiters()
+        with (
+            patch("backend.integrations.weather.client.Future", waiting.future),
+            patch("backend.integrations.weather.client.httpx.get", side_effect=slow_failure) as get,
+        ):
+            results = []
+            threads = [
+                threading.Thread(target=lambda: results.append(client.forecast(*FLORIPA)))
+                for _ in range(4)
+            ]
+            for t in threads:
+                t.start()
+            # Release the first request only once the other three wait on it.
+            assert waiting.reached(3)
+            gate.set()
+            for t in threads:
+                t.join()
+        assert get.call_count == 1
+        assert results == [None] * 4
+        assert client._inflight == {}
+        with patch("backend.integrations.weather.client.httpx.get", return_value=_answer()) as get:
+            assert client.forecast(*FLORIPA)
+        assert get.call_count == 1
+
+    def test_sends_only_a_rounded_coordinate_and_asks_in_the_places_zone(self, weather_on):
+        with patch("backend.integrations.weather.client.httpx.get", return_value=_answer()) as get:
+            client.forecast(*FLORIPA)
+        params = get.call_args.kwargs["params"]
+        assert (params["latitude"], params["longitude"]) == (-27.6, -48.5)
+        assert params["timezone"] == "auto"
+
+    def test_a_nearby_point_is_answered_from_the_cache(self, weather_on):
+        with patch("backend.integrations.weather.client.httpx.get", return_value=_answer()) as get:
+            client.forecast(*FLORIPA)
+            client.forecast(FLORIPA[0] + 0.01, FLORIPA[1] - 0.01)
+        assert get.call_count == 1
+
+    def test_a_failure_is_not_cached(self, weather_on):
+        with patch("backend.integrations.weather.client.httpx.get", side_effect=Exception("down")):
+            assert client.forecast(*FLORIPA) is None
+        with patch("backend.integrations.weather.client.httpx.get", return_value=_answer()) as get:
+            assert client.forecast(*FLORIPA)
+        assert get.call_count == 1
+
+
+class TestApi:
+    def _url(self, lat=FLORIPA[0], lon=FLORIPA[1]):
+        return f"/api/weather?lat={lat}&lon={lon}"
+
+    def test_needs_a_session(self, client):
+        assert client.get(self._url()).status_code == 401
+
+    def test_off_says_unavailable(self, auth_client):
+        r = auth_client.get(self._url())
+        assert r.status_code == 200
+        assert r.json() == {"available": False, "days": [], "hours": []}
+
+    def test_on_returns_the_days(self, auth_client, weather_on):
+        with patch("backend.integrations.weather.client.httpx.get", return_value=_answer()):
+            body = auth_client.get(self._url()).json()
+        assert body["available"] is True
+        assert body["hours"][1] == {
+            "time": "2026-12-22T10:00",
+            "code": 61,
+            "temp_c": 26,
+            "rain_chance": 70,
+        }
+        assert body["days"][1] == {
+            "date": "2026-12-23",
+            "code": 61,
+            "max_c": 26,
+            "min_c": 20,
+            "rain_chance": 85,
+        }
+
+    def test_a_failed_service_is_available_with_no_days(self, auth_client, weather_on):
+        with patch("backend.integrations.weather.client.httpx.get", side_effect=Exception("down")):
+            assert auth_client.get(self._url()).json() == {
+                "available": True,
+                "days": [],
+                "hours": [],
+            }
+
+    def test_refuses_nonsense(self, auth_client):
+        assert auth_client.get(self._url(lat=91)).status_code == 422
+        assert auth_client.get("/api/weather").status_code == 422
+
+    def test_me_says_whether_the_forecast_is_on(self, auth_client, weather_on):
+        assert auth_client.get("/api/auth/me").json()["weather"] is True
+
+    def test_me_says_off_when_emptied(self, auth_client):
+        assert auth_client.get("/api/auth/me").json()["weather"] is False
+
+
+class TestDefault:
+    def test_the_default_is_open_meteos_public_api(self):
+        """Read in a fresh interpreter: the suite empties WEATHER_URL, and
+        reloading the config module here would leave other modules holding the
+        old settings object."""
+        import os
+        import subprocess
+        import sys
+
+        env = {k: v for k, v in os.environ.items() if k != "WEATHER_URL"}
+        out = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "from backend.config import settings; print(settings.WEATHER_URL)",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+            cwd=os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))),
+        )
+        assert out.stdout.strip() == client.PUBLIC_WEATHER_URL

@@ -1,9 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import TripsListPage from './TripsListPage.svelte';
 
-const { mockList, mockSyncStatus, mockSyncNow, mockRefreshImage, mockToastsShow, mockReviewCount, mockUploadEml } = vi.hoisted(
+const { mockStays, mockList, mockSyncStatus, mockSyncNow, mockRefreshImage, mockToastsShow, mockReviewCount, mockUploadEml } = vi.hoisted(
   () => ({
+    mockStays: vi.fn(),
     mockReviewCount: vi.fn(() => Promise.resolve({ count: 0 })),
     mockUploadEml: vi.fn(),
     mockList: vi.fn(),
@@ -18,6 +19,7 @@ vi.mock('../api/client', () => ({
   tripsApi: { list: mockList, refreshImage: mockRefreshImage },
   syncApi: { status: mockSyncStatus, now: mockSyncNow, uploadEml: mockUploadEml },
   emailReviewApi: { count: mockReviewCount },
+  staysApi: { list: mockStays },
 }));
 
 vi.mock('../lib/toastStore', () => ({
@@ -38,7 +40,11 @@ vi.mock('../lib/tripImageStore', () => ({
 vi.mock('../lib/i18n', () => ({
   t: {
     subscribe: (fn: (v: (key: string, opts?: unknown) => string) => void) => {
-      fn((k: string) => k);
+      fn((k: string, opts?: unknown) => {
+        // The banner's day is the one string whose values a test reads.
+        const values = (opts as { values?: { n: number; total: number } } | undefined)?.values;
+        return k === 'today.day_of' && values ? `day ${values.n} of ${values.total}` : k;
+      });
       return () => {};
     },
   },
@@ -74,6 +80,7 @@ describe('TripsListPage', () => {
     mockList.mockResolvedValue({ trips: [TRIP] });
     mockSyncStatus.mockResolvedValue(SYNC_IDLE);
     mockSyncNow.mockResolvedValue({});
+    mockStays.mockResolvedValue([]);
   });
 
   it('shows loading screen initially', () => {
@@ -218,6 +225,44 @@ describe('TripsListPage', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  describe('today banner', () => {
+    // 23:00 UTC on 28 Nov: still the 28th on a phone on UTC, already the 29th
+    // at a hotel in Beijing.
+    const NOW = new Date('2026-11-28T23:00:00Z');
+    const ONGOING = { ...TRIP, id: 'trip-on', name: 'China', start_date: '2026-11-27', end_date: '2026-12-01' };
+    const BEIJING_STAY = {
+      id: 's1',
+      check_in_date: '2026-11-27',
+      check_out_date: '2026-12-01',
+      place: { name: 'Hotel', timezone: 'Asia/Shanghai' },
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(NOW);
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("numbers the day where the traveller sleeps, as the Today screen does", async () => {
+      mockList.mockResolvedValue({ trips: [ONGOING, TRIP] });
+      mockStays.mockResolvedValue([BEIJING_STAY]);
+      const { findByTestId } = render(TripsListPage);
+      await waitFor(async () => expect((await findByTestId('today-banner-day')).textContent).toContain('day 3 of 5'));
+      // Only the trip under way is asked for its stays.
+      expect(mockStays).toHaveBeenCalledTimes(1);
+      expect(mockStays).toHaveBeenCalledWith('trip-on');
+    });
+
+    it("falls back to the device's date when the stays cannot be read", async () => {
+      mockList.mockResolvedValue({ trips: [ONGOING] });
+      mockStays.mockRejectedValue(new Error('offline'));
+      const { findByTestId } = render(TripsListPage);
+      expect((await findByTestId('today-banner-day')).textContent).toContain(
+        `day ${new Date().getDate() === 28 ? 2 : 3} of 5`,
+      );
     });
   });
 });

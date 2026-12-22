@@ -74,6 +74,7 @@ def _me_dto(summary: UserSummary) -> MeResponseDTO:
         settings.DEMO_MODE,
         oidc_linked=settings.oidc_enabled and oidc_service.is_linked(summary.id),
         routing=bool((settings.ROUTING_URL or "").strip()),
+        weather=bool((settings.WEATHER_URL or "").strip()),
     )
 
 

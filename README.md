@@ -56,7 +56,7 @@ Want to try it before self-hosting? A public demo is available at:
 - Deleted trips and flights go to a trash in Settings and can be restored
 
 ### Trip planner
-- A "Today" screen while a trip is on: what comes next with a countdown, the day in time order with its places on a map (numbered in that order, hotel to hotel; along the streets, with walking or driving times, when a self-hosted Valhalla is configured), where you sleep tonight, with directions (Amap in China) and its address in the local language shown big for a taxi driver, and tomorrow at a glance
+- A "Today" screen while a trip is on: what comes next with a countdown, the day in time order with its places on a map (numbered in that order, hotel to hotel; along the streets, with walking or driving times, when a self-hosted Valhalla is configured), where you sleep tonight, with directions (Amap in China) and its address in the local language shown big for a taxi driver, today's and tomorrow's weather there (and at the hour of each timed plan), and tomorrow at a glance; the trips list's banner says which day of the trip it is
 - A profile with your name and photo, shown to the people you travel with
 - Plan together: everyone with the trip open sees the others' photos (or initials) over the page, and one person's changes reach the other's planner without a reload
 - Plan a trip with AI from scratch: say where, when and what you like, edit the proposed route and daily ideas, then create it as an ordinary trip in the planner
@@ -155,6 +155,7 @@ Open `https://your-domain` and complete the first-run setup to create your admin
 | `AVIATIONSTACK_API_KEY` | | Free API key for aircraft type lookup |
 | `CARTO_API_KEY` | | Key for the trip map's CARTO Voyager basemap tiles (see below). Unset, the map uses plain OpenStreetMap tiles |
 | `PHOTON_URL` | | Geocoder for the station, hotel and address pickers (default: `https://photon.komoot.io`). Point at a self-hosted [Photon](https://github.com/komoot/photon) instance, or set it empty to disable the lookup and type places as plain text — note that a place with no coordinates gets no map pin, no timezone conversion, and does not count toward visited countries |
+| `WEATHER_URL` | `https://api.open-meteo.com` | Today's and tomorrow's forecast on the Today screen, from [Open-Meteo](https://open-meteo.com) (free, no key; only a coordinate rounded to ~10 km is sent). Set it empty to turn the forecast off |
 | `ROUTING_URL` | | Optional, off by default. A self-hosted [Valhalla](https://github.com/valhalla/valhalla) router: the Today screen's day map then follows the streets between the day's places, with walking or driving times, instead of straight lines |
 | `KITINERARY_EXTRACTOR` | | Path to KDE Itinerary's `kitinerary-extractor`, which reads booking emails from airlines Partiu has no rule for. The Docker image ships it (x86_64) and this points at it by default; set it empty only to switch it off |
 | `AI_SUGGESTIONS_PROVIDER` | | AI place suggestions in the planner: `anthropic`, `openai`, `ollama` or `openai-compatible`, with `AI_SUGGESTIONS_API_KEY`, `AI_SUGGESTIONS_MODEL` and `AI_SUGGESTIONS_BASE_URL` as the provider needs (see `.env.example`). Unset, the "Suggest ideas" buttons do not appear |
@@ -383,6 +384,7 @@ Run any of them with `uv run python -m backend.tools.<name> --help`.
 | Aircraft data | AviationStack (primary) + OpenSky Network (fallback) |
 | Photo albums | Immich (optional, self-hosted) |
 | Station lookup | Photon / OpenStreetMap (optional, self-hostable) |
+| Weather on the Today screen | Open-Meteo (public API by default, optional) |
 | Directions on the Today map | Valhalla / OpenStreetMap (optional, self-hosted) |
 | Extra email extractors | [KItinerary](https://invent.kde.org/pim/kitinerary) (KDE), static build bundled in the image |
 | Maps | Leaflet with CARTO / OpenStreetMap tiles; the planner map uses MapLibre with OpenFreeMap vector tiles |

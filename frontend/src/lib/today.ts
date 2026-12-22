@@ -115,6 +115,20 @@ export function todayAt(stays: TripStay[], now: Date): string {
   return dateKeyIn(now);
 }
 
+/** Which day of the trip `today` is ("Day 2 of 5"), or null outside it or
+ * without both dates. Shared by the Today screen and the trips list's banner,
+ * so the two never number the same day differently. */
+export function tripDayOf(
+  trip: { start_date?: string | null; end_date?: string | null },
+  today: string,
+): { n: number; total: number } | null {
+  const start = trip.start_date?.slice(0, 10);
+  const end = trip.end_date?.slice(0, 10);
+  if (!start || !end || today < start || today > end) return null;
+  const days = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
+  return { n: days(start, today) + 1, total: days(start, end) + 1 };
+}
+
 /** A real YYYY-MM-DD calendar date (no 2026-02-30). */
 export function isCalendarDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;

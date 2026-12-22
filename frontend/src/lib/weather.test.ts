@@ -1,0 +1,100 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const { mockForecast } = vi.hoisted(() => ({ mockForecast: vi.fn() }));
+vi.mock('../api/client', () => ({ weatherApi: { forecast: mockForecast } }));
+
+import { describeWeather, forecastFor, forgetForecasts, hourAt, spotKey, weatherSpot } from './weather';
+import type { PlanStop, TripStay } from '../api/types';
+
+const stay = (inDate: string, outDate: string, lat: number | null, lon: number | null) =>
+  ({
+    id: `${inDate}`,
+    check_in_date: inDate,
+    check_out_date: outDate,
+    place: { name: 'Hotel', lat, lon },
+  }) as unknown as TripStay;
+const stop = (start: string, end: string, lat: number | null, lon: number | null) =>
+  ({ id: start, name: 'City', start_date: start, end_date: end, lat, lon }) as unknown as PlanStop;
+
+describe('weatherSpot', () => {
+  it("is the night's stay first", () => {
+    const stays = [stay('2026-12-21', '2026-12-23', -27.6, -48.47), stay('2026-12-23', '2026-12-25', -27.7, -48.5)];
+    expect(weatherSpot(stays, [], '2026-12-23')).toEqual({ lat: -27.7, lon: -48.5 });
+  });
+
+  it('is the stay checked out of on the last morning, then the city', () => {
+    const stays = [stay('2026-12-21', '2026-12-23', -27.6, -48.47)];
+    expect(weatherSpot(stays, [], '2026-12-23')).toEqual({ lat: -27.6, lon: -48.47 });
+    expect(weatherSpot([], [stop('2026-12-21', '2026-12-24', 1, 2)], '2026-12-24')).toEqual({ lat: 1, lon: 2 });
+  });
+
+  it('skips places without a pin, and gives none rather than a wrong place', () => {
+    const stays = [stay('2026-12-21', '2026-12-23', null, null)];
+    expect(weatherSpot(stays, [stop('2026-12-21', '2026-12-23', 3, 4)], '2026-12-22')).toEqual({ lat: 3, lon: 4 });
+    expect(weatherSpot(stays, [], '2026-12-22')).toBeNull();
+  });
+});
+
+describe('describeWeather', () => {
+  it('reads the WMO codes', () => {
+    expect(describeWeather(0)).toEqual({ icon: '☀️', key: 'clear' });
+    expect(describeWeather(63).key).toBe('rain');
+    expect(describeWeather(66).key).toBe('freezing_rain');
+    expect(describeWeather(81).key).toBe('showers');
+    expect(describeWeather(99).key).toBe('thunderstorm');
+    expect(describeWeather(42).key).toBe('unknown');
+  });
+});
+
+describe('forecastFor', () => {
+  beforeEach(() => {
+    forgetForecasts();
+    mockForecast.mockReset();
+  });
+  const DAYS = [{ date: '2026-12-22', code: 1, max_c: 31, min_c: 21, rain_chance: 10 }];
+  const HOURS = [{ time: '2026-12-22T10:00', code: 2, temp_c: 27, rain_chance: 0 }];
+  const FULL = { days: DAYS, hours: HOURS };
+
+  it('asks once per ~11 km cell', async () => {
+    mockForecast.mockResolvedValue({ available: true, ...FULL });
+    expect(await forecastFor({ lat: -27.604, lon: -48.466 })).toEqual(FULL);
+    expect(await forecastFor({ lat: -27.61, lon: -48.47 })).toEqual(FULL);
+    expect(mockForecast).toHaveBeenCalledTimes(1);
+    expect(spotKey({ lat: -27.604, lon: -48.466 })).toBe('-27.6,-48.5');
+  });
+
+  it('asks again after half an hour', async () => {
+    mockForecast.mockResolvedValue({ available: true, ...FULL });
+    await forecastFor({ lat: 1, lon: 1 }, 0);
+    await forecastFor({ lat: 1, lon: 1 }, 31 * 60_000);
+    expect(mockForecast).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not keep a failure or an empty answer', async () => {
+    mockForecast.mockRejectedValueOnce(new Error('offline'));
+    expect(await forecastFor({ lat: 1, lon: 1 })).toEqual({ days: [], hours: [] });
+    mockForecast.mockResolvedValueOnce({ available: true, days: [], hours: [] });
+    expect((await forecastFor({ lat: 1, lon: 1 })).days).toEqual([]);
+    mockForecast.mockResolvedValueOnce({ available: true, ...FULL });
+    expect(await forecastFor({ lat: 1, lon: 1 })).toEqual(FULL);
+    expect(mockForecast).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('hourAt', () => {
+  const hours = [
+    { time: '2026-12-22T10:00', code: 2, temp_c: 27, rain_chance: 0 },
+    { time: '2026-12-23T10:00', code: 61, temp_c: 24, rain_chance: 80 },
+  ];
+
+  it('reads the hour an item falls in, on its own day', () => {
+    expect(hourAt(hours, '2026-12-22', '10:30')?.temp_c).toBe(27);
+    expect(hourAt(hours, '2026-12-23', '10:00')?.temp_c).toBe(24);
+  });
+
+  it('gives nothing without a time or a forecast for that hour', () => {
+    expect(hourAt(hours, '2026-12-22', null)).toBeUndefined();
+    expect(hourAt(hours, '2026-12-22', '11:00')).toBeUndefined();
+    expect(hourAt(hours, '2026-12-22', 'soon')).toBeUndefined();
+  });
+});

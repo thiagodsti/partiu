@@ -43,6 +43,7 @@ def user_summary_to_me_dto(
     demo: bool = False,
     oidc_linked: bool = False,
     routing: bool = False,
+    weather: bool = False,
 ) -> MeResponseDTO:
     return MeResponseDTO(
         id=user.id,
@@ -60,4 +61,5 @@ def user_summary_to_me_dto(
         demo=demo,
         oidc_linked=oidc_linked,
         routing=routing,
+        weather=weather,
     )

@@ -22,6 +22,7 @@ os.environ.setdefault("BCRYPT_ROUNDS", "4")
 for _var in (
     "PHOTON_URL",
     "ROUTING_URL",
+    "WEATHER_URL",
     "AI_SUGGESTIONS_PROVIDER",
     "AI_SUGGESTIONS_API_KEY",
     "AI_SUGGESTIONS_BASE_URL",
@@ -131,6 +132,7 @@ def api_app(test_db):
     from backend.trips import routes as trips_routes
     from backend.trips import sharing_routes
     from backend.users import routes as users_routes
+    from backend.weather import routes as weather_routes
 
     app = FastAPI()
     app.include_router(auth_routes.router)
@@ -154,6 +156,7 @@ def api_app(test_db):
     app.include_router(planner_routes.router)
     app.include_router(suggestions_routes.router)
     app.include_router(directions_routes.router)
+    app.include_router(weather_routes.router)
     app.include_router(segments_routes.router)
     app.include_router(stays_routes.router)
     app.include_router(car_rentals_routes.router)

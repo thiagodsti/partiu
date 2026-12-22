@@ -54,6 +54,7 @@ from .trip_documents import routes as trip_documents_routes
 from .trips import routes as trips_routes
 from .trips import sharing_routes
 from .users import routes as users_routes
+from .weather import routes as weather_routes
 
 logging.basicConfig(
     level=logging.INFO,
@@ -192,6 +193,7 @@ app.include_router(planner_routes.router)
 app.include_router(presence_routes.router)
 app.include_router(suggestions_routes.router)
 app.include_router(directions_routes.router)
+app.include_router(weather_routes.router)
 app.include_router(segments_routes.router)
 app.include_router(stays_routes.router)
 app.include_router(car_rentals_routes.router)

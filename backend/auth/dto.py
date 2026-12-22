@@ -76,6 +76,9 @@ class MeResponseDTO(UserResponseDTO):
     # A router is configured (ROUTING_URL): the Today map asks for the way
     # between its places instead of drawing straight lines.
     routing: bool = False
+    # A forecast service is configured (WEATHER_URL): the Today screen shows
+    # today's and tomorrow's weather where the traveller sleeps.
+    weather: bool = False
 
 
 class PublicConfigDTO(BaseModel):

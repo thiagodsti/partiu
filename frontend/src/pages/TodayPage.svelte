@@ -25,6 +25,7 @@
     nextEvent,
     stayForNight,
     todayAt,
+    tripDayOf,
     untilParts,
     type TodayEvent,
   } from '../lib/today';
@@ -35,6 +36,10 @@
   import LoadingScreen from '../components/LoadingScreen.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import DayMap from '../components/DayMap.svelte';
+  import DayWeather from '../components/DayWeather.svelte';
+  import { currentUser } from '../lib/authStore';
+  import { describeWeather, forecastFor, hourAt, spotKey, weatherSpot } from '../lib/weather';
+  import type { WeatherDay, WeatherHour } from '../api/client';
 
   interface Props {
     params: { id: string };
@@ -144,16 +149,47 @@
   });
   const tomorrow = $derived(addDays(today, 1));
 
-  const inTrip = $derived(
-    !!trip?.start_date && !!trip?.end_date && trip.start_date <= today && today <= trip.end_date,
-  );
-  const dayNumber = $derived.by(() => {
-    if (!trip?.start_date) return 0;
-    return Math.round((Date.parse(today) - Date.parse(trip.start_date)) / 86_400_000) + 1;
-  });
-  const dayCount = $derived.by(() => {
-    if (!trip?.start_date || !trip?.end_date) return 0;
-    return Math.round((Date.parse(trip.end_date) - Date.parse(trip.start_date)) / 86_400_000) + 1;
+  const tripDay = $derived(trip ? tripDayOf(trip, today) : null);
+
+  /** Today's and tomorrow's weather where they are spent (lib/weather),
+   * only when the server has a forecast service. A day without a pinned stay
+   * or city shows none. */
+  let weather = $state<Record<string, WeatherDay>>({});
+  // Each day's hours from its own spot, so an item's hour is read where the
+  // day is spent.
+  let weatherHours = $state<Record<string, WeatherHour[]>>({});
+  // Which days and places `weather` was read for (not reactive on purpose).
+  let weatherFor = '';
+  $effect(() => {
+    if (!$currentUser?.weather || loading) return;
+    const wanted = [today, tomorrow];
+    const spots = wanted.map((d) => weatherSpot(stays, stops, d));
+    // Another place (another trip, a moved stay): what is shown belongs to the
+    // old one, so it goes before the new answer arrives.
+    const where = wanted.map((d, i) => `${d}@${spots[i] ? spotKey(spots[i]) : '-'}`).join('|');
+    if (where !== weatherFor) {
+      weatherFor = where;
+      weather = {};
+      weatherHours = {};
+    }
+    let live = true;
+    Promise.all(
+      spots.map((spot) => (spot ? forecastFor(spot) : Promise.resolve({ days: [], hours: [] }))),
+    ).then((answers) => {
+      if (!live) return;
+      const found: Record<string, WeatherDay> = {};
+      const hours: Record<string, WeatherHour[]> = {};
+      wanted.forEach((d, i) => {
+        const day = answers[i].days.find((w) => w.date === d);
+        if (day) found[d] = day;
+        hours[d] = answers[i].hours.filter((h) => h.time.startsWith(d));
+      });
+      weather = found;
+      weatherHours = hours;
+    });
+    return () => {
+      live = false;
+    };
   });
 
   /** The city of the day: the planner's stop slept in, else the stay's. */
@@ -242,6 +278,22 @@
   {#snippet actions()}<PresenceBadges {viewers} />{/snippet}
 </TopNav>
 
+{#snippet hourWeather(date: string, time: string | null)}
+  {@const hour = hourAt(weatherHours[date] ?? [], date, time)}
+  {#if hour}
+    {@const look = describeWeather(hour.code)}
+    <span
+      class="today-hour-weather"
+      data-testid="hour-weather"
+      title={$t(`weather.${look.key}`)}
+      aria-label={$t('weather.at_hour', { values: { what: $t(`weather.${look.key}`), temp: hour.temp_c } })}
+      ><span aria-hidden="true">{look.icon}</span> {hour.temp_c}°{#if hour.rain_chance != null && hour.rain_chance >= 30}<span
+          class="today-hour-rain"> 💧{hour.rain_chance}%</span
+        >{/if}</span
+    >
+  {/if}
+{/snippet}
+
 <div class="main-content today-page">
   {#if loading}
     <LoadingScreen message={$t('today.loading')} />
@@ -252,9 +304,10 @@
       <p class="today-trip">{trip.name}</p>
       <h1>{longDate(today)}</h1>
       <p class="today-sub">
-        {#if inTrip}{$t('today.day_of', { values: { n: dayNumber, total: dayCount } })}{/if}
+        {#if tripDay}{$t('today.day_of', { values: { n: tripDay.n, total: tripDay.total } })}{/if}
         {#if city}<span> · 📍 {city}</span>{/if}
       </p>
+      {#if weather[today]}<DayWeather day={weather[today]} testid="today-weather" />{/if}
     </header>
 
     {#if partial}
@@ -264,7 +317,7 @@
       </p>
     {/if}
 
-    {#if !inTrip}
+    {#if !tripDay}
       <p class="today-outside">{$t('today.outside')}</p>
     {/if}
 
@@ -289,6 +342,7 @@
                 {#if e.href}<a href={e.href}>{e.title}</a>{:else}{e.title}{/if}
                 {#if e.detail}<span class="today-detail">{e.detail}</span>{/if}
               </span>
+              {@render hourWeather(today, e.time)}
             </li>
           {/each}
         </ol>
@@ -370,7 +424,7 @@
             <span class="driver-close" aria-hidden="true">✕</span>
           </div>
         {/if}
-      {:else if inTrip && today !== trip.end_date}
+      {:else if tripDay && today !== trip.end_date}
         <p class="today-empty">{$t('today.no_stay')}</p>
       {:else}
         <p class="today-empty">{$t('today.last_night')}</p>
@@ -380,6 +434,7 @@
     {#if trip.end_date && tomorrow <= trip.end_date}
       <section class="today-section" aria-labelledby="today-tomorrow">
         <h2 id="today-tomorrow">{$t('today.tomorrow_title', { values: { date: longDate(tomorrow) } })}</h2>
+        {#if weather[tomorrow]}<DayWeather day={weather[tomorrow]} testid="tomorrow-weather" />{/if}
         {#if tomorrowEvents.length}
           <ol class="today-list compact">
             {#each tomorrowEvents as e (e.key)}
@@ -390,6 +445,7 @@
                   {e.title}
                   {#if e.detail}<span class="today-detail">{e.detail}</span>{/if}
                 </span>
+                {@render hourWeather(tomorrow, e.time)}
               </li>
             {/each}
           </ol>
@@ -421,6 +477,22 @@
     border: 1px solid var(--warning);
     border-radius: var(--radius-md, 8px);
     color: var(--text-secondary);
+  }
+  /* Beside a timed item: the weather at that hour, quiet, never a colour. */
+  .today-hour-weather {
+    margin-left: auto;
+    padding-left: var(--space-sm);
+    white-space: nowrap;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+  }
+  .today-hour-rain {
+    font-size: 0.8rem;
+  }
+  .today-head {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
   .today-head h1 {
     margin: 0;

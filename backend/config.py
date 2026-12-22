@@ -39,6 +39,10 @@ class Settings:
     # there is deliberately no public default, since the public routers limit
     # use the way komoot's Photon does.
     ROUTING_URL: str = os.getenv("ROUTING_URL", "")
+    # Open-Meteo (integrations/weather): today's and tomorrow's forecast on the
+    # Today screen. On by default against the public API, which is free and
+    # keyless; set it empty to switch the forecast off.
+    WEATHER_URL: str = os.getenv("WEATHER_URL", "https://api.open-meteo.com")
 
     # KDE Itinerary's extractor, an extraction tier between the schema.org
     # reader and the LLM (parsers/kitinerary.py). The Docker image installs

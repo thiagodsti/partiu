@@ -59,6 +59,8 @@ test('an ongoing trip opens on its day, with tonight\'s stay and tomorrow', asyn
     await page.goto('/#/');
     const banner = page.getByTestId('today-banner').filter({ hasText: 'E2E today' });
     await expect(banner).toBeVisible({ timeout: 15000 });
+    // Yesterday to the day after tomorrow, in the stay's zone: today is day 2.
+    await expect(banner.getByTestId('today-banner-day')).toHaveText(/(Day 2 of 4|Dia 2 de 4)/);
     await banner.click();
     await expect(page).toHaveURL(new RegExp(`#/trips/${tripId}/today`));
 
@@ -84,6 +86,8 @@ test('an ongoing trip opens on its day, with tonight\'s stay and tomorrow', asyn
     // Tomorrow has its own map, and with no router the lines are straight.
     await expect(page.getByTestId('tomorrow-map').locator('.plan-pin.item')).toHaveText('1');
     await expect(page.getByTestId('day-map-legs')).toHaveCount(0);
+    // And with no forecast service (WEATHER_URL is emptied), no weather.
+    await expect(page.getByTestId('today-weather')).toHaveCount(0);
   } finally {
     await page.request.delete(`/api/trips/${tripId}`);
   }
@@ -188,6 +192,59 @@ test('with a router, the day\'s map follows the streets and gives each leg a tim
     await expect(legs.nth(0)).toContainText('8.2 km');
     await expect(legs.nth(1)).toContainText(/no way|sem caminho/);
     expect(asked.length).toBeGreaterThan(0);
+  } finally {
+    await page.request.delete(`/api/trips/${tripId}`);
+  }
+});
+
+test('with a forecast service, today and tomorrow show their weather', async ({ page }) => {
+  await signInPage(page, USER, PASS);
+  const tripId = await tripAroundToday(page);
+  // The E2E server has no forecast service (WEATHER_URL is emptied by the
+  // runner): the page is told it has one and the forecast is answered here.
+  await page.route('**/api/auth/me', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), weather: true } });
+  });
+  const asked: string[] = [];
+  await page.route('**/api/weather?**', async (route) => {
+    asked.push(route.request().url());
+    await route.fulfill({
+      json: {
+        available: true,
+        days: [
+          { date: lisbonDate(0), code: 1, max_c: 18, min_c: 11, rain_chance: 0 },
+          { date: lisbonDate(1), code: 61, max_c: 15, min_c: 10, rain_chance: 80 },
+        ],
+        hours: [
+          { time: `${lisbonDate(0)}T09:00`, code: 2, temp_c: 14, rain_chance: 0 },
+          { time: `${lisbonDate(1)}T10:00`, code: 61, temp_c: 13, rain_chance: 70 },
+        ],
+      },
+    });
+  });
+  try {
+    await page.goto(`/#/trips/${tripId}/today?date=${lisbonDate(0)}`);
+    const today = page.getByTestId('today-weather');
+    await expect(today).toContainText('18° / 11°');
+    await expect(today).toContainText('🌤️');
+    await expect(today).not.toContainText('💧');
+    const tomorrow = page.getByTestId('tomorrow-weather');
+    await expect(tomorrow).toContainText('15° / 10°');
+    await expect(tomorrow).toContainText('💧 80%');
+    // Each timed item carries its hour's weather: Belém at 09:30 reads the
+    // 09:00 forecast, Sintra tomorrow at 10:00 its own; Fado at 21:30 has no
+    // hour in the answer, so nothing.
+    const events = page.getByTestId('today-events').locator('li');
+    await expect(events.nth(0).getByTestId('hour-weather')).toHaveText(/⛅\s*14°/);
+    await expect(events.nth(1).getByTestId('hour-weather')).toHaveCount(0);
+    await expect(page.locator('.today-list.compact li').filter({ hasText: 'Sintra' }).getByTestId('hour-weather')).toHaveText(
+      /🌧️\s*13°\s*💧70%/,
+    );
+    // The night's stay is the same both days: one request, for the hotel.
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain('lat=38.7108');
+    expect(asked[0]).toContain('lon=-9.1416');
   } finally {
     await page.request.delete(`/api/trips/${tripId}`);
   }
