@@ -18,6 +18,7 @@
   import { t, locale } from '../lib/i18n';
   import {
     addressLang,
+    dayWalk,
     isCalendarDate,
     mapLinks,
     eventsOn,
@@ -33,6 +34,7 @@
   import type { TripViewer } from '../api/client';
   import LoadingScreen from '../components/LoadingScreen.svelte';
   import EmptyState from '../components/EmptyState.svelte';
+  import DayMap from '../components/DayMap.svelte';
 
   interface Props {
     params: { id: string };
@@ -178,6 +180,13 @@
   const next = $derived(nextEvent([...todayEvents, ...tomorrowEvents], now));
   const tonight = $derived(stayForNight(stays, today));
 
+  /** The day's places as a walk, hotel to hotel (lib/today.dayWalk). */
+  const walk = $derived(dayWalk(today, todayEvents, items, stays));
+  /** Pin number per list row, so the list and the map point at each other. */
+  const pinOf = $derived(new Map(walk.filter((w) => w.number).map((w) => [w.key, w.number!])));
+  const tomorrowWalk = $derived(dayWalk(tomorrow, tomorrowEvents, items, stays));
+  const tomorrowPinOf = $derived(new Map(tomorrowWalk.filter((w) => w.number).map((w) => [w.key, w.number!])));
+
   function isPast(e: TodayEvent): boolean {
     return !!e.at && e.at.getTime() < now.getTime();
   }
@@ -275,6 +284,7 @@
           {#each todayEvents as e (e.key)}
             <li class:past={isPast(e)} class:next={next?.key === e.key}>
               <span class="today-time">{e.time ?? '—'}</span>
+              {#if pinOf.get(e.key)}<span class="today-pin" aria-label={$t('today.map_pin', { values: { n: pinOf.get(e.key) } })}>{pinOf.get(e.key)}</span>{/if}
               <span class="today-what">
                 {#if e.href}<a href={e.href}>{e.title}</a>{:else}{e.title}{/if}
                 {#if e.detail}<span class="today-detail">{e.detail}</span>{/if}
@@ -290,6 +300,13 @@
       {/if}
       <a class="today-edit" href="#/trips/{params.id}/plan">{$t('today.edit_in_planner')} →</a>
     </section>
+
+    {#if walk.length}
+      <section class="today-section" aria-labelledby="today-map" data-testid="today-map">
+        <h2 id="today-map">{$t('today.map_title')}</h2>
+        <DayMap {walk} {now} />
+      </section>
+    {/if}
 
     <section class="today-section" aria-labelledby="today-stay">
       <h2 id="today-stay">{$t('today.tonight')}</h2>
@@ -368,12 +385,19 @@
             {#each tomorrowEvents as e (e.key)}
               <li>
                 <span class="today-time">{e.time ?? '—'}</span>
-                <span class="today-what">{e.title}</span>
+                {#if tomorrowPinOf.get(e.key)}<span class="today-pin" aria-label={$t('today.map_pin', { values: { n: tomorrowPinOf.get(e.key) } })}>{tomorrowPinOf.get(e.key)}</span>{/if}
+                <span class="today-what">
+                  {e.title}
+                  {#if e.detail}<span class="today-detail">{e.detail}</span>{/if}
+                </span>
               </li>
             {/each}
           </ol>
         {:else}
           <p class="today-empty">{$t('today.nothing')}</p>
+        {/if}
+        {#if tomorrowWalk.length}
+          <DayMap walk={tomorrowWalk} {now} testid="tomorrow-map" />
         {/if}
       </section>
     {/if}
@@ -498,6 +522,24 @@
     width: 3.2rem;
     font-family: var(--font-mono);
     color: var(--text-secondary);
+  }
+  /* The same number as the pin on the day's map. */
+  .today-pin {
+    flex: none;
+    align-self: flex-start;
+    width: 20px;
+    height: 20px;
+    margin-top: 1px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: var(--text);
+    color: var(--bg);
+    font-size: 0.7rem;
+    font-weight: 700;
+  }
+  .today-list li.past .today-pin {
+    background: var(--text-muted);
   }
   .today-what {
     display: flex;

@@ -786,3 +786,52 @@ class TestSelfHosted:
 
         monkeypatch.setattr(settings, "PHOTON_URL", url)
         assert photon.is_self_hosted() is expected
+
+
+class TestDaySearchStaysNearby:
+    """``within_km``: a search for one day of a trip keeps to that day's
+    surroundings. Photon's lat/lon only rank, and with no Portuguese names it
+    answered "muralha da china" on a Beijing day with a bar in Porto Alegre."""
+
+    BEIJING = (39.9057, 116.3913)
+
+    def _search(self, features, query, **kwargs):
+        from backend.integrations.photon import client
+
+        with patch("backend.integrations.photon.client.httpx.get", return_value=_mock_response(features)):
+            return client.search_places(query, "poi", 8, near=self.BEIJING, **kwargs)
+
+    def test_drops_what_is_far_from_the_day(self, photon_enabled):
+        features = [
+            _feature("Muralha da China", -51.2, -30.03, city="Porto Alegre", countrycode="BR", osm_key="amenity"),
+            _feature("Mutianyu Great Wall", 116.5704, 40.4319, city="Beijing", countrycode="CN", osm_key="tourism"),
+        ]
+        assert [r["name"] for r in self._search(features, "muralha", within_km=150)] == ["Mutianyu Great Wall"]
+
+    def test_another_city_typed_still_finds_it(self, photon_enabled):
+        features = [_feature("Wuhou Temple", 104.05, 30.65, city="Chengdu", countrycode="CN", osm_key="tourism")]
+        assert [r["name"] for r in self._search(features, "temple chengdu", within_km=150)] == ["Wuhou Temple"]
+        # The country is not a way through: "china" alone would let anything back in.
+        assert self._search(features, "temple china", within_km=150) == []
+
+    def test_without_a_radius_far_results_still_rank_last(self, photon_enabled):
+        features = [_feature("Muralha da China", -51.2, -30.03, city="Porto Alegre", countrycode="BR", osm_key="amenity")]
+        assert [r["name"] for r in self._search(features, "muralha da china")] == ["Muralha da China"]
+
+    def test_the_route_passes_the_radius(self, auth_client):
+        with patch("backend.stays.routes.photon.search_places", return_value=[]) as search:
+            r = auth_client.get("/api/places/search?q=wall&kind=poi&lat=39.9&lon=116.4&within_km=150")
+        assert r.status_code == 200
+        assert search.call_args.kwargs == {"near": (39.9, 116.4), "within_km": 150.0}
+
+    def test_a_filtered_search_is_cached_per_centre(self, photon_enabled):
+        from backend.integrations.photon import client
+
+        features = [_feature("Old Gate", 116.40, 39.90, city="Beijing", countrycode="CN", osm_key="historic")]
+        with patch("backend.integrations.photon.client.httpx.get", return_value=_mock_response(features)) as get:
+            near = client.search_places("gate", "poi", 8, near=(39.90, 116.40), within_km=1)
+            # 0.04° further: the same rounded ranking hint, but the gate is ~4 km away.
+            far = client.search_places("gate", "poi", 8, near=(39.94, 116.40), within_km=1)
+        assert [r["name"] for r in near] == ["Old Gate"]
+        assert far == []
+        assert get.call_count >= 2

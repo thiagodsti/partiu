@@ -23,6 +23,9 @@ export interface User {
   /** True on a demo instance: the announcement banner is then permanent and
    * undismissable, because sharing one account is a standing fact here. */
   demo?: boolean;
+  /** A router is configured (ROUTING_URL): the Today map asks for the way
+   * between its places instead of drawing straight lines. */
+  routing?: boolean;
   /** Linked to the OpenID Connect provider (Settings offers connect/disconnect). */
   oidc_linked?: boolean;
 }
@@ -824,4 +827,19 @@ export interface TripDraft {
   name: string;
   summary: string;
   stops: DraftStop[];
+}
+
+/** One leg of the way between two of the Today map's places (POST /api/directions). */
+export interface DirectionsLeg {
+  mode: 'walk' | 'drive';
+  /** [lat, lon] along the streets. */
+  coords: [number, number][];
+  distance_m: number;
+  duration_s: number;
+}
+
+export interface DirectionsResponse {
+  available: boolean;
+  /** One per consecutive pair of points; null where there is no way. */
+  legs: (DirectionsLeg | null)[];
 }

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Flight, PlanItem, TripSegment, TripStay } from '../api/types';
-import { addressLang, dateKeyIn, eventsOn, isCalendarDate, mapLinks, nextEvent, todayAt, untilParts, wallClockToInstant, zoneOfDay } from './today';
+import { addressLang, dateKeyIn, dayWalk, formatDuration, eventsOn, isCalendarDate, mapLinks, nextEvent, todayAt, untilParts, wallClockToInstant, zoneOfDay } from './today';
 
 const stay = (over: Partial<TripStay> = {}): TripStay =>
   ({
@@ -223,5 +223,51 @@ describe('today', () => {
     });
     const [e] = eventsOn('2026-11-27', { tripId: 't1', flights: [], segments: [], stays: [unzoned], rentals: [], items: [] });
     expect(e.time).toBe('15:00');
+  });
+});
+
+describe('dayWalk', () => {
+  const pinned = (id: string, date: string, time: string | null, title: string, lat: number, lon: number): PlanItem =>
+    ({ ...item(id, date, time, title), place_name: title, lat, lon }) as PlanItem;
+  const day = (date: string, items: PlanItem[], stays: TripStay[]) =>
+    dayWalk(date, eventsOn(date, { tripId: 't1', flights: [], segments: [], stays, rentals: [], items }), items, stays);
+
+  it('goes from the hotel woken up in, through the pinned places in the day\'s order, to tonight\'s', () => {
+    const items = [
+      pinned('a', '2026-11-28', null, 'Chiado', 38.71, -9.14),
+      pinned('b', '2026-11-28', '15:00', 'Belém', 38.69, -9.21),
+      pinned('c', '2026-11-28', '09:00', 'Alfama', 38.71, -9.13),
+      item('d', '2026-11-28', '12:00', 'Almoço'), // no pin: not on the map
+      pinned('e', '2026-11-29', '10:00', 'Sintra', 38.8, -9.39), // another day
+    ];
+    const walk = day('2026-11-28', items, [stay()]);
+    expect(walk.map((w) => [w.kind, w.title, w.number])).toEqual([
+      ['stay', 'Casa', undefined],
+      ['item', 'Alfama', 1],
+      ['item', 'Belém', 2],
+      ['item', 'Chiado', 3],
+      ['stay', 'Casa', undefined],
+    ]);
+  });
+
+  it('moves between hotels on a changeover day', () => {
+    const second = stay({ id: 'st2', place: { ...stay().place, name: 'Porto Inn', lat: 41.15, lon: -8.61 }, check_in_date: '2026-11-30', check_out_date: '2026-12-02' });
+    const walk = day('2026-11-30', [pinned('a', '2026-11-30', null, 'Ribeira', 41.14, -8.61)], [stay(), second]);
+    expect(walk.map((w) => w.title)).toEqual(['Casa', 'Ribeira', 'Porto Inn']);
+  });
+
+  it('draws nothing for a day with no pinned place, and leaves out a hotel with no pin', () => {
+    expect(day('2026-11-28', [item('a', '2026-11-28', null, 'Descansar')], [stay()])).toEqual([]);
+    const unpinned = stay({ place: { ...stay().place, lat: null, lon: null } });
+    expect(day('2026-11-28', [pinned('a', '2026-11-28', null, 'Alfama', 38.71, -9.13)], [unpinned]).map((w) => w.title)).toEqual(['Alfama']);
+  });
+});
+
+describe('formatDuration', () => {
+  it('reads as minutes, then hours and minutes', () => {
+    expect(formatDuration(20)).toBe('1 min');
+    expect(formatDuration(25 * 60)).toBe('25 min');
+    expect(formatDuration(80 * 60)).toBe('1 h 20 min');
+    expect(formatDuration(2 * 3600)).toBe('2 h');
   });
 });

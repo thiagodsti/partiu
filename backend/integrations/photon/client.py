@@ -28,6 +28,7 @@ timezone conversion, not the ability to record the journey.
 """
 
 import logging
+import math
 import threading
 import time
 from urllib.parse import urlparse
@@ -35,6 +36,7 @@ from urllib.parse import urlparse
 import httpx
 
 from ...config import settings
+from ...utils.text import fold_text
 
 logger = logging.getLogger(__name__)
 
@@ -277,11 +279,49 @@ def _collect(features: list[dict], limit: int, into: list[dict], seen: set) -> N
             return
 
 
+def _km(a: tuple[float, float], b: tuple[float, float]) -> float:
+    lat1, lon1 = map(math.radians, a)
+    lat2, lon2 = map(math.radians, b)
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    return 2 * 6371.0 * math.asin(math.sqrt(h))
+
+
+def _within(features: list[dict], center: tuple[float, float], km: float, query: str) -> list[dict]:
+    """Only what lies within ``km`` of ``center`` — unless the query names the
+    place's city, district or state ("temple chengdu" on a Beijing day).
+
+    Photon's ``lat``/``lon`` only *rank*: when nothing near matches, it hands
+    back whatever matches anywhere. Asked "muralha da china" for a Beijing day
+    — Photon has no Portuguese names, so the Great Wall does not match — it
+    offered a bar in Porto Alegre. For a search that belongs to one day of a
+    trip, nothing at all is the better answer. The country is deliberately not
+    a way through: "china" in the query would let anything in China back in.
+    """
+    words = set(fold_text(query).split())
+    folded_query = " ".join(fold_text(query).split())
+    kept = []
+    for feature in features:
+        coords = (feature.get("geometry") or {}).get("coordinates") or []
+        if len(coords) < 2:
+            continue
+        if _km(center, (coords[1], coords[0])) <= km:
+            kept.append(feature)
+            continue
+        props = feature.get("properties") or {}
+        for key in ("city", "district", "county", "state"):
+            name = " ".join(fold_text(str(props.get(key) or "")).split())
+            if name and (name in words or (" " in name and name in folded_query)):
+                kept.append(feature)
+                break
+    return kept
+
+
 def search_places(
     query: str,
     kind: str | None = None,
     limit: int = 8,
     near: tuple[float, float] | None = None,
+    within_km: float | None = None,
 ) -> list[dict]:
     """Type-ahead candidates for a place.
 
@@ -292,6 +332,8 @@ def search_places(
     ``near`` biases the ranking towards a point (Photon's ``lat``/``lon``):
     the organizer passes the middle of the trip's route, so "Summer Palace"
     finds the one in Beijing rather than the best-known one anywhere.
+    ``within_km`` (with ``near``) turns that ranking into a filter, for a
+    search that belongs to one day of a trip — see ``_within``.
 
     For "stay" this may issue a **second, untagged** call. Hotels are mapped in
     OSM and searchable by name, but a private rental usually is not — its
@@ -305,11 +347,17 @@ def search_places(
         return []
 
     limit = max(1, min(limit, _MAX_LIMIT))
+    center = near
+    if near is None:
+        within_km = None
     if near is not None:
         # Rounded so nearby callers share a cache entry; a degree is plenty
         # for a ranking hint.
         near = (round(near[0], 1), round(near[1], 1))
-    cache_key = ("search", query.casefold(), kind or "", limit, near)
+    # A filtered search depends on its exact centre (what lies within the
+    # radius), so it is keyed on it rather than on the rounded ranking hint.
+    filter_center = (round(center[0], 3), round(center[1], 3)) if within_km and center is not None else None
+    cache_key = ("search", query.casefold(), kind or "", limit, near, within_km, filter_center)
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
@@ -335,6 +383,8 @@ def search_places(
     results: list[dict] = []
     seen: set[tuple[str, str]] = set()
     features = _fetch(params_for(True), "/api/", f"lookup for {query!r}")
+    if within_km and center is not None:
+        features = _within(features, center, within_km, query)
     if kind in _CITY_KINDS:
         features = [
             f
@@ -353,8 +403,11 @@ def search_places(
             result["category"] = "place"
 
     if kind in ("stay", "car", "poi") and len(results) < _ADDRESS_FALLBACK_THRESHOLD:
+        addresses = _fetch(params_for(False), "/api/", f"address lookup for {query!r}")
+        if within_km and center is not None:
+            addresses = _within(addresses, center, within_km, query)
         _collect(
-            _fetch(params_for(False), "/api/", f"address lookup for {query!r}"),
+            addresses,
             limit,
             results,
             seen,

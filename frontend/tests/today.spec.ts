@@ -44,8 +44,8 @@ async function tripAroundToday(page: Page): Promise<string> {
   for (const data of [
     { title: 'Comprar sardinhas', date: today },
     { title: 'Fado', date: today, time: '21:30' },
-    { title: 'Torre de Belém', date: today, time: '09:30' },
-    { title: 'Sintra', date: tomorrow, time: '10:00' },
+    { title: 'Torre de Belém', date: today, time: '09:30', place_name: 'Torre de Belém', lat: 38.6916, lon: -9.2160 },
+    { title: 'Sintra', date: tomorrow, time: '10:00', place_name: 'Palácio da Pena', lat: 38.7876, lon: -9.3906 },
   ]) {
     expect((await page.request.post(`/api/trips/${tripId}/plan/items`, { data })).ok()).toBeTruthy();
   }
@@ -63,7 +63,15 @@ test('an ongoing trip opens on its day, with tonight\'s stay and tomorrow', asyn
     await expect(page).toHaveURL(new RegExp(`#/trips/${tripId}/today`));
 
     const events = page.getByTestId('today-events').locator('li');
-    await expect(events).toHaveText([/09:30\s*Torre de Belém/, /21:30\s*Fado/, /—\s*Comprar sardinhas/]);
+    await expect(events).toHaveText([/09:30\s*1\s*Torre de Belém/, /21:30\s*Fado/, /—\s*Comprar sardinhas/]);
+
+    // The day's map: the one pinned place, numbered in the list and on the
+    // map, between the hotel woken up in and the one slept in (the same here).
+    const map = page.getByTestId('today-map');
+    await expect(map).toBeVisible();
+    await expect(events.nth(0).locator('.today-pin')).toHaveText('1');
+    await expect(map.locator('.plan-pin.item')).toHaveText('1');
+    await expect(map.locator('.plan-pin.stay')).toHaveCount(2);
 
     const stay = page.getByTestId('today-stay');
     await expect(stay).toContainText('Casa do Chiado');
@@ -73,6 +81,9 @@ test('an ongoing trip opens on its day, with tonight\'s stay and tomorrow', asyn
     );
     await expect(page.locator('#today-tomorrow')).toBeVisible();
     await expect(page.locator('.today-list.compact')).toContainText('Sintra');
+    // Tomorrow has its own map, and with no router the lines are straight.
+    await expect(page.getByTestId('tomorrow-map').locator('.plan-pin.item')).toHaveText('1');
+    await expect(page.getByTestId('day-map-legs')).toHaveCount(0);
   } finally {
     await page.request.delete(`/api/trips/${tripId}`);
   }
@@ -142,6 +153,41 @@ test('in China the stay reads in Chinese, opens big for the driver, and maps wit
     await expect(card).toContainText('IntercityHotel Chengdu');
     await card.click();
     await expect(card).toHaveCount(0);
+  } finally {
+    await page.request.delete(`/api/trips/${tripId}`);
+  }
+});
+
+test('with a router, the day\'s map follows the streets and gives each leg a time', async ({ page }) => {
+  await signInPage(page, USER, PASS);
+  const tripId = await tripAroundToday(page);
+  // The E2E server has no router (ROUTING_URL is emptied by the runner), so the
+  // page is told it has one and the directions are answered here: no test may
+  // reach a real routing service.
+  await page.route('**/api/auth/me', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), routing: true } });
+  });
+  const asked: unknown[] = [];
+  await page.route('**/api/directions', async (route) => {
+    const body = route.request().postDataJSON() as { points: { lat: number; lon: number }[] };
+    asked.push(body);
+    const legs = body.points.slice(1).map((p, i) =>
+      i === 0
+        ? { mode: 'drive', coords: [[body.points[0].lat, body.points[0].lon], [38.70, -9.18], [p.lat, p.lon]], distance_m: 8200, duration_s: 1500 }
+        : null,
+    );
+    await route.fulfill({ json: { available: true, legs } });
+  });
+  try {
+    await page.goto(`/#/trips/${tripId}/today?date=${lisbonDate(0)}`);
+    const legs = page.getByTestId('today-map').getByTestId('day-map-legs').locator('li');
+    // Hotel → Belém by taxi, Belém → hotel with no way found.
+    await expect(legs).toHaveCount(2);
+    await expect(legs.nth(0)).toContainText('🚕 25 min');
+    await expect(legs.nth(0)).toContainText('8.2 km');
+    await expect(legs.nth(1)).toContainText(/no way|sem caminho/);
+    expect(asked.length).toBeGreaterThan(0);
   } finally {
     await page.request.delete(`/api/trips/${tripId}`);
   }

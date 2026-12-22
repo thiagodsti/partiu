@@ -4,6 +4,7 @@
  */
 
 import type {
+  DirectionsResponse,
   PlanItem,
   PlanStop,
   PlanTask,
@@ -608,6 +609,36 @@ export interface SegmentWriteData {
   notes?: string | null;
 }
 
+/** The way between the Today map's places, from the operator's router. */
+export const DIRECTIONS_MAX_POINTS = 25; // backend/directions/routes.py MAX_POINTS
+
+export const directionsApi = {
+  /** Asked in runs of at most DIRECTIONS_MAX_POINTS points, each sharing its
+   * first point with the previous run's last, so a long day is not refused
+   * whole; the legs come back in order. */
+  legs: async (points: [number, number][]): Promise<DirectionsResponse> => {
+    const runs: [number, number][][] = [];
+    for (let start = 0; start < points.length - 1; start += DIRECTIONS_MAX_POINTS - 1) {
+      runs.push(points.slice(start, start + DIRECTIONS_MAX_POINTS));
+    }
+    const answers = await Promise.allSettled(
+      runs.map((run) =>
+        post<DirectionsResponse>('/api/directions', { points: run.map(([lat, lon]) => ({ lat, lon })) }),
+      ),
+    );
+    // One run failing leaves its legs straight lines, not the whole day.
+    if (answers.every((a) => a.status === 'rejected')) throw (answers[0] as PromiseRejectedResult).reason;
+    return {
+      available: answers.some((a) => a.status === 'fulfilled' && a.value.available),
+      legs: answers.flatMap((a, i) =>
+        a.status === 'fulfilled' && a.value.available
+          ? a.value.legs
+          : Array<null>(runs[i].length - 1).fill(null),
+      ),
+    };
+  },
+};
+
 export const segmentsApi = {
   list: (tripId: string) => get<TripSegment[]>(`/api/trips/${tripId}/segments`),
   create: (tripId: string, data: SegmentWriteData) =>
@@ -698,10 +729,13 @@ export const stationsApi = {
 export const placesApi = {
   /* `near` biases the ranking towards a point: the organizer passes the middle
    * of the trip's route, so a sight's name finds the one on this trip. */
-  search: (q: string, kind: 'stay' | 'poi' = 'stay', near?: { lat: number; lon: number } | null) =>
+  /* With `km` the ranking becomes a filter: only what lies that close to the
+   * point, unless the query names another city (a search for one day). */
+  search: (q: string, kind: 'stay' | 'poi' = 'stay', near?: { lat: number; lon: number; km?: number } | null) =>
     get<PlaceResult[]>(
       `/api/places/search?q=${encodeURIComponent(q)}&kind=${kind}` +
-        (near ? `&lat=${near.lat.toFixed(2)}&lon=${near.lon.toFixed(2)}` : ''),
+        (near ? `&lat=${near.lat.toFixed(2)}&lon=${near.lon.toFixed(2)}` : '') +
+        (near?.km ? `&within_km=${near.km}` : ''),
     ),
 };
 

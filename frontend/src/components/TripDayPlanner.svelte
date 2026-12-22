@@ -117,10 +117,10 @@
   let itemsUnavailable = $state(false);
 
   /** The cities a day touches, the one slept in first (it colours the card). */
-  function citiesOn(date: string): { id: string; name: string; color: string }[] {
+  function citiesOn(date: string): { id: string; name: string; color: string; lat: number | null; lon: number | null }[] {
     const on = stops.filter((s) => s.start_date <= date && date <= s.end_date);
     on.sort((a, b) => Number(b.start_date <= date && date < b.end_date) - Number(a.start_date <= date && date < a.end_date));
-    return on.map((s) => ({ id: s.id, name: s.name, color: stopColor(stops, s) }));
+    return on.map((s) => ({ id: s.id, name: s.name, color: stopColor(stops, s), lat: s.lat, lon: s.lon }));
   }
   let loaded = $state(false);
   let loadError = $state<string | null>(null);

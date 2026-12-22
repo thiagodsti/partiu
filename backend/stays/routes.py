@@ -14,7 +14,7 @@ Trip stays API routes — accommodation booked for a trip.
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from ..auth import get_current_user
 from ..integrations.photon import client as photon
@@ -94,6 +94,7 @@ def search_places(
     kind: Literal["stay", "poi"] = "stay",
     lat: float | None = None,
     lon: float | None = None,
+    within_km: float | None = Query(None, ge=1, le=2000),
     user: dict = Depends(get_current_user),
 ):
     """Accommodation and address type-ahead for the stay picker, or sights and
@@ -105,5 +106,5 @@ def search_places(
     falls back to free-text entry.
     """
     near = (lat, lon) if lat is not None and lon is not None else None
-    results = photon.search_places(q, kind, limit, near=near)
+    results = photon.search_places(q, kind, limit, near=near, within_km=within_km)
     return [PlaceSearchResultDTO(**{k: v for k, v in r.items() if k != "osm_id"}) for r in results]

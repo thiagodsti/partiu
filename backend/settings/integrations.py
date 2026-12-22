@@ -104,6 +104,12 @@ def integration_statuses() -> list[IntegrationStatus]:
             "AVIATIONSTACK_API_KEY",
         ),
         _photon_status(),
+        IntegrationStatus(
+            "routing",
+            bool((settings.ROUTING_URL or "").strip()),
+            "set" if (settings.ROUTING_URL or "").strip() else "unset",
+            "ROUTING_URL",
+        ),
         _kitinerary_status(),
         _ai_suggestions_status(),
         IntegrationStatus(

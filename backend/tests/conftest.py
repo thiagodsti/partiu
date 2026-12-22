@@ -21,6 +21,7 @@ os.environ.setdefault("BCRYPT_ROUNDS", "4")
 # exercise those clients patch them.
 for _var in (
     "PHOTON_URL",
+    "ROUTING_URL",
     "AI_SUGGESTIONS_PROVIDER",
     "AI_SUGGESTIONS_API_KEY",
     "AI_SUGGESTIONS_BASE_URL",
@@ -108,6 +109,7 @@ def api_app(test_db):
     from backend.boarding_passes import routes as bp_routes
     from backend.car_rentals import routes as car_rentals_routes
     from backend.day_notes import routes as day_notes_routes
+    from backend.directions import routes as directions_routes
     from backend.email_review import routes as email_review_routes
     from backend.expenses import guests_routes
     from backend.expenses import routes as expenses_routes
@@ -151,6 +153,7 @@ def api_app(test_db):
     app.include_router(packing_routes.router)
     app.include_router(planner_routes.router)
     app.include_router(suggestions_routes.router)
+    app.include_router(directions_routes.router)
     app.include_router(segments_routes.router)
     app.include_router(stays_routes.router)
     app.include_router(car_rentals_routes.router)

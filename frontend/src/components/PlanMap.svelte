@@ -27,6 +27,11 @@
     from: [number, number];
     to: [number, number];
     color: string;
+    /** An order, not a route (the Today screen's walk): drawn dashed. */
+    dashed?: boolean;
+    /** The way along the streets, when a router gave one: drawn instead of the
+     * straight line from `from` to `to`. */
+    via?: [number, number][];
   }
 </script>
 
@@ -175,7 +180,12 @@
       ).addTo(layer);
     }
     for (const l of ls) {
-      Lf.polyline([l.from, l.to], { color: l.color, weight: 3, opacity: 0.9 }).addTo(layer);
+      Lf.polyline(
+        l.via && l.via.length > 1 ? l.via : [l.from, l.to],
+        l.dashed
+          ? { color: l.color, weight: 3, opacity: 0.8, dashArray: '6 8', lineCap: 'round' }
+          : { color: l.color, weight: 3, opacity: 0.9 },
+      ).addTo(layer);
     }
     for (const c of cs) {
       const icon = Lf.divIcon({

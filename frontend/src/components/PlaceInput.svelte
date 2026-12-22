@@ -20,8 +20,9 @@
      * name — the country is what makes the leg count toward visited countries,
      * and the address is what makes the calendar entry tappable into maps. */
     onchange: (place: PickedPlace) => void;
-    /** Ranks results near this point first ('stay' and 'poi' only). */
-    near?: { lat: number; lon: number } | null;
+    /** Ranks results near this point first ('stay' and 'poi' only); with
+     * `km`, only what lies that close (a search for one day of a trip). */
+    near?: { lat: number; lon: number; km?: number } | null;
   }
 
   const { value, lat, lon, kind, placeholder = '', id, onchange, near = null }: Props = $props();
@@ -30,6 +31,8 @@
   let open = $state(false);
   let searching = $state(false);
   let searchFailed = $state(false);
+  /** A search kept to one day's surroundings found nothing there. */
+  let noneNear = $state(false);
   let highlighted = $state(-1);
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   /** Incremented per search so a slow response for an earlier query cannot
@@ -76,11 +79,29 @@
   const isStay = $derived(kind === 'stay' || kind === 'poi');
   const isCity = $derived(kind === 'city');
 
+  /* The answers depend on where the search looks: a day changed under an open
+   * editor must not be answered from the previous day's memo. */
+  const nearKey = $derived(near ? `${near.lat},${near.lon},${near.km ?? ''}` : '');
+  let memoFor = '';
+  $effect(() => {
+    const key = nearKey;
+    if (key === memoFor) return;
+    memoFor = key;
+    queryCache.clear();
+    requestSeq++;
+    results = [];
+    open = false;
+    searching = false;
+    noneNear = false;
+    searchFailed = false;
+  });
+
   async function runSearch(q: string) {
     const seq = ++requestSeq;
 
     const memo = queryCache.get(q.toLowerCase());
     if (memo) {
+      noneNear = !!near?.km && memo.length === 0;
       results = memo;
       open = memo.length > 0;
       searching = false;
@@ -101,6 +122,7 @@
             : await stationsApi.search(q, kind);
       if (seq !== requestSeq) return;
       queryCache.set(q.toLowerCase(), found);
+      noneNear = !!near?.km && found.length === 0;
       results = found;
       open = found.length > 0;
     } catch {
@@ -122,6 +144,11 @@
     // must go with it rather than being silently kept.
     onchange({ name: text, lat: null, lon: null, country_code: null, address: null });
     highlighted = -1;
+    noneNear = false;
+    searchFailed = false;
+    // Whatever was still on its way answers a query that is no longer there.
+    requestSeq++;
+    searching = false;
     if (debounceTimer) clearTimeout(debounceTimer);
     if (text.trim().length < 3) {
       results = [];
@@ -219,6 +246,8 @@
     <p class="station-hint">
       {isStay || isCity ? $t('places.lookup_failed') : $t('segments.lookup_failed')}
     </p>
+  {:else if noneNear}
+    <p class="station-hint" data-testid="place-none-near">{$t('places.none_near')}</p>
   {:else if value.trim() && lat == null}
     <p class="station-hint">
       {isCity ? $t('cities.no_coords_hint') : isStay ? $t('places.no_coords_hint') : $t('segments.no_coords_hint')}

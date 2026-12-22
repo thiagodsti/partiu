@@ -237,6 +237,59 @@ export function eventsOn(date: string, data: DayData): TodayEvent[] {
   });
 }
 
+/** One stop on the day's map. */
+export interface DayStop {
+  key: string;
+  kind: 'stay' | 'item';
+  title: string;
+  lat: number;
+  lon: number;
+  /** 1-based, in the day's order; stays have none (they are the 🏨). */
+  number?: number;
+  /** The plan item's instant, for dimming what is behind. */
+  at: Date | null;
+}
+
+/**
+ * The day as a walk: the hotel woken up in, the day's places in the order the
+ * list shows them (timed ones by time, then the rest in planner order), and
+ * the hotel slept in. Only what has a pin is on it; a day with no pinned place
+ * has no walk at all (a lone hotel is not a map worth drawing).
+ *
+ * The path is the order, not a route: the page draws it as straight dashed
+ * lines and says so, since there is no routing service to ask.
+ */
+export function dayWalk(date: string, events: TodayEvent[], items: PlanItem[], stays: TripStay[]): DayStop[] {
+  const byId = new Map(items.map((it) => [`i-${it.id}`, it]));
+  const places: DayStop[] = [];
+  for (const e of events) {
+    const it = byId.get(e.key);
+    if (!it || it.lat == null || it.lon == null) continue;
+    places.push({ key: e.key, kind: 'item', title: it.title, lat: it.lat, lon: it.lon, number: places.length + 1, at: e.at });
+  }
+  if (places.length === 0) return [];
+  const asStop = (s: TripStay | undefined, key: string): DayStop[] =>
+    s && s.place.lat != null && s.place.lon != null
+      ? [{ key, kind: 'stay', title: s.place.name, lat: s.place.lat, lon: s.place.lon, at: null }]
+      : [];
+  const [y, m, d] = date.split('-').map(Number);
+  const yesterday = new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
+  return [
+    ...asStop(stayForNight(stays, yesterday), 'morning'),
+    ...places,
+    ...asStop(stayForNight(stays, date), 'night'),
+  ];
+}
+
+/** "25 min", "1 h 20 min": a leg's travel time. */
+export function formatDuration(seconds: number): string {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  if (minutes < 60) return `${minutes} min`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m ? `${h} h ${m} min` : `${h} h`;
+}
+
 /** The earliest timed event still ahead of `now`, whatever order the list is
  * in (today's and tomorrow's lists are each sorted, but an overnight flight's
  * arrival can sort before a departure that comes first). */
