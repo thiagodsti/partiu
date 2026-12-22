@@ -93,7 +93,7 @@ def _ask(a: tuple[float, float], b: tuple[float, float], mode: str) -> dict | No
     costing = "pedestrian" if mode == "walk" else "auto"
     try:
         response = httpx.post(
-            f"{settings.ROUTING_URL.rstrip('/')}/route",
+            f"{settings.ROUTING_URL.strip().rstrip('/')}/route",
             json={
                 "locations": [{"lat": a[0], "lon": a[1]}, {"lat": b[0], "lon": b[1]}],
                 "costing": costing,

@@ -610,9 +610,24 @@ export interface SegmentWriteData {
 }
 
 /** The way between the Today map's places, from the operator's router. */
+export const DIRECTIONS_MAX_POINTS = 25; // backend/directions/routes.py MAX_POINTS
+
 export const directionsApi = {
-  legs: (points: [number, number][]) =>
-    post<DirectionsResponse>('/api/directions', { points: points.map(([lat, lon]) => ({ lat, lon })) }),
+  /** Asked in runs of at most DIRECTIONS_MAX_POINTS points, each sharing its
+   * first point with the previous run's last, so a long day is not refused
+   * whole; the legs come back in order. */
+  legs: async (points: [number, number][]): Promise<DirectionsResponse> => {
+    const runs: [number, number][][] = [];
+    for (let start = 0; start < points.length - 1; start += DIRECTIONS_MAX_POINTS - 1) {
+      runs.push(points.slice(start, start + DIRECTIONS_MAX_POINTS));
+    }
+    const answers = await Promise.all(
+      runs.map((run) =>
+        post<DirectionsResponse>('/api/directions', { points: run.map(([lat, lon]) => ({ lat, lon })) }),
+      ),
+    );
+    return { available: answers.every((a) => a.available), legs: answers.flatMap((a) => a.legs) };
+  },
 };
 
 export const segmentsApi = {

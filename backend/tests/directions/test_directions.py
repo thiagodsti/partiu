@@ -140,3 +140,16 @@ class TestApi:
 
     def test_me_says_off_by_default(self, auth_client):
         assert auth_client.get("/api/auth/me").json()["routing"] is False
+
+
+class TestRoutingUrlIsTrimmed:
+    def test_spaces_around_the_url_do_not_break_the_request(self, monkeypatch):
+        import backend.config as cfg
+        from backend.integrations.directions import client
+
+        monkeypatch.setattr(cfg.settings, "ROUTING_URL", " http://valhalla:8002/ ")
+        client.clear_cache()
+        with patch("backend.integrations.directions.client.httpx.post") as post:
+            post.return_value.status_code = 400
+            client.leg((-27.59, -48.55), (-27.60, -48.55))
+        assert post.call_args.args[0] == "http://valhalla:8002/route"

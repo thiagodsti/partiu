@@ -64,8 +64,9 @@
         .then((r) => (r.available && r.legs.some(Boolean) ? r.legs : null))
         .catch(() => null)
         .then((found) => {
-          // Offline, down or still building: ask again next time.
-          if (!found) asked.delete(key);
+          // Offline, down, still building, or some legs missing: keep what was
+          // found on screen, but ask again next time rather than for good.
+          if (!found || found.some((l) => !l)) asked.delete(key);
           return found;
         });
       asked.set(key, request);
@@ -73,8 +74,9 @@
     request.then((found) => {
       if (legsFor !== key) return;
       legs = found;
-      // A failed ask is not an answer: the same walk on the next render asks again.
-      if (!found) legsFor = '';
+      // A failed or partial ask is not the final answer: the same walk asks
+      // again the next time the page hands it over (a refresh, a revisit).
+      if (!found || found.some((l) => !l)) legsFor = '';
     });
   });
 

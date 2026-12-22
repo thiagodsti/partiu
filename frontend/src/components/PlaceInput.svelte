@@ -79,6 +79,22 @@
   const isStay = $derived(kind === 'stay' || kind === 'poi');
   const isCity = $derived(kind === 'city');
 
+  /* The answers depend on where the search looks: a day changed under an open
+   * editor must not be answered from the previous day's memo. */
+  const nearKey = $derived(near ? `${near.lat},${near.lon},${near.km ?? ''}` : '');
+  let memoFor = '';
+  $effect(() => {
+    const key = nearKey;
+    if (key === memoFor) return;
+    memoFor = key;
+    queryCache.clear();
+    requestSeq++;
+    results = [];
+    open = false;
+    searching = false;
+    noneNear = false;
+  });
+
   async function runSearch(q: string) {
     const seq = ++requestSeq;
 
@@ -128,6 +144,9 @@
     onchange({ name: text, lat: null, lon: null, country_code: null, address: null });
     highlighted = -1;
     noneNear = false;
+    // Whatever was still on its way answers a query that is no longer there.
+    requestSeq++;
+    searching = false;
     if (debounceTimer) clearTimeout(debounceTimer);
     if (text.trim().length < 3) {
       results = [];

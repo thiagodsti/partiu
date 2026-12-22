@@ -142,4 +142,31 @@ describe('PlaceInput', () => {
 
     expect(onchange).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'Hotel Augusta' }));
   });
+
+  it('a search moved to another day asks again instead of answering from the old day', async () => {
+    mockPlaces.mockResolvedValue([place('Lama Temple', 'Beijing', 39.94, 116.41)]);
+    const poi = { ...props, kind: 'poi' as const, near: { lat: 39.9, lon: 116.4, km: 150 } };
+    const { container, rerender } = render(PlaceInput, { props: poi });
+    const input = container.querySelector('input')!;
+    await fireEvent.input(input, { target: { value: 'temple' } });
+    await waitFor(() => expect(mockPlaces).toHaveBeenCalledTimes(1), { timeout: 2000 });
+    await rerender({ ...poi, near: { lat: 30.65, lon: 104.06, km: 150 } });
+    await fireEvent.input(input, { target: { value: 'temple' } });
+    await waitFor(() => expect(mockPlaces).toHaveBeenCalledTimes(2), { timeout: 2000 });
+    expect(mockPlaces).toHaveBeenLastCalledWith('temple', 'poi', { lat: 30.65, lon: 104.06, km: 150 });
+  });
+
+  it('clearing the field while a nearby search is out shows no "nothing near" note', async () => {
+    let answer!: (v: unknown[]) => void;
+    mockPlaces.mockImplementation(() => new Promise((r) => (answer = r)));
+    const poi = { ...props, kind: 'poi' as const, near: { lat: 39.9, lon: 116.4, km: 150 } };
+    const { container } = render(PlaceInput, { props: poi });
+    const input = container.querySelector('input')!;
+    await fireEvent.input(input, { target: { value: 'muralha' } });
+    await waitFor(() => expect(mockPlaces).toHaveBeenCalled(), { timeout: 2000 });
+    await fireEvent.input(input, { target: { value: '' } });
+    answer([]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(container.querySelector('[data-testid="place-none-near"]')).toBeNull();
+  });
 });

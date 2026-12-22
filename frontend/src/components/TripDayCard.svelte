@@ -341,7 +341,7 @@
    * the card shows what was confirmed, whatever order the answers came in. */
   const detailSaves = new Map<
     string,
-    { latest: number; pending: number; confirmedBy: number; confirmed: Details }
+    { latest: number; pending: number; confirmedBy: number; confirmed: Details; queue: Promise<unknown> }
   >();
 
   async function saveDetails(item: PlanItem) {
@@ -356,6 +356,7 @@
       pending: 0,
       confirmedBy: 0,
       confirmed: { time: item.time, place_name: item.place_name, lat: item.lat, lon: item.lon },
+      queue: Promise.resolve(),
     };
     const save = ++entry.latest;
     entry.pending++;
@@ -363,7 +364,11 @@
     Object.assign(item, sent);
     detailsFor = null;
     try {
-      await plannerApi.updateItem(tripId, item.id, sent);
+      // One at a time per item, in the order they were made: the server keeps
+      // whichever write lands last, so it must be the newest one.
+      const write = entry.queue.catch(() => {}).then(() => plannerApi.updateItem(tripId, item.id, sent));
+      entry.queue = write;
+      await write;
       if (save > entry.confirmedBy) {
         entry.confirmedBy = save;
         entry.confirmed = sent;
