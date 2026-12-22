@@ -622,9 +622,9 @@ export interface WeatherDay {
   rain_chance: number | null;
 }
 
-/** One hour of forecast; `time` is YYYY-MM-DDTHH:00, wall clock at the place. */
+/** One hour of forecast; `at` is the hour's start as a UTC instant. */
 export interface WeatherHour {
-  time: string;
+  at: string;
   code: number;
   temp_c: number;
   rain_chance: number | null;

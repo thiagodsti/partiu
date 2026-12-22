@@ -158,19 +158,23 @@
 
   // ---- Today banner ----
   // "Today" is the date where the traveller sleeps, as on the Today screen
-  // (lib/today.todayAt): a phone still on home time can be a day off. So each
-  // ongoing trip's stays are read once; until they arrive, or if they cannot
-  // be read, the device's date stands in.
+  // (lib/today.todayAt): a phone still on home time can be a day off. So the
+  // ongoing trips' stays are read whenever the list is (on load, and after an
+  // import or a sync, which may have added a hotel); until they arrive, or if
+  // they cannot be read, the device's date stands in.
   const ongoingTrips = $derived(activeTrips.filter((tr) => inferTripStatus(tr) === "ongoing"));
   let bannerStays = $state<Record<string, TripStay[]>>({});
-  const askedStays = new Set<string>();
+  let staysRead = 0;
   $effect(() => {
-    for (const trip of ongoingTrips) {
-      if (askedStays.has(trip.id)) continue;
-      askedStays.add(trip.id);
+    const trips = ongoingTrips;
+    const seq = ++staysRead;
+    for (const trip of trips) {
       staysApi
         .list(trip.id)
-        .then((stays) => (bannerStays = { ...bannerStays, [trip.id]: stays }))
+        .then((stays) => {
+          // A newer reading of the list has asked again; this answer is older.
+          if (seq === staysRead) bannerStays = { ...bannerStays, [trip.id]: stays };
+        })
         .catch(() => {});
     }
   });

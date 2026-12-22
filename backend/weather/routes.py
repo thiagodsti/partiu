@@ -25,7 +25,7 @@ class WeatherDayDTO(BaseModel):
 
 
 class WeatherHourDTO(BaseModel):
-    time: str  # YYYY-MM-DDTHH:00, wall clock at the place
+    at: str  # the hour's start, a UTC instant (…Z)
     code: int
     temp_c: int
     rain_chance: int | None

@@ -182,7 +182,7 @@
       wanted.forEach((d, i) => {
         const day = answers[i].days.find((w) => w.date === d);
         if (day) found[d] = day;
-        hours[d] = answers[i].hours.filter((h) => h.time.startsWith(d));
+        hours[d] = answers[i].hours;
       });
       weather = found;
       weatherHours = hours;
@@ -278,8 +278,10 @@
   {#snippet actions()}<PresenceBadges {viewers} />{/snippet}
 </TopNav>
 
-{#snippet hourWeather(date: string, time: string | null)}
-  {@const hour = hourAt(weatherHours[date] ?? [], date, time)}
+<!-- Only the planner's items: they happen in the day's city, where the
+     forecast is for. A flight, a leg or a check-out may be somewhere else. -->
+{#snippet hourWeather(date: string, e: TodayEvent)}
+  {@const hour = e.kind === 'item' ? hourAt(weatherHours[date] ?? [], e.at) : undefined}
   {#if hour}
     {@const look = describeWeather(hour.code)}
     <span
@@ -342,7 +344,7 @@
                 {#if e.href}<a href={e.href}>{e.title}</a>{:else}{e.title}{/if}
                 {#if e.detail}<span class="today-detail">{e.detail}</span>{/if}
               </span>
-              {@render hourWeather(today, e.time)}
+              {@render hourWeather(today, e)}
             </li>
           {/each}
         </ol>
@@ -445,7 +447,7 @@
                   {e.title}
                   {#if e.detail}<span class="today-detail">{e.detail}</span>{/if}
                 </span>
-                {@render hourWeather(tomorrow, e.time)}
+                {@render hourWeather(tomorrow, e)}
               </li>
             {/each}
           </ol>

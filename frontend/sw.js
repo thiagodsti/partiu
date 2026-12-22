@@ -36,6 +36,9 @@ const SYNC_HEADER = 'x-partiu-offline-sync';
 const PLANNER_PATH = /^\/api\/trips\/[^/]+(\/|$)/;
 
 const LIVE_PATH = /^\/api\/trips\/[^/]+\/live$/;
+// The forecast: the server caches it for an hour, so the network decides how
+// fresh it is; a cached copy days old would carry no day the page asks for.
+const WEATHER_PATH = /^\/api\/weather$/;
 const API_CACHE_MAX = 150;   // max cached GET /api/* responses
 const STATIC_CACHE_MAX = 200; // max cached static assets (the whole build is ~50 files, all kept for offline use)
 
@@ -130,7 +133,7 @@ self.addEventListener('fetch', (event) => {
     // was missing on the laptop, which reads exactly like "it did not save".
     // Worse, a note blurred on top of that stale copy overwrites what the
     // other device wrote. The cache is still the answer when offline.
-    if (PLANNER_PATH.test(url.pathname)) {
+    if (PLANNER_PATH.test(url.pathname) || WEATHER_PATH.test(url.pathname)) {
       event.respondWith(networkFirst(event.request, API_CACHE));
       return;
     }

@@ -52,7 +52,7 @@ describe('forecastFor', () => {
     mockForecast.mockReset();
   });
   const DAYS = [{ date: '2026-12-22', code: 1, max_c: 31, min_c: 21, rain_chance: 10 }];
-  const HOURS = [{ time: '2026-12-22T10:00', code: 2, temp_c: 27, rain_chance: 0 }];
+  const HOURS = [{ at: '2026-12-22T13:00:00Z', code: 2, temp_c: 27, rain_chance: 0 }];
   const FULL = { days: DAYS, hours: HOURS };
 
   it('asks once per ~11 km cell', async () => {
@@ -83,18 +83,23 @@ describe('forecastFor', () => {
 
 describe('hourAt', () => {
   const hours = [
-    { time: '2026-12-22T10:00', code: 2, temp_c: 27, rain_chance: 0 },
-    { time: '2026-12-23T10:00', code: 61, temp_c: 24, rain_chance: 80 },
+    { at: '2026-12-22T13:00:00Z', code: 2, temp_c: 27, rain_chance: 0 },
+    { at: '2026-12-22T14:00:00Z', code: 61, temp_c: 24, rain_chance: 80 },
   ];
 
-  it('reads the hour an item falls in, on its own day', () => {
-    expect(hourAt(hours, '2026-12-22', '10:30')?.temp_c).toBe(27);
-    expect(hourAt(hours, '2026-12-23', '10:00')?.temp_c).toBe(24);
+  it('reads the hour an instant falls in', () => {
+    expect(hourAt(hours, new Date('2026-12-22T13:30:00Z'))?.temp_c).toBe(27);
+    expect(hourAt(hours, new Date('2026-12-22T14:00:00Z'))?.temp_c).toBe(24);
   });
 
-  it('gives nothing without a time or a forecast for that hour', () => {
-    expect(hourAt(hours, '2026-12-22', null)).toBeUndefined();
-    expect(hourAt(hours, '2026-12-22', '11:00')).toBeUndefined();
-    expect(hourAt(hours, '2026-12-22', 'soon')).toBeUndefined();
+  it('is the same hour whatever zone the item was written in', () => {
+    // 10:30 in Florianópolis and 14:30 in Lisbon are one instant.
+    expect(hourAt(hours, new Date('2026-12-22T10:30:00-03:00'))?.temp_c).toBe(27);
+    expect(hourAt(hours, new Date('2026-12-22T13:30:00+00:00'))?.temp_c).toBe(27);
+  });
+
+  it('gives nothing without a time or outside the forecast', () => {
+    expect(hourAt(hours, null)).toBeUndefined();
+    expect(hourAt(hours, new Date('2026-12-22T15:00:00Z'))).toBeUndefined();
   });
 });

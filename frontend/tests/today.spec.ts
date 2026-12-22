@@ -17,9 +17,10 @@ test.use({ serviceWorkers: 'block' });
 const { username: USER, password: PASS } = ACCOUNTS.todayUser;
 const ZONE = 'Europe/Lisbon';
 
-/** Today in `zone` plus `offsetDays` calendar days (not 24-hour steps). */
-function zoneDate(zone: string, offsetDays: number): string {
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+/** The date in `zone` of `from` (now by default) plus `offsetDays` calendar
+ * days (not 24-hour steps). */
+function zoneDate(zone: string, offsetDays: number, from = new Date()): string {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(from);
   const [y, m, d] = today.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d + offsetDays)).toISOString().slice(0, 10);
 }
@@ -216,10 +217,15 @@ test('with a forecast service, today and tomorrow show their weather', async ({ 
           { date: lisbonDate(0), code: 1, max_c: 18, min_c: 11, rain_chance: 0 },
           { date: lisbonDate(1), code: 61, max_c: 15, min_c: 10, rain_chance: 80 },
         ],
-        hours: [
-          { time: `${lisbonDate(0)}T09:00`, code: 2, temp_c: 14, rain_chance: 0 },
-          { time: `${lisbonDate(1)}T10:00`, code: 61, temp_c: 13, rain_chance: 70 },
-        ],
+        // Every hour of the three days, as instants; each carries its Lisbon
+        // day's weather, so the check holds on either side of a DST change.
+        hours: Array.from({ length: 96 }, (_, i) => {
+          const at = new Date(Date.parse(`${lisbonDate(-1)}T00:00:00Z`) + i * 3_600_000);
+          const day = zoneDate(ZONE, 0, at);
+          return day === lisbonDate(1)
+            ? { at: at.toISOString(), code: 61, temp_c: 13, rain_chance: 70 }
+            : { at: at.toISOString(), code: 2, temp_c: 14, rain_chance: 0 };
+        }),
       },
     });
   });
@@ -232,12 +238,12 @@ test('with a forecast service, today and tomorrow show their weather', async ({ 
     const tomorrow = page.getByTestId('tomorrow-weather');
     await expect(tomorrow).toContainText('15° / 10°');
     await expect(tomorrow).toContainText('💧 80%');
-    // Each timed item carries its hour's weather: Belém at 09:30 reads the
-    // 09:00 forecast, Sintra tomorrow at 10:00 its own; Fado at 21:30 has no
-    // hour in the answer, so nothing.
+    // Each timed plan item carries its hour's weather (Belém 09:30, Fado
+    // 21:30, Sintra tomorrow at 10:00); the untimed one has none.
     const events = page.getByTestId('today-events').locator('li');
     await expect(events.nth(0).getByTestId('hour-weather')).toHaveText(/⛅\s*14°/);
-    await expect(events.nth(1).getByTestId('hour-weather')).toHaveCount(0);
+    await expect(events.nth(1).getByTestId('hour-weather')).toHaveText(/⛅\s*14°/);
+    await expect(events.nth(2).getByTestId('hour-weather')).toHaveCount(0);
     await expect(page.locator('.today-list.compact li').filter({ hasText: 'Sintra' }).getByTestId('hour-weather')).toHaveText(
       /🌧️\s*13°\s*💧70%/,
     );

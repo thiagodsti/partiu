@@ -16,19 +16,27 @@ from backend.integrations.weather import client
 FLORIPA = (-27.6040845, -48.4660952)
 
 
-def _answer(status=200):
+# Local midnights in Florianópolis (UTC-3) and three hours there, as instants:
+# what Open-Meteo answers with timeformat=unixtime.
+_MIDNIGHT_22 = 1797908400  # 2026-12-22T00:00-03:00
+_DAY = 86400
+_NINE_22 = _MIDNIGHT_22 + 9 * 3600  # 2026-12-22T09:00-03:00 = 12:00Z
+
+
+def _answer(status=200, zone="America/Sao_Paulo"):
     resp = MagicMock()
     resp.status_code = status
     resp.json.return_value = {
+        "timezone": zone,
         "daily": {
-            "time": ["2026-12-22", "2026-12-23", "2026-12-24"],
+            "time": [_MIDNIGHT_22, _MIDNIGHT_22 + _DAY, _MIDNIGHT_22 + 2 * _DAY],
             "weather_code": [1, 61, None],
             "temperature_2m_max": [30.6, 26.2, 27.0],
             "temperature_2m_min": [21.4, 20.5, 19.0],
             "precipitation_probability_max": [10, 85, None],
         },
         "hourly": {
-            "time": ["2026-12-22T09:00", "2026-12-22T10:00", "2026-12-22T11:00"],
+            "time": [_NINE_22, _NINE_22 + 3600, _NINE_22 + 7200],
             "weather_code": [2, 61, None],
             "temperature_2m": [24.4, 25.6, 26.0],
             "precipitation_probability": [5, 70, 0],
@@ -93,8 +101,8 @@ class TestClient:
         assert answer is not None
         hours = answer["hours"]
         assert hours == [
-            {"time": "2026-12-22T09:00", "code": 2, "temp_c": 24, "rain_chance": 5},
-            {"time": "2026-12-22T10:00", "code": 61, "temp_c": 26, "rain_chance": 70},
+            {"at": "2026-12-22T12:00:00Z", "code": 2, "temp_c": 24, "rain_chance": 5},
+            {"at": "2026-12-22T13:00:00Z", "code": 61, "temp_c": 26, "rain_chance": 70},
         ]
 
     def test_callers_arriving_together_ask_once(self, weather_on):
@@ -160,7 +168,24 @@ class TestClient:
             client.forecast(*FLORIPA)
         params = get.call_args.kwargs["params"]
         assert (params["latitude"], params["longitude"]) == (-27.6, -48.5)
-        assert params["timezone"] == "auto"
+        assert params["timezone"] == "America/Sao_Paulo"
+        assert params["timeformat"] == "unixtime"
+
+    def test_the_zone_is_the_original_points_not_the_rounded_cells(self, weather_on):
+        """(42.048, -8.646) is in Galicia; its cell (42.0, -8.6) is in Portugal,
+        an hour behind. Days must be dated where the stay is."""
+        with patch(
+            "backend.integrations.weather.client.httpx.get",
+            return_value=_answer(zone="Europe/Madrid"),
+        ) as get:
+            client.forecast(42.048, -8.646)
+        assert get.call_args.kwargs["params"]["timezone"] == "Europe/Madrid"
+
+    def test_one_cell_on_both_sides_of_a_border_is_two_forecasts(self, weather_on):
+        with patch("backend.integrations.weather.client.httpx.get", return_value=_answer()) as get:
+            client.forecast(42.048, -8.646)  # Spain
+            client.forecast(42.02, -8.63)  # Portugal, same cell
+        assert get.call_count == 2
 
     def test_a_nearby_point_is_answered_from_the_cache(self, weather_on):
         with patch("backend.integrations.weather.client.httpx.get", return_value=_answer()) as get:
@@ -193,7 +218,7 @@ class TestApi:
             body = auth_client.get(self._url()).json()
         assert body["available"] is True
         assert body["hours"][1] == {
-            "time": "2026-12-22T10:00",
+            "at": "2026-12-22T13:00:00Z",
             "code": 61,
             "temp_c": 26,
             "rain_chance": 70,
@@ -239,6 +264,9 @@ class TestDefault:
             [
                 sys.executable,
                 "-c",
+                # A developer's .env may set WEATHER_URL (empty, or their own
+                # server); the default is what applies when nothing does.
+                "import dotenv; dotenv.load_dotenv = lambda *a, **k: False; "
                 "from backend.config import settings; print(settings.WEATHER_URL)",
             ],
             env=env,

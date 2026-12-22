@@ -79,10 +79,14 @@ export function forgetForecasts(): void {
   forecasts.clear();
 }
 
-/** The hour an item at `time` (HH:MM, wall clock at the place) falls in on
- * `date`: 10:30 reads the 10:00 forecast. */
-export function hourAt(hours: WeatherHour[], date: string, time: string | null): WeatherHour | undefined {
-  if (!time || !/^\d{2}:\d{2}/.test(time)) return undefined;
-  const stamp = `${date}T${time.slice(0, 2)}:00`;
-  return hours.find((h) => h.time === stamp);
+/** The forecast hour an instant falls in (10:30 reads the 10:00 hour).
+ * Matched by instant, not by a wall clock, so no zone can pair an item with
+ * another place's hour. */
+export function hourAt(hours: WeatherHour[], at: Date | null): WeatherHour | undefined {
+  if (!at) return undefined;
+  const t = at.getTime();
+  return hours.find((h) => {
+    const start = Date.parse(h.at);
+    return start <= t && t < start + 3_600_000;
+  });
 }

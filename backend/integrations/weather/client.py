@@ -12,19 +12,27 @@ reasoning (self-host it) does not carry over.
 
 Answers are cached per ~10 km cell for an hour, so everyone on a trip — and
 every reload of the Today screen — costs one request an hour at most; callers
-arriving together for one cell wait for the first one's answer. Days and hours
-are in the place's own timezone (``timezone=auto``), the same zone the Today
-screen reads "today" and an item's time in, so an item at 10:30 is matched to
-the 10:00 hour by its wall clock alone.
+arriving together for one cell wait for the first one's answer.
+
+Days are dated in the zone of the **original** point, worked out here as the
+stays work theirs out (``airports.timezone``) and sent explicitly: Open-Meteo's
+``timezone=auto`` would read the rounded cell's zone, which near a border is
+the neighbour's (a Galician point rounds into Portugal, an hour apart). Hours
+come back as real instants (``timeformat=unixtime``), so the Today screen
+matches an item to its hour by instant, never by a wall clock that may belong
+to another zone.
 """
 
 import logging
 import threading
 import time
 from concurrent.futures import Future
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 import httpx
 
+from ...airports.timezone import get_timezone_for_coords
 from ...config import settings
 
 logger = logging.getLogger(__name__)
@@ -35,12 +43,13 @@ FORECAST_DAYS = 3
 
 _CACHE_TTL_SECONDS = 3600.0
 _CACHE_MAX_ENTRIES = 512
-_cache: dict[tuple[float, float], tuple[float, dict]] = {}
+# Keyed on (cell, zone): one cell can straddle a border.
+_cache: dict[tuple[float, float, str], tuple[float, dict]] = {}
 _cache_lock = threading.Lock()
 # The request under way for a cell, if any: callers arriving meanwhile wait
 # for its answer — a failure included — instead of asking again. Removed as
 # soon as it settles, so nothing here outlives a request.
-_inflight: dict[tuple[float, float], Future] = {}
+_inflight: dict[tuple[float, float, str], Future] = {}
 
 
 def base_url() -> str:
@@ -63,7 +72,7 @@ def _cell(lat: float, lon: float) -> tuple[float, float]:
     return (round(lat, 1), round(lon, 1))
 
 
-def _ask(lat: float, lon: float) -> dict | None:
+def _ask(lat: float, lon: float, zone: str) -> dict | None:
     try:
         response = httpx.get(
             f"{base_url()}/v1/forecast",
@@ -79,16 +88,20 @@ def _ask(lat: float, lon: float) -> dict | None:
                     )
                 ),
                 "hourly": ",".join(("weather_code", "temperature_2m", "precipitation_probability")),
-                "timezone": "auto",
+                "timezone": zone,
+                "timeformat": "unixtime",
                 "forecast_days": FORECAST_DAYS,
             },
             timeout=_TIMEOUT,
         )
         response.raise_for_status()
         body = response.json()
+        tz = ZoneInfo(body.get("timezone") or zone)
         daily = body["daily"]
         days = []
-        for i, date in enumerate(daily["time"]):
+        for i, stamp in enumerate(daily["time"]):
+            # Local midnight as an instant: its date where the place is.
+            date = datetime.fromtimestamp(int(stamp), tz).date().isoformat()
             code = daily["weather_code"][i]
             high = daily["temperature_2m_max"][i]
             low = daily["temperature_2m_min"][i]
@@ -116,7 +129,10 @@ def _ask(lat: float, lon: float) -> dict | None:
             rain = rains[i] if i < len(rains) else None
             hours.append(
                 {
-                    "time": stamp,  # YYYY-MM-DDTHH:00, wall clock at the place
+                    # The hour's start as a UTC instant.
+                    "at": datetime.fromtimestamp(int(stamp), UTC)
+                    .isoformat()
+                    .replace("+00:00", "Z"),
                     "code": int(code),
                     "temp_c": round(float(temp)),
                     "rain_chance": None if rain is None else int(rain),
@@ -133,7 +149,8 @@ def forecast(lat: float, lon: float) -> dict | None:
     service failed)."""
     if not is_configured():
         return None
-    key = _cell(lat, lon)
+    zone = get_timezone_for_coords(lat, lon) or "UTC"
+    key = (*_cell(lat, lon), zone)
     with _cache_lock:
         hit = _cache.get(key)
         if hit and time.monotonic() - hit[0] < _CACHE_TTL_SECONDS:
@@ -148,7 +165,7 @@ def forecast(lat: float, lon: float) -> dict | None:
         return pending.result()
     answer = None
     try:
-        answer = _ask(*key)
+        answer = _ask(key[0], key[1], zone)
     finally:
         with _cache_lock:
             # A failure is not cached: the service may be back in a minute.
