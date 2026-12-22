@@ -52,7 +52,11 @@ class TestTheOngoingTripIsAlwaysOn:
             today = moment.astimezone(HOTEL_ZONE).date()
             offset = (today - first).days
             assert 0 <= offset < check_out, (moment, offset)
-            pinned = [i for i in trip["plan"]["items"] if i.get("day") == offset and "lat" in i]
+            pinned = [
+                i
+                for i in trip["plan"]["items"]
+                if i.get("day") == offset and i.get("lat") is not None and i.get("lon") is not None
+            ]
             assert pinned, (moment, offset)
 
     def test_for_a_visitor_anywhere_the_trip_has_started_and_not_ended(self):
