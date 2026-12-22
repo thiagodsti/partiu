@@ -29,6 +29,17 @@ export interface TodayEvent {
   /** A second line: route, seat, address. */
   detail?: string;
   href?: string;
+  /** Where it happens, for the weather at its hour: the stay, the station,
+   * the rental counter, the item's pin. */
+  point?: { lat: number; lon: number };
+  /** A flight's airport (departure, or arrival for a landing), whose position
+   * the page looks up: a flight carries only the code. */
+  airport?: string;
+}
+
+/** A pin, or nothing when either coordinate is missing. */
+function pin(p: { lat?: number | null; lon?: number | null } | null | undefined): { lat: number; lon: number } | undefined {
+  return p && p.lat != null && p.lon != null ? { lat: p.lat, lon: p.lon } : undefined;
 }
 
 const SEGMENT_ICON: Record<string, string> = { train: '🚆', bus: '🚌', ferry: '⛴️', car: '🚗' };
@@ -181,6 +192,7 @@ export function eventsOn(date: string, data: DayData): TodayEvent[] {
           .filter(Boolean)
           .join(' · ') || undefined,
         href: `#/trips/${data.tripId}/flights/${f.id}`,
+        airport: f.departure_airport,
       });
     } else if (arr && dateKeyIn(arr, bookingZone(f.arrival_timezone)) === date) {
       // An overnight flight lands today: the arrival is today's event.
@@ -191,6 +203,7 @@ export function eventsOn(date: string, data: DayData): TodayEvent[] {
         time: timeIn(arr, bookingZone(f.arrival_timezone)),
         title: `✈️ ${f.flight_number} → ${f.arrival_airport}`,
         href: `#/trips/${data.tripId}/flights/${f.id}`,
+        airport: f.arrival_airport,
       });
     }
   }
@@ -205,28 +218,29 @@ export function eventsOn(date: string, data: DayData): TodayEvent[] {
       time: timeIn(dep, bookingZone(s.departure.timezone)),
       title: `${SEGMENT_ICON[s.type] ?? '→'} ${s.departure.name} → ${s.arrival.name}`,
       detail: [s.operator, s.number, s.seat].filter(Boolean).join(' · ') || undefined,
+      point: pin(s.departure),
     });
   }
 
   for (const st of data.stays) {
     if (st.check_in_date === date) {
       const at = new Date(st.check_in_datetime);
-      out.push({ key: `ci-${st.id}`, kind: 'check_in', at, time: timeIn(at, bookingZone(st.place.timezone)), title: `🛏 ${st.place.name}`, detail: st.place.address ?? undefined });
+      out.push({ key: `ci-${st.id}`, kind: 'check_in', at, time: timeIn(at, bookingZone(st.place.timezone)), title: `🛏 ${st.place.name}`, detail: st.place.address ?? undefined, point: pin(st.place) });
     }
     if (st.check_out_date === date) {
       const at = new Date(st.check_out_datetime);
-      out.push({ key: `co-${st.id}`, kind: 'check_out', at, time: timeIn(at, bookingZone(st.place.timezone)), title: `🧳 ${st.place.name}` });
+      out.push({ key: `co-${st.id}`, kind: 'check_out', at, time: timeIn(at, bookingZone(st.place.timezone)), title: `🧳 ${st.place.name}`, point: pin(st.place) });
     }
   }
 
   for (const r of data.rentals) {
     if (r.pickup_date === date) {
       const at = new Date(r.pickup_datetime);
-      out.push({ key: `rp-${r.id}`, kind: 'pickup', at, time: timeIn(at, bookingZone(r.pickup.timezone)), title: `🚙 ${r.vendor}`, detail: r.pickup.name });
+      out.push({ key: `rp-${r.id}`, kind: 'pickup', at, time: timeIn(at, bookingZone(r.pickup.timezone)), title: `🚙 ${r.vendor}`, detail: r.pickup.name, point: pin(r.pickup) });
     }
     if (r.dropoff_date === date) {
       const at = new Date(r.dropoff_datetime);
-      out.push({ key: `rd-${r.id}`, kind: 'dropoff', at, time: timeIn(at, bookingZone(r.dropoff.timezone)), title: `🚙 ${r.vendor}`, detail: r.dropoff.name });
+      out.push({ key: `rd-${r.id}`, kind: 'dropoff', at, time: timeIn(at, bookingZone(r.dropoff.timezone)), title: `🚙 ${r.vendor}`, detail: r.dropoff.name, point: pin(r.dropoff) });
     }
   }
 
@@ -240,6 +254,7 @@ export function eventsOn(date: string, data: DayData): TodayEvent[] {
       title: it.title,
       // The place only when it says something the title does not.
       detail: it.place_name && it.place_name !== it.title ? it.place_name : undefined,
+      point: pin(it),
     });
   }
 

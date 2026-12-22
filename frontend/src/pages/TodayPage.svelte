@@ -38,8 +38,8 @@
   import DayMap from '../components/DayMap.svelte';
   import DayWeather from '../components/DayWeather.svelte';
   import { currentUser } from '../lib/authStore';
-  import { describeWeather, forecastFor, hourAt, spotKey, weatherSpot } from '../lib/weather';
-  import type { WeatherDay, WeatherHour } from '../api/client';
+  import { dayPlaces, type DayPlace, describeWeather, eventSpot, forecastFor, hourAt, spotKey, weatherSpot, type WeatherSpot } from '../lib/weather';
+  import { airportsApi, type Forecast, type WeatherDay } from '../api/client';
 
   interface Props {
     params: { id: string };
@@ -151,47 +151,6 @@
 
   const tripDay = $derived(trip ? tripDayOf(trip, today) : null);
 
-  /** Today's and tomorrow's weather where they are spent (lib/weather),
-   * only when the server has a forecast service. A day without a pinned stay
-   * or city shows none. */
-  let weather = $state<Record<string, WeatherDay>>({});
-  // Each day's hours from its own spot, so an item's hour is read where the
-  // day is spent.
-  let weatherHours = $state<Record<string, WeatherHour[]>>({});
-  // Which days and places `weather` was read for (not reactive on purpose).
-  let weatherFor = '';
-  $effect(() => {
-    if (!$currentUser?.weather || loading) return;
-    const wanted = [today, tomorrow];
-    const spots = wanted.map((d) => weatherSpot(stays, stops, d));
-    // Another place (another trip, a moved stay): what is shown belongs to the
-    // old one, so it goes before the new answer arrives.
-    const where = wanted.map((d, i) => `${d}@${spots[i] ? spotKey(spots[i]) : '-'}`).join('|');
-    if (where !== weatherFor) {
-      weatherFor = where;
-      weather = {};
-      weatherHours = {};
-    }
-    let live = true;
-    Promise.all(
-      spots.map((spot) => (spot ? forecastFor(spot) : Promise.resolve({ days: [], hours: [] }))),
-    ).then((answers) => {
-      if (!live) return;
-      const found: Record<string, WeatherDay> = {};
-      const hours: Record<string, WeatherHour[]> = {};
-      wanted.forEach((d, i) => {
-        const day = answers[i].days.find((w) => w.date === d);
-        if (day) found[d] = day;
-        hours[d] = answers[i].hours;
-      });
-      weather = found;
-      weatherHours = hours;
-    });
-    return () => {
-      live = false;
-    };
-  });
-
   /** The city of the day: the planner's stop slept in, else the stay's. */
   const city = $derived.by(() => {
     const stop =
@@ -222,6 +181,57 @@
   const pinOf = $derived(new Map(walk.filter((w) => w.number).map((w) => [w.key, w.number!])));
   const tomorrowWalk = $derived(dayWalk(tomorrow, tomorrowEvents, items, stays));
   const tomorrowPinOf = $derived(new Map(tomorrowWalk.filter((w) => w.number).map((w) => [w.key, w.number!])));
+
+  /** The weather, only when the server has a forecast service (lib/weather):
+   * each day's for where it is spent — the morning's place and the night's
+   * on a travel day — and beside every timed thing, the hour's where that
+   * thing happens (Lisbon for the check-out, Florianópolis for the check-in).
+   * One request per ~11 km cell, kept by `forecastFor`. */
+  let forecasts = $state<Record<string, Forecast>>({});
+  let airportSpots = $state<Record<string, WeatherSpot>>({});
+  const weatherOn = $derived(!!$currentUser?.weather && !loading);
+  const todayPlaces = $derived(dayPlaces(stays, stops, today));
+  const tomorrowPlaces = $derived(dayPlaces(stays, stops, tomorrow));
+  const todaySpot = $derived(weatherSpot(stays, stops, today));
+  const tomorrowSpot = $derived(weatherSpot(stays, stops, tomorrow));
+
+  // The airports of today's and tomorrow's flights, looked up once each.
+  $effect(() => {
+    if (!weatherOn) return;
+    const codes = [...todayEvents, ...tomorrowEvents].map((e) => e.airport).filter((c): c is string => !!c);
+    for (const code of new Set(codes)) {
+      if (untrack(() => code in airportSpots)) continue;
+      airportsApi
+        .get(code)
+        .then((a) => {
+          if (a.latitude != null && a.longitude != null) {
+            airportSpots = { ...airportSpots, [code]: { lat: a.latitude, lon: a.longitude } };
+          }
+        })
+        .catch(() => {});
+    }
+  });
+
+  $effect(() => {
+    if (!weatherOn) return;
+    const spots = [
+      ...todayPlaces.map((p) => p.spot),
+      ...tomorrowPlaces.map((p) => p.spot),
+      // Only timed things have an hour to show.
+      ...todayEvents.filter((e) => e.at).map((e) => eventSpot(e, airportSpots, todaySpot)),
+      ...tomorrowEvents.filter((e) => e.at).map((e) => eventSpot(e, airportSpots, tomorrowSpot)),
+    ].filter((s): s is WeatherSpot => !!s);
+    for (const spot of spots) {
+      const key = spotKey(spot);
+      forecastFor(spot).then((answer) => {
+        if (untrack(() => forecasts[key]) !== answer) forecasts = { ...forecasts, [key]: answer };
+      });
+    }
+  });
+
+  function dayWeather(spot: WeatherSpot, date: string): WeatherDay | undefined {
+    return forecasts[spotKey(spot)]?.days.find((d) => d.date === date);
+  }
 
   function isPast(e: TodayEvent): boolean {
     return !!e.at && e.at.getTime() < now.getTime();
@@ -278,10 +288,11 @@
   {#snippet actions()}<PresenceBadges {viewers} />{/snippet}
 </TopNav>
 
-<!-- Only the planner's items: they happen in the day's city, where the
-     forecast is for. A flight, a leg or a check-out may be somewhere else. -->
-{#snippet hourWeather(date: string, e: TodayEvent)}
-  {@const hour = e.kind === 'item' ? hourAt(weatherHours[date] ?? [], e.at) : undefined}
+<!-- The hour's weather where the thing happens: a check-out in Lisbon reads
+     Lisbon's, the check-in that night Florianópolis's. -->
+{#snippet hourWeather(e: TodayEvent, daySpot: WeatherSpot | null)}
+  {@const spot = eventSpot(e, airportSpots, daySpot)}
+  {@const hour = spot ? hourAt(forecasts[spotKey(spot)]?.hours ?? [], e.at) : undefined}
   {#if hour}
     {@const look = describeWeather(hour.code)}
     <span
@@ -293,6 +304,18 @@
           class="today-hour-rain"> 💧{hour.rain_chance}%</span
         >{/if}</span
     >
+  {/if}
+{/snippet}
+
+<!-- A day's forecast; on a travel day one line per place, named. -->
+{#snippet daysWeather(places: DayPlace[], date: string, testid: string)}
+  {@const shown = places.map((p) => ({ name: p.name, day: dayWeather(p.spot, date) })).filter((p) => p.day)}
+  {#if shown.length}
+    <div class="today-weather" data-testid={testid}>
+      {#each shown as p, i (i)}
+        <DayWeather day={p.day!} place={places.length > 1 ? `${i ? '→ ' : ''}${p.name}` : undefined} />
+      {/each}
+    </div>
   {/if}
 {/snippet}
 
@@ -309,7 +332,7 @@
         {#if tripDay}{$t('today.day_of', { values: { n: tripDay.n, total: tripDay.total } })}{/if}
         {#if city}<span> · 📍 {city}</span>{/if}
       </p>
-      {#if weather[today]}<DayWeather day={weather[today]} testid="today-weather" />{/if}
+      {@render daysWeather(todayPlaces, today, 'today-weather')}
     </header>
 
     {#if partial}
@@ -344,7 +367,7 @@
                 {#if e.href}<a href={e.href}>{e.title}</a>{:else}{e.title}{/if}
                 {#if e.detail}<span class="today-detail">{e.detail}</span>{/if}
               </span>
-              {@render hourWeather(today, e)}
+              {@render hourWeather(e, todaySpot)}
             </li>
           {/each}
         </ol>
@@ -436,7 +459,7 @@
     {#if trip.end_date && tomorrow <= trip.end_date}
       <section class="today-section" aria-labelledby="today-tomorrow">
         <h2 id="today-tomorrow">{$t('today.tomorrow_title', { values: { date: longDate(tomorrow) } })}</h2>
-        {#if weather[tomorrow]}<DayWeather day={weather[tomorrow]} testid="tomorrow-weather" />{/if}
+        {@render daysWeather(tomorrowPlaces, tomorrow, 'tomorrow-weather')}
         {#if tomorrowEvents.length}
           <ol class="today-list compact">
             {#each tomorrowEvents as e (e.key)}
@@ -447,7 +470,7 @@
                   {e.title}
                   {#if e.detail}<span class="today-detail">{e.detail}</span>{/if}
                 </span>
-                {@render hourWeather(tomorrow, e)}
+                {@render hourWeather(e, tomorrowSpot)}
               </li>
             {/each}
           </ol>
@@ -479,6 +502,11 @@
     border: 1px solid var(--warning);
     border-radius: var(--radius-md, 8px);
     color: var(--text-secondary);
+  }
+  .today-weather {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
   /* Beside a timed item: the weather at that hour, quiet, never a colour. */
   .today-hour-weather {

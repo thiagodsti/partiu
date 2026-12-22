@@ -3,7 +3,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const { mockForecast } = vi.hoisted(() => ({ mockForecast: vi.fn() }));
 vi.mock('../api/client', () => ({ weatherApi: { forecast: mockForecast } }));
 
-import { describeWeather, forecastFor, forgetForecasts, hourAt, spotKey, weatherSpot } from './weather';
+import { dayPlaces, describeWeather, eventSpot, forecastFor, forgetForecasts, hourAt, spotKey, weatherSpot } from './weather';
+import type { TodayEvent } from './today';
 import type { PlanStop, TripStay } from '../api/types';
 
 const stay = (inDate: string, outDate: string, lat: number | null, lon: number | null) =>
@@ -13,8 +14,8 @@ const stay = (inDate: string, outDate: string, lat: number | null, lon: number |
     check_out_date: outDate,
     place: { name: 'Hotel', lat, lon },
   }) as unknown as TripStay;
-const stop = (start: string, end: string, lat: number | null, lon: number | null) =>
-  ({ id: start, name: 'City', start_date: start, end_date: end, lat, lon }) as unknown as PlanStop;
+const stop = (start: string, end: string, lat: number | null, lon: number | null, name = 'City') =>
+  ({ id: start, name, start_date: start, end_date: end, lat, lon }) as unknown as PlanStop;
 
 describe('weatherSpot', () => {
   it("is the night's stay first", () => {
@@ -32,6 +33,51 @@ describe('weatherSpot', () => {
     const stays = [stay('2026-12-21', '2026-12-23', null, null)];
     expect(weatherSpot(stays, [stop('2026-12-21', '2026-12-23', 3, 4)], '2026-12-22')).toEqual({ lat: 3, lon: 4 });
     expect(weatherSpot(stays, [], '2026-12-22')).toBeNull();
+  });
+});
+
+describe('dayPlaces', () => {
+  // Wake up in Lisbon, sleep in Florianópolis.
+  const lisbon = stay('2026-12-22', '2026-12-23', 38.79, -9.12);
+  const floripa = stay('2026-12-23', '2027-01-15', -27.59, -48.51);
+  const stops = [stop('2026-12-22', '2026-12-23', 38.72, -9.14, 'Lisboa'), stop('2026-12-23', '2027-01-15', -27.6, -48.55, 'Florianópolis')];
+
+  it('on a travel day is the morning and the night, named by the city slept in', () => {
+    expect(dayPlaces([lisbon, floripa], stops, '2026-12-23')).toEqual([
+      { spot: { lat: 38.79, lon: -9.12 }, name: 'Lisboa' },
+      { spot: { lat: -27.59, lon: -48.51 }, name: 'Florianópolis' },
+    ]);
+  });
+
+  it('names a stay when the planner has no city', () => {
+    expect(dayPlaces([lisbon, floripa], [], '2026-12-23').map((p) => p.name)).toEqual(['Hotel', 'Hotel']);
+  });
+
+  it('is one place on an ordinary day, and on a move across town', () => {
+    expect(dayPlaces([lisbon, floripa], stops, '2026-12-24')).toEqual([{ spot: { lat: -27.59, lon: -48.51 }, name: '' }]);
+    const acrossTown = stay('2026-12-23', '2026-12-26', 38.71, -9.14);
+    expect(dayPlaces([lisbon, acrossTown], [], '2026-12-23')).toHaveLength(1);
+  });
+
+  it('is nothing when nothing is pinned', () => {
+    expect(dayPlaces([stay('2026-12-22', '2026-12-24', null, null)], [], '2026-12-23')).toEqual([]);
+  });
+});
+
+describe('eventSpot', () => {
+  const ev = (over: Partial<TodayEvent>) => ({ key: 'k', kind: 'item', at: null, time: null, title: 't', ...over }) as TodayEvent;
+  const day = { lat: 1, lon: 1 };
+
+  it("is the event's own place, then its airport's", () => {
+    expect(eventSpot(ev({ kind: 'check_out', point: { lat: 2, lon: 2 } }), {}, day)).toEqual({ lat: 2, lon: 2 });
+    expect(eventSpot(ev({ kind: 'flight', airport: 'LIS' }), { LIS: { lat: 3, lon: 3 } }, day)).toEqual({ lat: 3, lon: 3 });
+  });
+
+  it("is the day's place only for a planner item without a pin", () => {
+    expect(eventSpot(ev({ kind: 'item' }), {}, day)).toEqual(day);
+    // An airport not looked up yet is not the day's place: it may be far away.
+    expect(eventSpot(ev({ kind: 'flight', airport: 'FLN' }), {}, day)).toBeNull();
+    expect(eventSpot(ev({ kind: 'check_in' }), {}, day)).toBeNull();
   });
 });
 

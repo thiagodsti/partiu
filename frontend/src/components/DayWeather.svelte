@@ -7,12 +7,15 @@
   interface Props {
     day: WeatherDay;
     testid?: string;
+    /** The place's name, on a travel day's two lines. */
+    place?: string;
   }
-  const { day, testid = 'day-weather' }: Props = $props();
+  const { day, testid = 'day-weather', place }: Props = $props();
   const look = $derived(describeWeather(day.code));
 </script>
 
 <p class="day-weather" data-testid={testid}>
+  {#if place}<span class="day-weather-place">{place}</span>{/if}
   <span class="day-weather-icon" aria-hidden="true">{look.icon}</span>
   <span>{$t(`weather.${look.key}`)}</span>
   <span class="day-weather-temp" aria-label={$t('weather.temps', { values: { max: day.max_c, min: day.min_c } })}
@@ -32,6 +35,10 @@
     margin: 0;
     color: var(--text-secondary);
     font-size: 0.9rem;
+  }
+  .day-weather-place {
+    color: var(--text);
+    font-weight: 600;
   }
   .day-weather-icon {
     font-size: 1.2rem;
