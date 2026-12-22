@@ -621,12 +621,21 @@ export const directionsApi = {
     for (let start = 0; start < points.length - 1; start += DIRECTIONS_MAX_POINTS - 1) {
       runs.push(points.slice(start, start + DIRECTIONS_MAX_POINTS));
     }
-    const answers = await Promise.all(
+    const answers = await Promise.allSettled(
       runs.map((run) =>
         post<DirectionsResponse>('/api/directions', { points: run.map(([lat, lon]) => ({ lat, lon })) }),
       ),
     );
-    return { available: answers.every((a) => a.available), legs: answers.flatMap((a) => a.legs) };
+    // One run failing leaves its legs straight lines, not the whole day.
+    if (answers.every((a) => a.status === 'rejected')) throw (answers[0] as PromiseRejectedResult).reason;
+    return {
+      available: answers.some((a) => a.status === 'fulfilled' && a.value.available),
+      legs: answers.flatMap((a, i) =>
+        a.status === 'fulfilled' && a.value.available
+          ? a.value.legs
+          : Array<null>(runs[i].length - 1).fill(null),
+      ),
+    };
   },
 };
 

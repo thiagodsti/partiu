@@ -93,6 +93,7 @@
     open = false;
     searching = false;
     noneNear = false;
+    searchFailed = false;
   });
 
   async function runSearch(q: string) {
@@ -144,6 +145,7 @@
     onchange({ name: text, lat: null, lon: null, country_code: null, address: null });
     highlighted = -1;
     noneNear = false;
+    searchFailed = false;
     // Whatever was still on its way answers a query that is no longer there.
     requestSeq++;
     searching = false;
