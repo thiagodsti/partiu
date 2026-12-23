@@ -101,12 +101,20 @@ describe('forecastFor', () => {
   const HOURS = [{ at: '2026-12-22T13:00:00Z', code: 2, temp_c: 27, rain_chance: 0 }];
   const FULL = { days: DAYS, hours: HOURS };
 
-  it('asks once per ~11 km cell', async () => {
+  it('asks once per spot', async () => {
     mockForecast.mockResolvedValue({ available: true, ...FULL });
     expect(await forecastFor({ lat: -27.604, lon: -48.466 })).toEqual(FULL);
-    expect(await forecastFor({ lat: -27.61, lon: -48.47 })).toEqual(FULL);
+    expect(await forecastFor({ lat: -27.60401, lon: -48.46601 })).toEqual(FULL);
     expect(mockForecast).toHaveBeenCalledTimes(1);
-    expect(spotKey({ lat: -27.604, lon: -48.466 })).toBe('-27.6,-48.5');
+    expect(spotKey({ lat: -27.604, lon: -48.466 })).toBe('-27.6040,-48.4660');
+  });
+
+  it('keeps two spots of one cell apart: near a border they are two zones', async () => {
+    // Galicia and northern Portugal share the cell (42.0, -8.6).
+    mockForecast.mockResolvedValue({ available: true, ...FULL });
+    await forecastFor({ lat: 42.048, lon: -8.646 });
+    await forecastFor({ lat: 42.02, lon: -8.63 });
+    expect(mockForecast).toHaveBeenCalledTimes(2);
   });
 
   it('asks again after half an hour', async () => {

@@ -248,13 +248,9 @@ test('with a forecast service, today and tomorrow show their weather', async ({ 
       /🌧️\s*13°\s*💧70%/,
     );
     // The days are read at the hotel; a pinned item at its own place (Belém,
-    // Sintra) — one request per ~11 km cell, never two for one.
-    const cellOf = (u: string) => {
-      const q = new URL(u).searchParams;
-      return `${Number(q.get('lat')).toFixed(1)},${Number(q.get('lon')).toFixed(1)}`;
-    };
+    // Sintra) — each place asked once.
     expect(asked.some((u) => u.includes('lat=38.7108') && u.includes('lon=-9.1416'))).toBe(true);
-    expect(new Set(asked.map(cellOf)).size).toBe(asked.length);
+    expect(new Set(asked).size).toBe(asked.length);
   } finally {
     await page.request.delete(`/api/trips/${tripId}`);
   }

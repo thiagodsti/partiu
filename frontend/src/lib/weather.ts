@@ -81,9 +81,13 @@ function previousDay(date: string): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** ~11 km, the server's cache cell: two spots in one cell are one request. */
+/** A spot as the server is asked for it (four decimals). Not the ~11 km cell:
+ * the server keys its cache on the cell *and* the place's timezone, so near a
+ * border two spots of one cell can be two forecasts dated in different zones.
+ * Spots of one cell still cost the forecast service one request (the server's
+ * cache). */
 export function spotKey(spot: WeatherSpot): string {
-  return `${spot.lat.toFixed(1)},${spot.lon.toFixed(1)}`;
+  return `${spot.lat.toFixed(4)},${spot.lon.toFixed(4)}`;
 }
 
 /** A WMO weather code as an icon and a locale key (`weather.<key>`). */
