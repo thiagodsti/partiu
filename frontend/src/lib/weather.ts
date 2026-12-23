@@ -3,7 +3,8 @@
  * (Open-Meteo through the server). */
 import type { PlanStop, TripStay } from '../api/types';
 import { weatherApi, type Forecast, type WeatherHour } from '../api/client';
-import { stayForNight } from './today';
+import { stayForNight, type TodayEvent } from './today';
+import { kmBetween } from './distance';
 
 export interface WeatherSpot {
   lat: number;
@@ -26,9 +27,67 @@ export function weatherSpot(stays: TripStay[], stops: PlanStop[], date: string):
   return null;
 }
 
-/** ~11 km, the server's cache cell: two spots in one cell are one request. */
+/** A place a day is spent in, named for the header when there are two. */
+export interface DayPlace {
+  spot: WeatherSpot;
+  name: string;
+}
+
+/** Past this, waking up in one place and sleeping in another is a travel day
+ * whose two forecasts both matter (Lisbon in the morning, Florianópolis at
+ * night); a hotel across town is one forecast. */
+export const TRAVEL_DAY_KM = 50;
+
+/** The places a day's forecast is shown for: on a travel day the morning's
+ * (the stay checked out of, else last night's) and the night's, in that
+ * order; otherwise the one `weatherSpot` gives. Empty when nothing is pinned. */
+export function dayPlaces(stays: TripStay[], stops: PlanStop[], date: string): DayPlace[] {
+  const before = previousDay(date);
+  const morningStay = stays.find((s) => s.check_out_date === date) ?? stayForNight(stays, before);
+  const nightStay = stayForNight(stays, date);
+  const morning = morningStay && pinOf(morningStay.place);
+  const night = nightStay && pinOf(nightStay.place);
+  if (morning && night && kmBetween([morning.lat, morning.lon], [night.lat, night.lon]) > TRAVEL_DAY_KM) {
+    const cityOfNight = (d: string) => stops.find((s) => s.start_date <= d && d < s.end_date)?.name;
+    return [
+      { spot: morning, name: cityOfNight(before) ?? morningStay.place.name },
+      { spot: night, name: cityOfNight(date) ?? nightStay.place.name },
+    ];
+  }
+  const one = weatherSpot(stays, stops, date);
+  return one ? [{ spot: one, name: '' }] : [];
+}
+
+/** Where an event's hour is read: its own place (the stay, the station, the
+ * counter, the item's pin, the flight's airport), else — a planner item with
+ * no pin — the day's place. */
+export function eventSpot(
+  e: TodayEvent,
+  airports: Record<string, WeatherSpot>,
+  daySpot: WeatherSpot | null,
+): WeatherSpot | null {
+  if (e.point) return e.point;
+  if (e.airport) return airports[e.airport] ?? null;
+  return e.kind === 'item' ? daySpot : null;
+}
+
+function pinOf(p: { lat: number | null; lon: number | null }): WeatherSpot | null {
+  return p.lat != null && p.lon != null ? { lat: p.lat, lon: p.lon } : null;
+}
+
+function previousDay(date: string): string {
+  const d = new Date(`${date}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/** A spot as the server is asked for it (four decimals). Not the ~11 km cell:
+ * the server keys its cache on the cell *and* the place's timezone, so near a
+ * border two spots of one cell can be two forecasts dated in different zones.
+ * Spots of one cell still cost the forecast service one request (the server's
+ * cache). */
 export function spotKey(spot: WeatherSpot): string {
-  return `${spot.lat.toFixed(1)},${spot.lon.toFixed(1)}`;
+  return `${spot.lat.toFixed(4)},${spot.lon.toFixed(4)}`;
 }
 
 /** A WMO weather code as an icon and a locale key (`weather.<key>`). */

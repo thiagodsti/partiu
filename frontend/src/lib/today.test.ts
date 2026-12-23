@@ -92,6 +92,46 @@ describe('today', () => {
     expect(e.detail).toBe('CP · AP 131');
   });
 
+  it('each event says where it happens, for the weather at its hour', () => {
+    const lisbon = stay({ id: 'lx', check_in_date: '2026-12-22', check_out_date: '2026-12-23', check_out_datetime: '2026-12-23T12:00:00Z' });
+    const floripa = stay({
+      id: 'fl',
+      place: { name: 'Casa', address: null, lat: -27.59, lon: -48.51, timezone: 'America/Sao_Paulo', country_code: 'BR' },
+      check_in_date: '2026-12-23',
+      check_in_datetime: '2026-12-23T22:00:00Z',
+      check_out_date: '2027-01-15',
+      check_out_datetime: '2027-01-15T14:00:00Z',
+    });
+    const pinned = { ...item('i1', '2026-12-23', '09:00', 'Belém'), lat: 38.69, lon: -9.21 } as PlanItem;
+    const loose = item('i2', '2026-12-23', '10:00', 'Coffee');
+    const events = eventsOn('2026-12-23', {
+      tripId: 't1',
+      flights: [flight({ departure_datetime: '2026-12-23T11:05:00Z', arrival_datetime: '2026-12-23T22:10:00Z', departure_airport: 'LIS', arrival_airport: 'FLN', departure_timezone: 'Europe/Lisbon', arrival_timezone: 'America/Sao_Paulo' })],
+      segments: [],
+      stays: [lisbon, floripa],
+      rentals: [],
+      items: [pinned, loose],
+    });
+    const by = Object.fromEntries(events.map((e) => [e.key, e]));
+    expect(by['co-lx'].point).toEqual({ lat: 38.71, lon: -9.14 });
+    expect(by['ci-fl'].point).toEqual({ lat: -27.59, lon: -48.51 });
+    expect(by['f-f1'].airport).toBe('LIS');
+    expect(by['i-i1'].point).toEqual({ lat: 38.69, lon: -9.21 });
+    expect(by['i-i2'].point).toBeUndefined();
+  });
+
+  it('an overnight landing reads the arrival airport', () => {
+    const [e] = eventsOn('2027-01-16', {
+      tripId: 't1',
+      flights: [flight({ departure_datetime: '2027-01-15T19:20:00Z', arrival_datetime: '2027-01-16T05:15:00Z', departure_airport: 'GRU', arrival_airport: 'LIS', departure_timezone: 'America/Sao_Paulo', arrival_timezone: 'Europe/Lisbon' })],
+      segments: [],
+      stays: [],
+      rentals: [],
+      items: [],
+    });
+    expect(e.airport).toBe('LIS');
+  });
+
   it('a cancelled flight is not on the day', () => {
     const events = eventsOn('2026-11-28', {
       tripId: 't1',

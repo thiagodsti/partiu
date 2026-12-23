@@ -247,10 +247,10 @@ test('with a forecast service, today and tomorrow show their weather', async ({ 
     await expect(page.locator('.today-list.compact li').filter({ hasText: 'Sintra' }).getByTestId('hour-weather')).toHaveText(
       /🌧️\s*13°\s*💧70%/,
     );
-    // The night's stay is the same both days: one request, for the hotel.
-    expect(asked).toHaveLength(1);
-    expect(asked[0]).toContain('lat=38.7108');
-    expect(asked[0]).toContain('lon=-9.1416');
+    // The days are read at the hotel; a pinned item at its own place (Belém,
+    // Sintra) — each place asked once.
+    expect(asked.some((u) => u.includes('lat=38.7108') && u.includes('lon=-9.1416'))).toBe(true);
+    expect(new Set(asked).size).toBe(asked.length);
   } finally {
     await page.request.delete(`/api/trips/${tripId}`);
   }
