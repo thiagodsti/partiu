@@ -247,7 +247,7 @@ class TestSignup:
 
     def test_mail_routing_fills_the_new_account(self, auth_client, api_app, oidc):
         """With the admin's mailbox routing by recipient, a new account gets its
-        address on that domain and the provider's e-mail as allowed sender."""
+        address on that domain and no allowed senders, so anyone may mail it."""
         self._enable(auth_client)
         r = auth_client.post(
             "/api/settings",
@@ -261,7 +261,7 @@ class TestSignup:
         _callback(newcomer, query["state"][0])
         settings = newcomer.get("/api/settings").json()
         assert settings["smtp_recipient_address"] == "cleo@example.com"
-        assert settings["smtp_allowed_senders"] == "cleo@gmail.test"
+        assert settings["smtp_allowed_senders"] == ""
         assert settings["mail_route_by_recipient"] is None  # not an admin
 
     def test_without_mail_routing_nothing_is_filled(self, auth_client, api_app, oidc):

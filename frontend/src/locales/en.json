@@ -373,7 +373,7 @@
   "settings.allowed_senders_placeholder": "you@gmail.com, partner@gmail.com",
   "settings.allowed_senders_hint": "Comma-separated list of email addresses allowed to forward to you. Leave blank to accept from anyone.",
   "settings.mail_route_by_recipient": "Route the mail in my mailbox by recipient",
-  "settings.mail_route_by_recipient_hint": "For a domain you own: every user's address (above) forwards to your mailbox, and each mail goes to the user it is addressed to. Mail to an unknown address on the domain is not imported; mail with no address on it stays yours. Accounts made at a single sign-on get their address and the provider's e-mail as allowed sender.",
+  "settings.mail_route_by_recipient_hint": "For a domain you own: every user's address (above) forwards to your mailbox, and each mail goes to the user it is addressed to. Mail to an unknown address on the domain is not imported; mail with no address on it stays yours. Accounts made at a single sign-on get their address, with no allowed senders: anyone can mail it.",
   "settings.airports": "Airport Data",
   "settings.airports_loaded": "{n} airports loaded.",
   "settings.airports_unranked": "{n} airports are missing their size ranking, so airport names in emails may resolve to the wrong airport (a flight from “London” can become London, Ontario). Put an up-to-date airports.csv in data/ and reload.",

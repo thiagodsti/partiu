@@ -212,48 +212,38 @@ def _delivery_address(msg, domain: str, collector_id: int, users: dict) -> list[
     return others or found[:1]
 
 
-def fill_user_addresses(user_id: int, email_address: str | None) -> None:
-    """Give an account made or signed in through the provider its routing fields.
+def fill_user_addresses(user_id: int) -> None:
+    """Give an account made or signed in through the provider its recipient address.
 
-    Only when a collector is set, and only fields still empty: the recipient
-    address becomes ``username@<domain>`` (unless another user has it) and the
-    allowed senders the e-mail the provider vouches for, so a guest can forward
-    bookings from their own address without anyone typing either in.
+    Only when a collector is set, and only if still empty: ``username@<domain>``
+    (unless another user has it). The allowed senders are left alone: empty
+    means anyone, so the user, family or an airline can mail bookings to that
+    address without anyone keeping a list.
     """
     domain = routing_domain()
     if domain is None:
         return
     from ..database import db_write
 
-    sender = (email_address or "").strip().lower()
-    if "@" not in sender:
-        sender = ""
     with db_write() as conn:
         row = conn.execute(
-            """SELECT username, smtp_recipient_address, smtp_allowed_senders
-               FROM users WHERE id = ?""",
+            "SELECT username, smtp_recipient_address FROM users WHERE id = ?",
             (user_id,),
         ).fetchone()
-        if row is None:
+        if row is None or (row["smtp_recipient_address"] or "").strip():
             return
         address = f"{row['username'].strip().lower()}@{domain}"
         if not is_routable_address(address):  # a username such as "ana@elsewhere"
-            address = ""
-        if address and not (row["smtp_recipient_address"] or "").strip():
-            taken = any(
-                other["id"] != user_id
-                and normalize_address(other["smtp_recipient_address"]) == address
-                for other in conn.execute(
-                    "SELECT id, smtp_recipient_address FROM users"
-                    " WHERE smtp_recipient_address IS NOT NULL AND smtp_recipient_address != ''"
-                )
+            return
+        taken = any(
+            other["id"] != user_id and normalize_address(other["smtp_recipient_address"]) == address
+            for other in conn.execute(
+                "SELECT id, smtp_recipient_address FROM users"
+                " WHERE smtp_recipient_address IS NOT NULL AND smtp_recipient_address != ''"
             )
-            if not taken:
-                conn.execute(
-                    "UPDATE users SET smtp_recipient_address = ? WHERE id = ?",
-                    (address, user_id),
-                )
-        if sender and not (row["smtp_allowed_senders"] or "").strip():
+        )
+        if not taken:
             conn.execute(
-                "UPDATE users SET smtp_allowed_senders = ? WHERE id = ?", (sender, user_id)
+                "UPDATE users SET smtp_recipient_address = ? WHERE id = ?",
+                (address, user_id),
             )
