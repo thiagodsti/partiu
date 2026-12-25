@@ -706,6 +706,36 @@ class TestLlmLedger:
         # A new parser version gives it another try.
         assert self._run(user_id, self._mail(), version="new").call_count == 1
 
+    def test_legs_the_validator_drops_count_as_nothing_found(self, test_db):
+        """Like the LATAM requirements mail: a leg with no arrival time."""
+        from backend.database import db_conn
+
+        leg = {
+            "flight_number": "LA4519",
+            "departure_airport": "FLN",
+            "arrival_airport": "ARN",
+            "departure_datetime": datetime(2027, 1, 27, 23, 15, tzinfo=UTC),
+            "arrival_datetime": None,
+            "_times_already_utc": True,
+        }
+        user_id = self._user("ledger7")
+        assert self._run(user_id, self._mail(), side_effect=lambda *a, **k: [leg]).call_count == 1
+        assert self._run(user_id, self._mail()).call_count == 0
+        with db_conn() as conn:
+            assert conn.execute(
+                "SELECT 1 FROM llm_attempts WHERE user_id = ?", (user_id,)
+            ).fetchone()
+
+    def test_trashing_forgets_the_mail(self, test_db):
+        from backend.sync.repository import SyncRepository
+
+        user_id = self._user("ledger8")
+        self._run(user_id, self._mail())
+        SyncRepository().forget_emails(user_id, ["<other@test>"])
+        assert self._run(user_id, self._mail()).call_count == 0
+        SyncRepository().forget_emails(user_id, ["<ledger@test>"])
+        assert self._run(user_id, self._mail()).call_count == 1
+
     def test_per_user(self, test_db):
         self._run(self._user("ledger2"), self._mail())
         assert self._run(self._user("ledger3"), self._mail()).call_count == 1

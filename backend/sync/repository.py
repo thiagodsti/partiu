@@ -80,6 +80,10 @@ class SyncRepository:
                 "DELETE FROM processed_emails WHERE user_id = ? AND email_message_id = ?",
                 [(user_id, mid) for mid in message_ids],
             )
+            conn.executemany(
+                "DELETE FROM llm_attempts WHERE user_id = ? AND email_message_id = ?",
+                [(user_id, mid) for mid in message_ids],
+            )
 
     def get_sync_credentials(self, user_id: int) -> sqlite3.Row | None:
         with db_conn() as conn:
