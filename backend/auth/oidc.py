@@ -488,14 +488,11 @@ class OidcService:
         subject = str(claims["sub"])
         preferred = claims.get("preferred_username")
         preferred = preferred if isinstance(preferred, str) else None
-        email_claim = claims.get("email")
 
         if same_browser:
             self._repository.delete_login(login.state)
             user_id = self._resolve(login, subject, preferred)
-            self._fill_mail_addresses(
-                user_id, email_claim if isinstance(email_claim, str) else None
-            )
+            self._fill_mail_addresses(user_id)
             return CallbackResult(purpose=login.purpose, user_id=user_id)
 
         confirm_token = secrets.token_urlsafe(32)
@@ -536,19 +533,17 @@ class OidcService:
         self._repository.delete_login(login.state)
         assert login.subject is not None
         user_id = self._resolve(login, login.subject, login.preferred_username)
-        # The e-mail claim is not kept between the provider window and the app:
-        # the recipient address is filled now, the sender at a browser sign-in.
-        self._fill_mail_addresses(user_id, None)
+        self._fill_mail_addresses(user_id)
         return PollResult(status="done", purpose=login.purpose, user_id=user_id)
 
     @staticmethod
-    def _fill_mail_addresses(user_id: int, email_address: str | None) -> None:
+    def _fill_mail_addresses(user_id: int) -> None:
         """Mail routing (sync/mail_routing.py) on: give the account its address
-        and allowed sender where still empty. Never fails a sign-in."""
+        where still empty. Never fails a sign-in."""
         try:
             from ..sync.mail_routing import fill_user_addresses
 
-            fill_user_addresses(user_id, email_address)
+            fill_user_addresses(user_id)
         except Exception:
             logger.warning(
                 "OIDC: could not fill mail addresses for user %d", user_id, exc_info=True

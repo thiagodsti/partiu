@@ -280,7 +280,7 @@ class TestFillAddresses:
 
         conn = _users(test_db)
         self._guest(conn)
-        fill_user_addresses(4, "cleo@gmail.test")
+        fill_user_addresses(4)
         assert tuple(self._row(conn, 4)) == (None, None)
 
     def test_fills_empty_fields_only(self, test_db):
@@ -289,10 +289,11 @@ class TestFillAddresses:
         conn = _users(test_db)
         set_collector(1, True)
         self._guest(conn)
-        fill_user_addresses(4, "Cleo@Gmail.test")
-        assert tuple(self._row(conn, 4)) == ("cleo@example.com", "cleo@gmail.test")
+        fill_user_addresses(4)
+        # No allowed senders: anyone may mail the new address.
+        assert tuple(self._row(conn, 4)) == ("cleo@example.com", None)
         # Ana already has both: nothing is overwritten.
-        fill_user_addresses(2, "other@gmail.test")
+        fill_user_addresses(2)
         assert tuple(self._row(conn, 2)) == ("ana@example.com", "ana@gmail.test")
 
     def test_username_that_makes_no_address(self, test_db):
@@ -301,8 +302,8 @@ class TestFillAddresses:
         conn = _users(test_db)
         set_collector(1, True)
         self._guest(conn, username="cleo@elsewhere.test")
-        fill_user_addresses(4, "cleo@gmail.test")
-        assert tuple(self._row(conn, 4)) == (None, "cleo@gmail.test")
+        fill_user_addresses(4)
+        assert tuple(self._row(conn, 4)) == (None, None)
 
     def test_taken_address_with_spaces_is_left_empty(self, test_db):
         from backend.sync.mail_routing import fill_user_addresses, set_collector
@@ -312,7 +313,7 @@ class TestFillAddresses:
         conn.commit()
         set_collector(1, True)
         self._guest(conn)
-        fill_user_addresses(4, None)
+        fill_user_addresses(4)
         assert tuple(self._row(conn, 4)) == (None, None)
 
     def test_taken_address_is_left_empty(self, test_db):
@@ -321,7 +322,7 @@ class TestFillAddresses:
         conn = _users(test_db)
         set_collector(1, True)
         self._guest(conn, username="trips")
-        fill_user_addresses(4, None)
+        fill_user_addresses(4)
         assert tuple(self._row(conn, 4)) == (None, None)
 
 
