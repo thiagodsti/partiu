@@ -663,7 +663,12 @@ def _process_emails(
     Returns a summary dict including ``new_flight_ids`` so callers can
     trigger aircraft lookups for freshly inserted flights.
     """
-    from ..integrations.llm.parser import llm_available, llm_extract_flights
+    from ..integrations.llm.parser import (
+        LlmUnreachableError,
+        llm_available,
+        llm_extract_flights,
+    )
+    from ..parsers.builtin_rules import PARSER_VERSION
 
     _use_llm = use_llm and llm_available()
 
@@ -810,6 +815,13 @@ def _process_emails(
             # it doesn't know.
 
             # --- LLM fallback (incremental sync only, when Ollama is available) ---
+            # A mailbox sync looks back a day, and a mail nothing could read is
+            # never marked processed, so without the ledger (llm_attempts) the
+            # same unreadable mail went back to the model on every sync for a
+            # day, minutes of CPU each time. Mail a person sends in on purpose
+            # (llm_needs_flight_signal False) is always tried.
+            llm_ledger = llm_needs_flight_signal and bool(email_msg.message_id)
+            llm_tried = False
             if (
                 not flights_data
                 and _use_llm
@@ -817,8 +829,19 @@ def _process_emails(
                     not llm_needs_flight_signal
                     or may_describe_a_flight(email_msg.subject, email_msg.body)
                 )
+                and not (
+                    llm_ledger
+                    and _sync_repository.llm_already_tried(
+                        user_id, email_msg.message_id, PARSER_VERSION
+                    )
+                )
             ):
-                flights_data = llm_extract_flights(email_msg)
+                try:
+                    flights_data = llm_extract_flights(email_msg, raise_unreachable=True)
+                    llm_tried = True
+                except LlmUnreachableError:
+                    # Not an answer: ask again at the next sync.
+                    flights_data = []
                 if flights_data:
                     logger.info(
                         "User %d: LLM extracted %d flight(s) from %s",
@@ -827,14 +850,14 @@ def _process_emails(
                         email_msg.subject[:60],
                     )
 
+            if flights_data:
+                flights_data = [apply_airport_timezones(f) for f in flights_data]
+                # Single gate every extraction path passes through: times are real
+                # UTC by this point, so impossible legs can actually be spotted.
+                flights_data = validate_flights(flights_data, source=email_msg.subject[:60])
             if not flights_data:
-                continue
-
-            flights_data = [apply_airport_timezones(f) for f in flights_data]
-            # Single gate every extraction path passes through: times are real
-            # UTC by this point, so impossible legs can actually be spotted.
-            flights_data = validate_flights(flights_data, source=email_msg.subject[:60])
-            if not flights_data:
+                if llm_tried and llm_ledger:
+                    _sync_repository.mark_llm_tried(user_id, email_msg.message_id, PARSER_VERSION)
                 continue
             if not bcbp_legs:
                 emails_processed += 1

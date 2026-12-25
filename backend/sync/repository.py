@@ -69,6 +69,7 @@ class SyncRepository:
                 "UPDATE email_sync_state SET last_synced_at = NULL WHERE user_id = ?", (user_id,)
             )
             conn.execute("DELETE FROM processed_emails WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM llm_attempts WHERE user_id = ?", (user_id,))
 
     def forget_emails(self, user_id: int, message_ids: list[str]) -> None:
         """Drop specific mails from the ledger — the ones behind a trashed flight."""
@@ -77,6 +78,10 @@ class SyncRepository:
         with db_write() as conn:
             conn.executemany(
                 "DELETE FROM processed_emails WHERE user_id = ? AND email_message_id = ?",
+                [(user_id, mid) for mid in message_ids],
+            )
+            conn.executemany(
+                "DELETE FROM llm_attempts WHERE user_id = ? AND email_message_id = ?",
                 [(user_id, mid) for mid in message_ids],
             )
 
@@ -101,6 +106,27 @@ class SyncRepository:
                 (user_id, email_message_id),
             ).fetchone()
         return row is not None
+
+    def llm_already_tried(self, user_id: int, email_message_id: str, parser_version: str) -> bool:
+        """The LLM fallback answered for this mail under this parser version
+        and found nothing (migration 0051)."""
+        with db_conn() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM llm_attempts"
+                " WHERE user_id = ? AND email_message_id = ? AND parser_version = ?",
+                (user_id, email_message_id, parser_version),
+            ).fetchone()
+        return row is not None
+
+    def mark_llm_tried(self, user_id: int, email_message_id: str, parser_version: str) -> None:
+        with db_write() as conn:
+            conn.execute(
+                "INSERT INTO llm_attempts (user_id, email_message_id, parser_version)"
+                " VALUES (?, ?, ?)"
+                " ON CONFLICT (user_id, email_message_id) DO UPDATE SET"
+                " parser_version = excluded.parser_version, attempted_at = datetime('now')",
+                (user_id, email_message_id, parser_version),
+            )
 
     def mark_email_processed(self, user_id: int, email_message_id: str) -> None:
         with db_write() as conn:

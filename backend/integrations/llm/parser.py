@@ -534,7 +534,9 @@ def _ask_model(
     return flights, mail_text
 
 
-def llm_extract_flights(email_msg, timeout: int = 60) -> list[dict]:
+def llm_extract_flights(
+    email_msg, timeout: int = 60, raise_unreachable: bool = False
+) -> list[dict]:
     """
     Ask the configured Ollama model to extract flights from an email.
 
@@ -543,10 +545,14 @@ def llm_extract_flights(email_msg, timeout: int = 60) -> list[dict]:
       - Ollama is not configured
       - The model says there are no flights
       - The output fails validation
+
+    With ``raise_unreachable``, a model that does not answer raises
+    LlmUnreachableError instead, so the caller can tell "no flight" from
+    "ask again later".
     """
     from ..routes.check import fix_reversed_route
 
-    raw_flights, mail_text = _ask_model(email_msg)
+    raw_flights, mail_text = _ask_model(email_msg, raise_unreachable=raise_unreachable)
     results = []
     for f in raw_flights:
         reason = _rejection(f, mail_text)

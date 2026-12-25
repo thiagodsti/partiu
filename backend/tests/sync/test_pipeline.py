@@ -659,6 +659,109 @@ class TestLlmGate:
         llm.assert_called_once()
 
 
+class TestLlmLedger:
+    """A mailbox mail the LLM already read without a flight is not sent again
+    while the parser version stays (migration 0051): the one-day look-back
+    re-fetched it on every sync, minutes of CPU each time."""
+
+    def _user(self, name):
+        from backend.database import db_write
+
+        with db_write() as conn:
+            return conn.execute(
+                "INSERT INTO users (username, password_hash, is_admin) VALUES (?, 'h', 0)",
+                (name,),
+            ).lastrowid
+
+    def _mail(self, mid="<ledger@test>"):
+        return _make_email_msg(
+            message_id=mid,
+            subject="Sua passagem foi emitida",
+            body="Código da reserva: PVNQDY\nVoo G3 1234 GRU 07:10 FLN 08:25",
+        )
+
+    def _run(self, user_id, email_msg, *, side_effect=None, version=None, **kwargs):
+        from backend.parsers import builtin_rules
+        from backend.sync.pipeline import _process_emails
+
+        with (
+            patch("backend.sync.pipeline.match_rule_to_email", return_value=None),
+            patch("backend.sync.pipeline.auto_group_flights", return_value={}),
+            patch("backend.sync.pipeline._process_bcbp_email", return_value=(0, 0)),
+            patch("backend.integrations.llm.parser.llm_available", return_value=True),
+            patch.object(builtin_rules, "PARSER_VERSION", version or builtin_rules.PARSER_VERSION),
+            patch(
+                "backend.integrations.llm.parser.llm_extract_flights",
+                return_value=[],
+                side_effect=side_effect,
+            ) as llm,
+        ):
+            _process_emails([email_msg], user_id, use_llm=True, **kwargs)
+        return llm
+
+    def test_asked_once_per_parser_version(self, test_db):
+        user_id = self._user("ledger1")
+        assert self._run(user_id, self._mail()).call_count == 1
+        assert self._run(user_id, self._mail()).call_count == 0
+        # A new parser version gives it another try.
+        assert self._run(user_id, self._mail(), version="new").call_count == 1
+
+    def test_legs_the_validator_drops_count_as_nothing_found(self, test_db):
+        """Like the LATAM requirements mail: a leg with no arrival time."""
+        from backend.database import db_conn
+
+        leg = {
+            "flight_number": "LA4519",
+            "departure_airport": "FLN",
+            "arrival_airport": "ARN",
+            "departure_datetime": datetime(2027, 1, 27, 23, 15, tzinfo=UTC),
+            "arrival_datetime": None,
+            "_times_already_utc": True,
+        }
+        user_id = self._user("ledger7")
+        assert self._run(user_id, self._mail(), side_effect=lambda *a, **k: [leg]).call_count == 1
+        assert self._run(user_id, self._mail()).call_count == 0
+        with db_conn() as conn:
+            assert conn.execute(
+                "SELECT 1 FROM llm_attempts WHERE user_id = ?", (user_id,)
+            ).fetchone()
+
+    def test_trashing_forgets_the_mail(self, test_db):
+        from backend.sync.repository import SyncRepository
+
+        user_id = self._user("ledger8")
+        self._run(user_id, self._mail())
+        SyncRepository().forget_emails(user_id, ["<other@test>"])
+        assert self._run(user_id, self._mail()).call_count == 0
+        SyncRepository().forget_emails(user_id, ["<ledger@test>"])
+        assert self._run(user_id, self._mail()).call_count == 1
+
+    def test_per_user(self, test_db):
+        self._run(self._user("ledger2"), self._mail())
+        assert self._run(self._user("ledger3"), self._mail()).call_count == 1
+
+    def test_unreachable_model_is_asked_again(self, test_db):
+        from backend.integrations.llm.parser import LlmUnreachableError
+
+        user_id = self._user("ledger4")
+        self._run(user_id, self._mail(), side_effect=LlmUnreachableError("http://x"))
+        assert self._run(user_id, self._mail()).call_count == 1
+
+    def test_mail_sent_in_on_purpose_is_always_asked(self, test_db):
+        user_id = self._user("ledger5")
+        for _ in range(2):
+            llm = self._run(user_id, self._mail(), llm_needs_flight_signal=False)
+            assert llm.call_count == 1
+
+    def test_full_sync_forgets_the_ledger(self, test_db):
+        from backend.sync.repository import SyncRepository
+
+        user_id = self._user("ledger6")
+        self._run(user_id, self._mail())
+        SyncRepository().reset_last_synced(user_id)
+        assert self._run(user_id, self._mail()).call_count == 1
+
+
 class TestKitineraryTier:
     """KDE Itinerary runs after the structural tiers and before the LLM, and
     only when everything above it found nothing (it is a subprocess per mail)."""
