@@ -897,6 +897,10 @@ def _process_emails(
             if not bcbp_legs:
                 emails_processed += 1
 
+            # Whether a leg was saved for, or matched a flight of, this user:
+            # an insert ignored because another account holds the mail's
+            # flight is neither.
+            matched_here = False
             for flight_data in flights_data:
                 fn = flight_data.get("flight_number", "")
                 if not fn:
@@ -921,6 +925,7 @@ def _process_emails(
                             user_id,
                         )
                     if existing:
+                        matched_here = True
                         new_email_date = dt_to_iso(email_msg.date) if email_msg.date else None
                         existing_email_date = existing.email_date
                         if (
@@ -943,6 +948,7 @@ def _process_emails(
                 # INSERT OR IGNORE deduplicates by email_message_id atomically
                 new_id = _insert_synced_flight(flight_data, email_msg, user_id)
                 if new_id:
+                    matched_here = True
                     flights_created += 1
                     new_flight_ids.append(new_id)
                     oc.flights.append(_leg_label(flight_data))
@@ -963,14 +969,17 @@ def _process_emails(
                         user_id, f"{email_msg.message_id}:{fn}"
                     ):
                         oc.updates += 1
+                        matched_here = True
                     logger.debug(
                         "User %d: Duplicate skipped: %s:%s", user_id, email_msg.message_id, fn
                     )
 
             # Only now: the legs were saved or matched a stored flight. A save
             # that raised went to the except below, and the email stays on (or
-            # can still reach) the review list.
-            produced.add(id(email_msg))
+            # can still reach) the review list, as does one whose flight only
+            # another account holds.
+            if matched_here:
+                produced.add(id(email_msg))
 
             # --- Boarding pass extraction (check-in emails) ---
             try:

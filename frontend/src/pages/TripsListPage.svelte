@@ -200,10 +200,10 @@
     if (!showWelcome) return;
     const timer = setInterval(async () => {
       await loadReceived();
-      if (received.some((i) => i.outcome === "imported")) {
-        const data = await tripsApi.list().catch(() => null);
-        if (data) tripsList = data.trips ?? [];
-      }
+      // Whatever the list shows (an explanation may have been removed), the
+      // first trip should appear on its own.
+      const data = await tripsApi.list().catch(() => null);
+      if (data) tripsList = data.trips ?? [];
     }, 60_000);
     return () => clearInterval(timer);
   });

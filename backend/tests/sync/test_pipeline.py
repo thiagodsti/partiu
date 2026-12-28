@@ -1041,3 +1041,13 @@ class TestReceivedEmailsLog:
             self._run(uid, [_make_email_msg("<rv@t>")], [])
         [item] = self._items(uid)
         assert item["outcome"] == "review"
+
+    def test_another_users_copy_still_reaches_review(self, test_db):
+        owner, other = self._user("rx11"), self._user("rx12")
+        msg = "<shared2@t>"
+        self._run(owner, [_make_email_msg(msg)], [self._leg()])
+        with patch("backend.sync.pipeline.consider_for_review", return_value=True) as offer:
+            self._run(other, [_make_email_msg(msg)], [self._leg()])
+        offer.assert_called_once()
+        [item] = self._items(other)
+        assert item["outcome"] == "review"

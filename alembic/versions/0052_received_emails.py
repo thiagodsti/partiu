@@ -47,6 +47,10 @@ def upgrade() -> None:
         "CREATE INDEX IF NOT EXISTS idx_received_emails_user_time "
         "ON received_emails (user_id, received_at)"
     )
+    # The retention sweep deletes old rows for every user at once.
+    op.execute(
+        "CREATE INDEX IF NOT EXISTS idx_received_emails_time ON received_emails (received_at)"
+    )
 
 
 def downgrade() -> None:
