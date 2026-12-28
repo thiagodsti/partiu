@@ -66,7 +66,7 @@ test('a guest with no trip is welcomed and told why a mail became nothing', asyn
   });
   await page.getByTestId('received-dismiss').click();
   await expect(page.getByTestId('received-item')).toHaveCount(0);
-  expect(dismissed).toEqual({ message_id: '<latam@e2e>' });
+  expect(dismissed).toEqual({ message_ids: ['<latam@e2e>'] });
 });
 
 test('without a forwarding address the plain empty state stays', async ({ page }) => {

@@ -1021,3 +1021,23 @@ class TestReceivedEmailsLog:
         self._run(uid, [_make_email_msg("<rx7@t>")], [], bcbp=(1, 0))
         [item] = self._items(uid)
         assert item["outcome"] == "nothing"
+
+    def test_a_copy_another_user_imported_is_not_an_import_here(self, test_db):
+        owner, other = self._user("rx8"), self._user("rx9")
+        msg = "<shared@t>"
+        self._run(owner, [_make_email_msg(msg)], [self._leg()])
+        self._run(other, [_make_email_msg(msg)], [self._leg()])
+        [item] = self._items(other)
+        assert item["outcome"] != "imported"
+
+    def test_still_pending_review_stays_review(self, test_db):
+        uid = self._user("rx10")
+        with patch("backend.sync.pipeline.consider_for_review", return_value=True):
+            self._run(uid, [_make_email_msg("<rv@t>")], [])
+        with (
+            patch("backend.sync.pipeline.consider_for_review", return_value=False),
+            patch("backend.sync.pipeline.is_pending_review", return_value=True),
+        ):
+            self._run(uid, [_make_email_msg("<rv@t>")], [])
+        [item] = self._items(uid)
+        assert item["outcome"] == "review"

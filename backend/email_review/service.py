@@ -299,6 +299,13 @@ def consider_for_review(email_msg, user_id: int) -> bool:
     return email_review_service.consider(email_msg, user_id)
 
 
+def is_pending_review(email_msg, user_id: int) -> bool:
+    """Whether the email waits on the review list (offered by this sync or an
+    earlier one)."""
+    message_id = getattr(email_msg, "message_id", None)
+    return bool(message_id) and email_review_service._repository.is_pending(user_id, message_id)
+
+
 def close_review_if_imported(email_msg, user_id: int) -> None:
     """The pipeline's call for an email that produced something."""
     email_review_service.close_if_imported(email_msg, user_id)

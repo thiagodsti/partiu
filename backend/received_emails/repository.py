@@ -8,6 +8,14 @@ from ..utils import now_iso
 KEEP_DAYS = 90
 
 
+def _cutoff() -> str:
+    return (datetime.now(UTC) - timedelta(days=KEEP_DAYS)).isoformat()
+
+
+def _in(ids: list[str]) -> str:
+    return ",".join("?" * len(ids))
+
+
 class ReceivedEmailRepository:
     def record(
         self,
@@ -25,25 +33,31 @@ class ReceivedEmailRepository:
         """Insert the mail, or update its outcome when it was read again (a
         mailbox sync re-reads a day of mail). A mail already recorded as
         imported stays imported: a re-read that skips it as already processed
-        produces nothing, and that is not news. A changed outcome is shown
-        again (seen reset)."""
+        produces nothing, and that is not news; a later import may still give
+        it a trip link. A changed outcome is shown again (seen reset).
+
+        Rows past the retention window are removed here for every user, and
+        the reads below never return them, so the 90 days hold even for a
+        user who receives nothing more."""
         now = now_iso()
-        cutoff = (datetime.now(UTC) - timedelta(days=KEEP_DAYS)).isoformat()
+        keep = "received_emails.outcome = 'imported'"
         with db_write() as conn:
             conn.execute(
-                """INSERT INTO received_emails
+                f"""INSERT INTO received_emails
                        (user_id, message_id, subject, sender, email_date, received_at,
                         updated_at, outcome, reason, detail, trip_id)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT (user_id, message_id) DO UPDATE SET
                        updated_at = excluded.updated_at,
-                       seen = CASE WHEN received_emails.outcome = excluded.outcome
+                       seen = CASE WHEN {keep} OR received_emails.outcome = excluded.outcome
                                    THEN received_emails.seen ELSE 0 END,
-                       outcome = excluded.outcome,
-                       reason = excluded.reason,
-                       detail = excluded.detail,
-                       trip_id = COALESCE(excluded.trip_id, received_emails.trip_id)
-                   WHERE received_emails.outcome != 'imported'""",
+                       outcome = CASE WHEN {keep} THEN received_emails.outcome
+                                      ELSE excluded.outcome END,
+                       reason = CASE WHEN {keep} THEN received_emails.reason
+                                     ELSE excluded.reason END,
+                       detail = CASE WHEN {keep} THEN received_emails.detail
+                                     ELSE excluded.detail END,
+                       trip_id = COALESCE(excluded.trip_id, received_emails.trip_id)""",
                 (
                     user_id,
                     message_id,
@@ -58,10 +72,7 @@ class ReceivedEmailRepository:
                     trip_id,
                 ),
             )
-            conn.execute(
-                "DELETE FROM received_emails WHERE user_id = ? AND received_at < ?",
-                (user_id, cutoff),
-            )
+            conn.execute("DELETE FROM received_emails WHERE received_at < ?", (_cutoff(),))
 
     def list_recent(self, user_id: int, limit: int) -> list[dict]:
         with db_conn() as conn:
@@ -72,10 +83,10 @@ class ReceivedEmailRepository:
                           t.name AS trip_name
                    FROM received_emails r
                    LEFT JOIN trips t ON t.id = r.trip_id
-                   WHERE r.user_id = ? AND r.dismissed = 0
+                   WHERE r.user_id = ? AND r.dismissed = 0 AND r.received_at >= ?
                    ORDER BY r.received_at DESC, r.rowid DESC
                    LIMIT ?""",
-                (user_id, limit),
+                (user_id, _cutoff(), limit),
             ).fetchall()
         return [dict(r) for r in rows]
 
@@ -85,28 +96,32 @@ class ReceivedEmailRepository:
         with db_conn() as conn:
             row = conn.execute(
                 """SELECT COUNT(*) FROM received_emails
-                   WHERE user_id = ? AND seen = 0 AND dismissed = 0
+                   WHERE user_id = ? AND seen = 0 AND dismissed = 0 AND received_at >= ?
                      AND outcome IN ('nothing', 'error')""",
-                (user_id,),
+                (user_id, _cutoff()),
             ).fetchone()
         return int(row[0])
 
-    def dismiss(self, user_id: int, message_id: str | None) -> int:
-        """Take one mail (or, with None, all of them) off the list for good:
-        the row stays so a re-read does not bring it back."""
-        sql = (
-            "UPDATE received_emails SET dismissed = 1, seen = 1 WHERE user_id = ? AND dismissed = 0"
-        )
-        args: tuple = (user_id,)
-        if message_id is not None:
-            sql += " AND message_id = ?"
-            args = (user_id, message_id)
+    def dismiss(self, user_id: int, message_ids: list[str]) -> int:
+        """Take these mails off the list for good (the ones on screen): the rows
+        stay so a re-read does not bring them back."""
+        if not message_ids:
+            return 0
         with db_write() as conn:
-            return conn.execute(sql, args).rowcount
+            return conn.execute(
+                f"""UPDATE received_emails SET dismissed = 1, seen = 1
+                    WHERE user_id = ? AND dismissed = 0 AND message_id IN ({_in(message_ids)})""",
+                (user_id, *message_ids),
+            ).rowcount
 
-    def mark_all_seen(self, user_id: int) -> None:
+    def mark_seen(self, user_id: int, message_ids: list[str]) -> None:
+        """Only the mails that were on screen: one that arrived since, or that
+        did not fit in the list, keeps its notice."""
+        if not message_ids:
+            return
         with db_write() as conn:
             conn.execute(
-                "UPDATE received_emails SET seen = 1 WHERE user_id = ? AND seen = 0",
-                (user_id,),
+                f"""UPDATE received_emails SET seen = 1
+                    WHERE user_id = ? AND seen = 0 AND message_id IN ({_in(message_ids)})""",
+                (user_id, *message_ids),
             )

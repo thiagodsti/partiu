@@ -46,7 +46,7 @@ describe('WelcomeCard', () => {
   it('explains what happened to a forwarded mail and marks it seen', () => {
     const { getByTestId } = render(WelcomeCard, { address: 'ana@teda.work', items: [mail] });
     expect(getByTestId('received-item').textContent).toContain('received.why_airline:{"airline":"LATAM"}');
-    expect(seen).toHaveBeenCalledOnce();
+    expect(seen).toHaveBeenCalledWith(['<m@t>']);
   });
 });
 
@@ -60,6 +60,6 @@ describe('WelcomeCard dismiss', () => {
     const { getByTestId } = render(WelcomeCard, { address: 'a@b.c', items: [mail], ondismiss });
     await fireEvent.click(getByTestId('received-dismiss'));
     await waitFor(() => expect(ondismiss).toHaveBeenCalledWith('<m@t>'));
-    expect(dismiss).toHaveBeenCalledWith('<m@t>');
+    expect(dismiss).toHaveBeenCalledWith(['<m@t>']);
   });
 });

@@ -28,7 +28,8 @@
 
   // The list is on screen: nothing here is news any more.
   $effect(() => {
-    if (items.some((i) => !i.seen)) receivedEmailsApi.seen().catch(() => {});
+    const unseen = items.filter((i) => !i.seen).map((i) => i.message_id);
+    if (unseen.length) receivedEmailsApi.seen(unseen).catch(() => {});
   });
 </script>
 

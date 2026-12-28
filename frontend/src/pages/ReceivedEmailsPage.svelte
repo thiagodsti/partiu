@@ -25,33 +25,32 @@
     loadError = '';
     items = list.filter((i) => !gone.has(i.message_id));
     // On screen, so seen: the trips-list line must not count them.
-    if (items.some((i) => !i.seen)) receivedEmailsApi.seen().catch(() => {});
+    const unseen = items.filter((i) => !i.seen).map((i) => i.message_id);
+    if (unseen.length) receivedEmailsApi.seen(unseen).catch(() => {});
   }
 
+  // Only the latest request may update the page: a slow one finishing after
+  // a newer one would bring back a stale list.
+  let generation = 0;
   async function load() {
+    const mine = ++generation;
     try {
       const r = await receivedEmailsApi.list();
+      if (mine !== generation) return;
       address = r.forward_address;
       show(r.items);
     } catch (err) {
-      loadError = (err as Error).message;
+      // A failed refresh keeps what is shown; only a first load shows the error.
+      if (mine === generation && !items.length) loadError = (err as Error).message;
     } finally {
-      loading = false;
+      if (mine === generation) loading = false;
     }
   }
   load();
 
   // A mail forwarded while the page is open shows up without a reload.
   $effect(() => {
-    const timer = setInterval(async () => {
-      try {
-        const r = await receivedEmailsApi.list();
-        address = r.forward_address;
-        show(r.items);
-      } catch {
-        // Keep what is shown; the next tick tries again.
-      }
-    }, 60_000);
+    const timer = setInterval(load, 60_000);
     return () => {
       alive = false;
       clearInterval(timer);
@@ -64,7 +63,7 @@
     // What the server removes is what was on screen when the tap happened.
     const shown = items.map((i) => i.message_id);
     try {
-      await receivedEmailsApi.dismiss(null);
+      await receivedEmailsApi.dismiss(shown);
       for (const id of shown) gone.add(id);
       items = items.filter((i) => !gone.has(i.message_id));
     } catch {

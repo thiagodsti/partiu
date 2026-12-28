@@ -59,7 +59,7 @@ class TestRecord:
         uid = make_user()
         received_email_service.record(mail(), uid, Outcome())
         assert received_email_service.count_unseen_problems(uid) == 1
-        received_email_service.mark_all_seen(uid)
+        received_email_service.mark_seen(uid, ["<m1@test>"])
         received_email_service.record(mail(), uid, Outcome())
         assert received_email_service.count_unseen_problems(uid) == 0
         received_email_service.record(mail(), uid, Outcome(error=True))
@@ -70,15 +70,54 @@ class TestRecord:
         received_email_service.record(mail(), uid, Outcome(review=True))
         assert received_email_service.count_unseen_problems(uid) == 0
 
-    def test_old_rows_are_pruned(self, test_db):
-        from backend.database import db_write
+    def test_old_rows_are_hidden_and_pruned_for_everyone(self, test_db):
+        from backend.database import db_conn, db_write
 
-        uid = make_user()
+        uid, other = make_user(), make_user()
         received_email_service.record(mail("<old@t>"), uid, Outcome())
         with db_write() as conn:
             conn.execute("UPDATE received_emails SET received_at = '2020-01-01T00:00:00+00:00'")
-        received_email_service.record(mail("<new@t>"), uid, Outcome())
-        assert [i["message_id"] for i in received_email_service.list_recent(uid)] == ["<new@t>"]
+        # Hidden at once, even before anything else is recorded.
+        assert received_email_service.list_recent(uid) == []
+        assert received_email_service.count_unseen_problems(uid) == 0
+        # Removed by the next write, whoever it is for.
+        received_email_service.record(mail("<new@t>"), other, Outcome())
+        with db_conn() as conn:
+            left = conn.execute("SELECT message_id FROM received_emails").fetchall()
+        assert [r[0] for r in left] == ["<new@t>"]
+
+    def test_a_later_import_can_add_the_trip_link(self, test_db):
+        from backend.database import db_write
+
+        uid = make_user()
+        received_email_service.record(mail(), uid, Outcome(flights=["LA1 FLN→GRU"]))
+        with db_write() as conn:
+            conn.execute(
+                "INSERT INTO trips (id, name, user_id, created_at, updated_at)"
+                " VALUES ('t1', 'Rio', ?, '2026-12-01', '2026-12-01')",
+                (uid,),
+            )
+            conn.execute(
+                "INSERT INTO flights (id, flight_number, departure_airport, arrival_airport,"
+                " departure_datetime, arrival_datetime, user_id, trip_id, created_at, updated_at)"
+                " VALUES ('f1', 'LA1', 'FLN', 'GRU', '2027-01-01T10:00:00+00:00',"
+                " '2027-01-01T11:00:00+00:00', ?, 't1', '2026-12-01', '2026-12-01')",
+                (uid,),
+            )
+        received_email_service.record(mail(), uid, Outcome(new_flight_ids=["f1"], updates=1))
+        [item] = received_email_service.list_recent(uid)
+        assert (item["outcome"], item["detail"], item["trip_id"]) == (
+            "imported",
+            "LA1 FLN→GRU",
+            "t1",
+        )
+
+    def test_seen_only_what_was_shown(self, test_db):
+        uid = make_user()
+        received_email_service.record(mail("<a@t>"), uid, Outcome())
+        received_email_service.record(mail("<b@t>"), uid, Outcome())
+        received_email_service.mark_seen(uid, ["<a@t>"])
+        assert received_email_service.count_unseen_problems(uid) == 1
 
     def test_users_see_only_their_own(self, test_db):
         a, b = make_user(), make_user()
@@ -123,15 +162,15 @@ class TestDismiss:
         uid = make_user()
         received_email_service.record(mail("<a@t>"), uid, Outcome())
         received_email_service.record(mail("<b@t>"), uid, Outcome())
-        assert received_email_service.dismiss(uid, "<a@t>") == 1
+        assert received_email_service.dismiss(uid, ["<a@t>"]) == 1
         received_email_service.record(mail("<a@t>"), uid, Outcome(error=True))
         assert [i["message_id"] for i in received_email_service.list_recent(uid)] == ["<b@t>"]
         assert received_email_service.count_unseen_problems(uid) == 1
 
-    def test_all(self, test_db):
+    def test_only_the_given_ones(self, test_db):
         uid = make_user()
-        received_email_service.record(mail("<a@t>"), uid, Outcome())
-        received_email_service.record(mail("<b@t>"), uid, Outcome())
-        assert received_email_service.dismiss(uid, None) == 2
-        assert received_email_service.list_recent(uid) == []
-        assert received_email_service.count_unseen_problems(uid) == 0
+        for mid in ("<a@t>", "<b@t>", "<c@t>"):
+            received_email_service.record(mail(mid), uid, Outcome())
+        assert received_email_service.dismiss(uid, ["<a@t>", "<b@t>"]) == 2
+        assert [i["message_id"] for i in received_email_service.list_recent(uid)] == ["<c@t>"]
+        assert received_email_service.count_unseen_problems(uid) == 1

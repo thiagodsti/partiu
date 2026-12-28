@@ -22,7 +22,8 @@ class TestReceivedEmailsApi:
         items = auth_client.get("/api/received-emails").json()["items"]
         assert {i["outcome"] for i in items} == {"nothing", "imported"}
         assert auth_client.get("/api/received-emails/count").json() == {"count": 1}
-        assert auth_client.post("/api/received-emails/seen").status_code == 204
+        r = auth_client.post("/api/received-emails/seen", json={"message_ids": ["<a@t>", "<b@t>"]})
+        assert r.status_code == 204
         assert auth_client.get("/api/received-emails/count").json() == {"count": 0}
 
     def test_needs_login(self, test_db, api_app):
@@ -35,15 +36,15 @@ class TestReceivedEmailsApi:
         uid = _me(auth_client)
         received_email_service.record(mail("<a@t>"), uid, Outcome())
         received_email_service.record(mail("<b@t>"), uid, Outcome())
-        r = auth_client.post("/api/received-emails/dismiss", json={"message_id": "<a@t>"})
+        r = auth_client.post("/api/received-emails/dismiss", json={"message_ids": ["<a@t>"]})
         assert r.status_code == 204
         assert [
             i["message_id"] for i in auth_client.get("/api/received-emails").json()["items"]
         ] == ["<b@t>"]
-        r = auth_client.post("/api/received-emails/dismiss", json={"message_id": "<nope@t>"})
+        r = auth_client.post("/api/received-emails/dismiss", json={"message_ids": ["<nope@t>"]})
         assert r.status_code == 404
-        assert auth_client.post("/api/received-emails/dismiss", json={}).status_code == 204
-        assert auth_client.get("/api/received-emails").json()["items"] == []
 
-    def test_dismiss_needs_a_body(self, test_db, auth_client):
-        assert auth_client.post("/api/received-emails/dismiss").status_code == 422
+    def test_seen_and_dismiss_need_ids(self, test_db, auth_client):
+        for path in ("/api/received-emails/seen", "/api/received-emails/dismiss"):
+            assert auth_client.post(path).status_code == 422
+            assert auth_client.post(path, json={"message_ids": []}).status_code == 422

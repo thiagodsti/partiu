@@ -104,13 +104,13 @@ class ReceivedEmailService:
     def count_unseen_problems(self, user_id: int) -> int:
         return self._repository.count_unseen_problems(user_id)
 
-    def mark_all_seen(self, user_id: int) -> None:
-        self._repository.mark_all_seen(user_id)
+    def mark_seen(self, user_id: int, message_ids: list[str]) -> None:
+        self._repository.mark_seen(user_id, message_ids)
 
-    def dismiss(self, user_id: int, message_id: str | None) -> int:
-        """Remove one mail's explanation from the list, or all with None.
-        Returns how many were removed."""
-        return self._repository.dismiss(user_id, message_id)
+    def dismiss(self, user_id: int, message_ids: list[str]) -> int:
+        """Remove these mails' explanations from the list. Returns how many
+        were removed."""
+        return self._repository.dismiss(user_id, message_ids)
 
     def forward_address(self, user: dict) -> str | None:
         """The address this user can forward bookings to, when one works:

@@ -2,14 +2,14 @@
 
 GET  /api/received-emails        — the caller's latest mails and their address
 GET  /api/received-emails/count  — mails that produced nothing, not yet seen
-POST /api/received-emails/seen   — the list was looked at
-POST /api/received-emails/dismiss — remove one mail (or all) from the list
+POST /api/received-emails/seen    — these mails were on screen
+POST /api/received-emails/dismiss — remove these mails from the list
 """
 
 from fastapi import APIRouter, Depends, HTTPException
 
 from ..auth import get_current_user
-from .dto import CountDTO, DismissDTO, ReceivedEmailListDTO
+from .dto import CountDTO, MessageIdsDTO, ReceivedEmailListDTO
 from .service import received_email_service
 
 router = APIRouter(prefix="/api/received-emails", tags=["received-emails"])
@@ -29,13 +29,11 @@ def count_problems(user: dict = Depends(get_current_user)):
 
 
 @router.post("/seen", status_code=204)
-def mark_seen(user: dict = Depends(get_current_user)):
-    received_email_service.mark_all_seen(user["id"])
+def mark_seen(body: MessageIdsDTO, user: dict = Depends(get_current_user)):
+    received_email_service.mark_seen(user["id"], body.message_ids)
 
 
 @router.post("/dismiss", status_code=204)
-def dismiss(body: DismissDTO, user: dict = Depends(get_current_user)):
-    # A body is required so an empty POST never clears the whole list.
-    removed = received_email_service.dismiss(user["id"], body.message_id)
-    if body.message_id is not None and not removed:
+def dismiss(body: MessageIdsDTO, user: dict = Depends(get_current_user)):
+    if not received_email_service.dismiss(user["id"], body.message_ids):
         raise HTTPException(status_code=404, detail="Email not found")

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, waitFor } from '@testing-library/svelte';
+import { tick } from 'svelte';
 
 const { count } = vi.hoisted(() => ({ count: vi.fn() }));
 
@@ -22,7 +23,10 @@ describe('ReceivedEmailsNotice', () => {
   it('says nothing when every forwarded mail worked', async () => {
     count.mockResolvedValue({ count: 0 });
     const { container } = render(ReceivedEmailsNotice);
-    await Promise.resolve();
+    await waitFor(() => expect(count).toHaveBeenCalled());
+    // Let the answer land and Svelte flush before looking.
+    await new Promise((r) => setTimeout(r, 0));
+    await tick();
     expect(container.querySelector('[data-testid=received-notice]')).toBeNull();
   });
 

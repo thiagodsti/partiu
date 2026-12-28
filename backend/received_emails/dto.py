@@ -1,6 +1,6 @@
 """Response models for the received emails API (routes.py)."""
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ReceivedEmailDTO(BaseModel):
@@ -25,9 +25,10 @@ class ReceivedEmailListDTO(BaseModel):
     forward_address: str | None
 
 
-class DismissDTO(BaseModel):
-    # One mail's Message-ID; null removes every mail on the list.
-    message_id: str | None = None
+class MessageIdsDTO(BaseModel):
+    # The mails on screen: /seen and /dismiss act on these only, never on mail
+    # that arrived since or did not fit in the list.
+    message_ids: list[str] = Field(min_length=1, max_length=100)
 
 
 class CountDTO(BaseModel):

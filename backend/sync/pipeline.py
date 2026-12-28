@@ -13,7 +13,11 @@ from typing import Any
 
 from ..airports.timezone import apply_airport_timezones
 from ..database import get_global_setting
-from ..email_review.service import close_review_if_imported, consider_for_review
+from ..email_review.service import (
+    close_review_if_imported,
+    consider_for_review,
+    is_pending_review,
+)
 from ..flights.repository import FlightRepository
 from ..parsers.bcbp import find_bcbp_in_text, parse_bcbp
 from ..parsers.boarding_pass_extractor import extract_boarding_pass_images, is_checkin_email
@@ -953,7 +957,12 @@ def _process_emails(
                         flight_data.get("arrival_airport"),
                     )
                 else:
-                    oc.updates += 1
+                    # Already stored: this user's flight, or (the key being
+                    # unique across accounts) someone else's copy of the mail.
+                    if email_msg.message_id and _sync_repository.owns_flight_from(
+                        user_id, f"{email_msg.message_id}:{fn}"
+                    ):
+                        oc.updates += 1
                     logger.debug(
                         "User %d: Duplicate skipped: %s:%s", user_id, email_msg.message_id, fn
                     )
@@ -1031,7 +1040,8 @@ def _process_emails(
         try:
             offered = consider_for_review(email_msg, user_id)
             review_candidates += int(offered)
-            outcomes[id(email_msg)].review = bool(offered)
+            # Offered now, or by an earlier sync and still waiting.
+            outcomes[id(email_msg)].review = bool(offered) or is_pending_review(email_msg, user_id)
         except Exception as e:  # noqa: BLE001 - never let the review list stop the sync
             logger.error("User %d: email review error: %s", user_id, e, exc_info=True)
 

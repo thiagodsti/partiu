@@ -14,7 +14,7 @@
 
   async function dismiss(messageId: string) {
     try {
-      await receivedEmailsApi.dismiss(messageId);
+      await receivedEmailsApi.dismiss([messageId]);
       ondismiss?.(messageId);
     } catch {
       // Still listed: the tap can be tried again.

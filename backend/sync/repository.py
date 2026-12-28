@@ -20,6 +20,17 @@ _STATE_COLUMNS = frozenset(
 
 
 class SyncRepository:
+    def owns_flight_from(self, user_id: int, source_key: str) -> bool:
+        """Whether this user holds the flight stored under ``source_key``
+        (``<message id>:<flight number>``). The key is unique across all
+        accounts, so an ignored insert may mean another user has it."""
+        with db_conn() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM flights WHERE email_message_id = ? AND user_id = ?",
+                (source_key, user_id),
+            ).fetchone()
+        return row is not None
+
     def recipient_address(self, user_id: int) -> str:
         """The user's own forwarding address ('' when none)."""
         with db_conn() as conn:

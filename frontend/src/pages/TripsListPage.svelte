@@ -37,9 +37,13 @@
   // bring them back.
   const dismissedHere = new Set<string>();
 
+  let receivedGeneration = 0;
   async function loadReceived() {
+    // Only the latest request may update the card.
+    const mine = ++receivedGeneration;
     try {
       const r = await receivedEmailsApi.list();
+      if (mine !== receivedGeneration) return;
       forwardAddress = r.forward_address;
       received = r.items.filter((i) => !dismissedHere.has(i.message_id));
     } catch {

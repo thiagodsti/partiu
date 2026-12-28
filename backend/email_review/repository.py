@@ -39,6 +39,15 @@ class EmailReviewRepository:
             ).fetchone()
         return row is not None
 
+    def is_pending(self, user_id: int, message_id: str) -> bool:
+        with db_conn() as conn:
+            row = conn.execute(
+                """SELECT 1 FROM email_candidates
+                   WHERE user_id = ? AND message_id = ? AND status = 'pending'""",
+                (user_id, message_id),
+            ).fetchone()
+        return row is not None
+
     def pending_with_reference(self, user_id: int, reference: str) -> bool:
         with db_conn() as conn:
             row = conn.execute(
