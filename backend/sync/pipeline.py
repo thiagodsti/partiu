@@ -7,7 +7,9 @@ Runs every 10 minutes via APScheduler.
 import logging
 import re
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from ..airports.timezone import apply_airport_timezones
 from ..database import get_global_setting
@@ -27,7 +29,8 @@ from ..parsers.engine import (
 from ..parsers.gds_eticket import extract_gds_eticket
 from ..parsers.kitinerary import extract_kitinerary_flights
 from ..parsers.schema_org import extract_flight_reservations
-from ..parsers.validation import validate_flights
+from ..parsers.validation import reject_reason, validate_flights
+from ..received_emails import Outcome, received_email_service
 from ..utils import calc_duration_minutes, calc_flight_status, dt_to_iso, now_iso
 from .car_rentals_import import import_car_rentals_from_email
 from .grouping import auto_group_flights
@@ -49,6 +52,15 @@ def _sender_domain(sender: str) -> str:
 # ---------------------------------------------------------------------------
 # Sync state helpers
 # ---------------------------------------------------------------------------
+
+
+def _leg_label(flight: dict) -> str:
+    """ "LA4519 FLN→GRU", as the received-emails list shows a leg."""
+    return "{} {}→{}".format(
+        flight.get("flight_number") or "?",
+        flight.get("departure_airport") or "?",
+        flight.get("arrival_airport") or "?",
+    )
 
 
 def _set_sync_status(user_id: int, status: str, error: str = ""):
@@ -644,6 +656,7 @@ def _process_emails(
     progress_callback: object = None,
     skip_dedup: bool = False,
     llm_needs_flight_signal: bool = True,
+    log_received: Callable[[Any], bool] | None = None,
 ) -> dict:
     """Parse a list of EmailMessage objects and persist flights to the DB.
 
@@ -659,6 +672,9 @@ def _process_emails(
                  ``booking_signal.may_describe_a_flight`` says it could hold a
                  flight. True for mailbox sync; False for mail a person sends
                  in on purpose (an uploaded .eml, an SMTP forward).
+        log_received: Which mails were sent in on purpose (forwarded to the
+                 user's address): what happened to each is recorded for the
+                 user to see (received_emails). None records nothing.
 
     Returns a summary dict including ``new_flight_ids`` so callers can
     trigger aircraft lookups for freshly inserted flights.
@@ -689,8 +705,11 @@ def _process_emails(
     # a stored flight, a KDE leg or booking. The rest may be bookings nothing
     # could read, and are offered for review (email_review) at the end.
     produced: set[int] = set()
+    # What each mail produced, for the received-emails list (log_received).
+    outcomes: dict[int, Outcome] = {id(m): Outcome() for m in emails}
 
     for email_msg in emails:
+        oc = outcomes[id(email_msg)]
         # --- Accommodation, from schema.org markup only -------------------
         # Runs on every email, ahead of the processed-email check below. A
         # structural reader cannot invent a booking: it finds a typed
@@ -701,6 +720,7 @@ def _process_emails(
         try:
             stay_ids = import_lodging_from_email(email_msg, user_id)
             stays_created += len(stay_ids)
+            oc.stays += len(stay_ids)
             if stay_ids:
                 produced.add(id(email_msg))
         except Exception as e:  # noqa: BLE001 - never let accommodation stop the sync
@@ -717,6 +737,7 @@ def _process_emails(
         try:
             rental_ids = import_car_rentals_from_email(email_msg, user_id)
             car_rentals_created += len(rental_ids)
+            oc.rentals += len(rental_ids)
             if rental_ids:
                 produced.add(id(email_msg))
         except Exception as e:  # noqa: BLE001 - never let a rental stop the sync
@@ -731,6 +752,7 @@ def _process_emails(
                 "User %d: Skipping already-processed email %s", user_id, email_msg.message_id
             )
             produced.add(id(email_msg))
+            oc.already = True
             continue
         try:
             # --- BCBP boarding pass scan (always attempted first) ---
@@ -739,6 +761,7 @@ def _process_emails(
                 flights_updated += bcbp_updated
                 emails_processed += 1
                 produced.add(id(email_msg))
+                oc.updates += max(bcbp_updated, 1)
 
             # --- Extraction, most trustworthy strategy first ---------------
             # 1. The airline's own rule. Hand-written against real emails for
@@ -751,6 +774,7 @@ def _process_emails(
             # whether or not the rule yielded flights: the email it belongs to
             # usually yields none, which is the point.
             if rule is not None:
+                oc.airline = rule.airline_name
                 enriched = _apply_boarding_pass_details(rule, email_msg, user_id)
                 flights_updated += enriched
                 # Also a statement about flights already stored, and the only
@@ -767,6 +791,7 @@ def _process_emails(
                 flights_rescheduled += noticed
                 if enriched or cancelled or noticed:
                     produced.add(id(email_msg))
+                    oc.updates += enriched + cancelled + noticed
 
             # 2. GDS e-ticket receipt. Reads the receipt's own structure — a
             #    table cell's column, or a whole matched line — instead of
@@ -854,7 +879,13 @@ def _process_emails(
                 flights_data = [apply_airport_timezones(f) for f in flights_data]
                 # Single gate every extraction path passes through: times are real
                 # UTC by this point, so impossible legs can actually be spotted.
+                read_legs = flights_data
                 flights_data = validate_flights(flights_data, source=email_msg.subject[:60])
+                oc.dropped = [
+                    f"{_leg_label(f)}: {reject_reason(f) or 'implausible'}"
+                    for f in read_legs
+                    if not any(f is kept for kept in flights_data)
+                ]
             if not flights_data:
                 if llm_tried and llm_ledger:
                     _sync_repository.mark_llm_tried(user_id, email_msg.message_id, PARSER_VERSION)
@@ -896,10 +927,12 @@ def _process_emails(
                             fields = _synced_flight_fields(flight_data, email_msg)
                             _flight_repository.update_synced(existing.id, fields, now_iso())
                             flights_updated += 1
+                            oc.updates += 1
                             logger.info("User %d: Updated flight %s with newer email", user_id, fn)
                             if _record_reschedule(existing, flight_data, email_msg, user_id):
                                 flights_rescheduled += 1
                         else:
+                            oc.updates += 1
                             logger.debug("User %d: Skipping older email for flight %s", user_id, fn)
                         continue
 
@@ -908,6 +941,8 @@ def _process_emails(
                 if new_id:
                     flights_created += 1
                     new_flight_ids.append(new_id)
+                    oc.flights.append(_leg_label(flight_data))
+                    oc.new_flight_ids.append(new_id)
                     if email_msg.message_id:
                         _sync_repository.mark_email_processed(user_id, email_msg.message_id)
                     logger.info(
@@ -918,6 +953,7 @@ def _process_emails(
                         flight_data.get("arrival_airport"),
                     )
                 else:
+                    oc.updates += 1
                     logger.debug(
                         "User %d: Duplicate skipped: %s:%s", user_id, email_msg.message_id, fn
                     )
@@ -937,6 +973,7 @@ def _process_emails(
             err = f"User {user_id}: Error processing email {email_msg.message_id}: {e}"
             logger.error(err, exc_info=True)
             errors.append(err)
+            oc.error = True
         finally:
             # Report progress every 10 emails to avoid excessive DB writes.
             # Skip total_seen == 0 to avoid resetting the counter to 0 at the
@@ -971,6 +1008,7 @@ def _process_emails(
                 continue
             if n:
                 produced.add(id(email_msg))
+                outcomes[id(email_msg)].others += n
             if importer is import_kitinerary_ground_legs:
                 segments_created += n
             else:
@@ -991,9 +1029,18 @@ def _process_emails(
                 logger.error("User %d: email review error: %s", user_id, e, exc_info=True)
             continue
         try:
-            review_candidates += int(consider_for_review(email_msg, user_id))
+            offered = consider_for_review(email_msg, user_id)
+            review_candidates += int(offered)
+            outcomes[id(email_msg)].review = bool(offered)
         except Exception as e:  # noqa: BLE001 - never let the review list stop the sync
             logger.error("User %d: email review error: %s", user_id, e, exc_info=True)
+
+    # --- What happened to the mail sent in on purpose ----------------------
+    # After grouping, so an imported mail can point at its trip.
+    if log_received is not None:
+        for email_msg in emails:
+            if log_received(email_msg):
+                received_email_service.record(email_msg, user_id, outcomes[id(email_msg)])
 
     return {
         "emails_processed": emails_processed,
@@ -1154,19 +1201,24 @@ def run_email_sync_for_user(user: dict) -> dict:
         # A collector mailbox (sync/mail_routing.py, off by default) hands each
         # mail to the users it is addressed to; any other mailbox keeps it all.
         routed: dict[int, list] = {}
-        from .mail_routing import collector_user_id, route_emails
+        from .mail_routing import addressed_to, collector_user_id, route_emails
 
-        if collector_user_id() == user_id:
+        is_collector = collector_user_id() == user_id
+        if is_collector:
             routed = route_emails(emails, user_id)
             emails = routed.pop(user_id, [])
             _sync_repository.upsert_state(user_id, emails_processed=0, emails_total=len(emails))
 
+        # The collector's own mailbox also holds mail nobody sent in on
+        # purpose; only what names its owner's address is recorded.
+        own_address = _sync_repository.recipient_address(user_id) if is_collector else ""
         result = _process_emails(
             emails,
             user_id,
             use_llm=incremental,
             progress_callback=lambda n: _sync_repository.upsert_state(user_id, emails_processed=n),
             skip_dedup=rescan,
+            log_received=(lambda m: addressed_to(m, own_address)) if own_address else None,
         )
         # A full sync (checkpoint cleared) or a rescan re-reads the routed
         # users' mail too: their ledgers were not the ones reset.
@@ -1233,7 +1285,14 @@ def _process_routed_emails(routed: dict[int, list], *, use_llm: bool, skip_dedup
         if not batch:
             continue
         try:
-            other = _process_emails(batch, other_id, use_llm=use_llm, skip_dedup=skip_dedup)
+            # Mail routed here was sent to this user's address: all of it counts.
+            other = _process_emails(
+                batch,
+                other_id,
+                use_llm=use_llm,
+                skip_dedup=skip_dedup,
+                log_received=lambda _m: True,
+            )
             if other["new_flight_ids"]:
                 try:
                     from ..integrations.aircraft.sync import fetch_aircraft_for_new_flights
@@ -1300,7 +1359,13 @@ def process_inbound_email(email_msg, user_id: int | None = None) -> dict:
         return {"status": "error", "error": "Recipient not matched to any user"}
 
     # SMTP inbound: always try LLM — it's a single email, latency is fine.
-    result = _process_emails([email_msg], user_id, use_llm=True, llm_needs_flight_signal=False)
+    result = _process_emails(
+        [email_msg],
+        user_id,
+        use_llm=True,
+        llm_needs_flight_signal=False,
+        log_received=lambda _m: True,
+    )
 
     new_flight_ids = []
     if result.get("flights_created", 0) > 0:

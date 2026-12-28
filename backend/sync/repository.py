@@ -20,6 +20,14 @@ _STATE_COLUMNS = frozenset(
 
 
 class SyncRepository:
+    def recipient_address(self, user_id: int) -> str:
+        """The user's own forwarding address ('' when none)."""
+        with db_conn() as conn:
+            row = conn.execute(
+                "SELECT smtp_recipient_address FROM users WHERE id = ?", (user_id,)
+            ).fetchone()
+        return (row["smtp_recipient_address"] or "") if row else ""
+
     def get_latest_state(self, user_id: int) -> SyncStateRow | None:
         with db_conn() as conn:
             row = conn.execute(

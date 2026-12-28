@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { tripsApi, syncApi, staysApi } from "../api/client";
+  import { tripsApi, syncApi, staysApi, receivedEmailsApi, type ReceivedEmail } from "../api/client";
   import { tripImageBust } from "../lib/tripImageStore";
   import type { Trip, SyncStatus, TripStay } from "../api/types";
   import { todayAt, tripDayOf } from "../lib/today";
@@ -11,6 +11,8 @@
   import TripCard from "../components/TripCard.svelte";
   import SyncStatusBar from "../components/SyncStatusBar.svelte";
   import ReviewEmailsNotice from "../components/ReviewEmailsNotice.svelte";
+  import ReceivedEmailsNotice from "../components/ReceivedEmailsNotice.svelte";
+  import WelcomeCard from "../components/WelcomeCard.svelte";
   import { toasts } from "../lib/toastStore";
   import { t } from "../lib/i18n";
   import { ImageRefreshManager } from "../lib/imageRefresh.svelte";
@@ -26,6 +28,22 @@
 
   let syncPollInterval: ReturnType<typeof setInterval> | null = null;
 
+  // The welcome card (no trip yet): the address to forward to and what
+  // happened to the mail sent there. Null address: forwarding is not set up,
+  // and the plain empty state shows instead.
+  let forwardAddress = $state<string | null>(null);
+  let received = $state<ReceivedEmail[]>([]);
+
+  async function loadReceived() {
+    try {
+      const r = await receivedEmailsApi.list();
+      forwardAddress = r.forward_address;
+      received = r.items;
+    } catch {
+      forwardAddress = null;
+    }
+  }
+
   // ---- Load ----
   async function load() {
     loading = true;
@@ -38,6 +56,7 @@
       tripsList = data?.trips ?? [];
       syncStatus = status;
       reviewRefresh += 1;
+      if (tripsList.length === 0) await loadReceived();
     } catch (err) {
       error = (err as Error).message;
     } finally {
@@ -164,6 +183,22 @@
   // they cannot be read (this time: an older reading is dropped), the
   // device's date stands in.
   const ongoingTrips = $derived(activeTrips.filter((tr) => inferTripStatus(tr) === "ongoing"));
+
+  // ---- Welcome ----
+  const showWelcome = $derived(!loading && !error && tripsList.length === 0 && !!forwardAddress);
+  // While someone waits for their first forwarded mail, look again every
+  // minute: the sync runs on a timer, and the first trip should just appear.
+  $effect(() => {
+    if (!showWelcome) return;
+    const timer = setInterval(async () => {
+      await loadReceived();
+      if (received.some((i) => i.outcome === "imported")) {
+        const data = await tripsApi.list().catch(() => null);
+        if (data) tripsList = data.trips ?? [];
+      }
+    }, 60_000);
+    return () => clearInterval(timer);
+  });
   let bannerStays = $state<Record<string, TripStay[]>>({});
   let staysRead = 0;
   $effect(() => {
@@ -244,9 +279,14 @@
     </SyncStatusBar>
 
     <ReviewEmailsNotice refresh={reviewRefresh} />
+    {#if !showWelcome}
+      <ReceivedEmailsNotice refresh={reviewRefresh} />
+    {/if}
 
     <!-- Trips List -->
-    {#if !loading && activeTrips.length === 0}
+    {#if showWelcome && forwardAddress}
+      <WelcomeCard address={forwardAddress} items={received} />
+    {:else if !loading && activeTrips.length === 0}
       <EmptyState
         title={$t("trips.empty_title")}
         description={$t("trips.empty_desc")}

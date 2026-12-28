@@ -430,3 +430,18 @@ class TestUsersApiRules:
         with pytest.raises(ValidationError, match="routes mail"):
             UserService().update_user(1, 1, None, "trips@", None)
         UserService().update_user(1, 1, None, "box@example.com", None)  # still full: fine
+
+
+class TestAddressedTo:
+    def test_recipient_or_delivery_header(self):
+        from types import SimpleNamespace
+
+        from backend.sync.mail_routing import addressed_to
+
+        to = SimpleNamespace(recipients=["Trips@Teda.work"], delivered_to=[])
+        hop = SimpleNamespace(recipients=["x@y.z"], delivered_to=["trips@teda.work"])
+        other = SimpleNamespace(recipients=["x@y.z"], delivered_to=[])
+        assert addressed_to(to, "trips@teda.work")
+        assert addressed_to(hop, " trips@teda.work")
+        assert not addressed_to(other, "trips@teda.work")
+        assert not addressed_to(to, "")

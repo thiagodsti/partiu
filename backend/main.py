@@ -40,6 +40,7 @@ from .planner import routes as planner_routes
 from .presence import routes as presence_routes
 from .presence.middleware import RevisionMiddleware
 from .profiles import routes as profile_routes
+from .received_emails import routes as received_emails_routes
 from .routes import version as version_routes
 from .scheduler import start_scheduler, stop_scheduler
 from .segments import routes as segments_routes
@@ -180,6 +181,7 @@ app.include_router(trips_routes.cities_router)
 app.include_router(flights_routes.router)
 app.include_router(sync_routes.router)
 app.include_router(email_review_routes.router)
+app.include_router(received_emails_routes.router)
 app.include_router(settings_routes.router)
 app.include_router(airports_routes.router)
 app.include_router(stats_routes.router)

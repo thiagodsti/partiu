@@ -39,7 +39,7 @@ MIN_FLIGHT_DURATION = timedelta(minutes=15)
 BACKWARDS_GAP_FOR_YEAR_ROLL = timedelta(days=2)
 
 
-def _reject_reason(flight: dict) -> str | None:
+def reject_reason(flight: dict) -> str | None:
     """Return why this leg is implausible, or None when it looks sound."""
     dep = (flight.get("departure_airport") or "").upper()
     arr = (flight.get("arrival_airport") or "").upper()
@@ -162,7 +162,7 @@ def validate_flights(flights: list[dict], *, source: str = "") -> list[dict]:
 
     kept: list[dict] = []
     for flight in flights:
-        reason = _reject_reason(flight)
+        reason = reject_reason(flight)
         if reason:
             logger.warning(
                 "Discarding implausible flight %s %s->%s%s: %s",

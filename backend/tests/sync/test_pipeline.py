@@ -917,3 +917,101 @@ class TestReviewCandidates:
             result = _process_emails([msg], user_id)
         assert result["flights_created"] == 0 and result["errors"]
         assert email_review_service.count_pending(user_id) == 1
+
+
+class TestReceivedEmailsLog:
+    """Mail sent in on purpose gets its outcome recorded (received_emails), so
+    a guest who forwarded a booking can see what became of it."""
+
+    def _user(self, name, address=None):
+        from backend.database import db_write
+
+        with db_write() as conn:
+            return conn.execute(
+                "INSERT INTO users (username, password_hash, is_admin, smtp_recipient_address)"
+                " VALUES (?, 'h', 0, ?)",
+                (name, address),
+            ).lastrowid
+
+    def _run(self, user_id, emails, legs, *, rule=None, log=lambda _m: True):
+        from backend.sync.pipeline import _process_emails
+
+        if rule is None:
+            rule = MagicMock()
+            rule.airline_name = "LATAM"
+        with (
+            patch("backend.sync.pipeline.match_rule_to_email", return_value=rule),
+            patch("backend.sync.pipeline.extract_flights_from_email", return_value=legs),
+            patch("backend.sync.pipeline.extract_gds_eticket", return_value=[]),
+            patch("backend.sync.pipeline.extract_flight_reservations", return_value=[]),
+            patch("backend.sync.pipeline.extract_kitinerary_flights", return_value=[]),
+            patch("backend.sync.pipeline.apply_airport_timezones", side_effect=lambda x: x),
+            patch("backend.sync.pipeline.auto_group_flights", return_value={}),
+            patch("backend.sync.pipeline._process_boarding_pass_email", return_value=0),
+            patch("backend.sync.pipeline._process_bcbp_email", return_value=(0, 0)),
+            patch("backend.sync.pipeline._apply_boarding_pass_details", return_value=0),
+            patch("backend.sync.pipeline._apply_cancellations", return_value=0),
+            patch("backend.sync.pipeline._apply_schedule_change_notices", return_value=0),
+        ):
+            return _process_emails(emails, user_id, log_received=log)
+
+    def _leg(self, arrival=True):
+        return {
+            "flight_number": "LA4519",
+            "departure_airport": "FLN",
+            "departure_datetime": datetime(2027, 1, 10, 10, 0, tzinfo=UTC),
+            "arrival_airport": "GRU",
+            "arrival_datetime": datetime(2027, 1, 10, 11, 10, tzinfo=UTC) if arrival else None,
+        }
+
+    def _items(self, user_id):
+        from backend.received_emails import received_email_service
+
+        return received_email_service.list_recent(user_id)
+
+    def test_imported_flight(self, test_db):
+        uid = self._user("rx1")
+        self._run(uid, [_make_email_msg("<rx1@t>")], [self._leg()])
+        [item] = self._items(uid)
+        assert item["outcome"] == "imported" and item["detail"] == "LA4519 FLN→GRU"
+
+    def test_leg_without_arrival_says_so(self, test_db):
+        uid = self._user("rx2")
+        self._run(uid, [_make_email_msg("<rx2@t>")], [self._leg(arrival=False)])
+        [item] = self._items(uid)
+        assert item["reason"] == "incomplete_legs"
+        assert item["detail"] == "LA4519 FLN→GRU: missing departure or arrival time"
+
+    def test_known_airline_without_itinerary(self, test_db):
+        uid = self._user("rx3")
+        self._run(uid, [_make_email_msg("<rx3@t>")], [])
+        [item] = self._items(uid)
+        assert (item["reason"], item["detail"]) == ("airline_no_itinerary", "LATAM")
+
+    def test_nothing_recorded_without_log_received(self, test_db):
+        uid = self._user("rx4")
+        self._run(uid, [_make_email_msg("<rx4@t>")], [], log=None)
+        assert self._items(uid) == []
+
+    def test_only_what_the_predicate_picks(self, test_db):
+        uid = self._user("rx5")
+        mails = [_make_email_msg("<keep@t>"), _make_email_msg("<skip@t>")]
+        self._run(uid, mails, [], log=lambda m: m.message_id == "<keep@t>")
+        assert [i["message_id"] for i in self._items(uid)] == ["<keep@t>"]
+
+    def test_routed_mail_is_recorded(self, test_db):
+        from backend.sync.pipeline import _process_routed_emails
+
+        uid = self._user("rx6")
+        with patch(
+            "backend.sync.pipeline._process_emails",
+            return_value={
+                "new_flight_ids": [],
+                "flights_created": 0,
+                "flights_updated": 0,
+                "errors": [],
+            },
+        ) as pe:
+            _process_routed_emails({uid: [_make_email_msg()]}, use_llm=False, skip_dedup=False)
+        log = pe.call_args.kwargs["log_received"]
+        assert log(_make_email_msg()) is True
