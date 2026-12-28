@@ -25,5 +25,10 @@ class ReceivedEmailListDTO(BaseModel):
     forward_address: str | None
 
 
+class DismissDTO(BaseModel):
+    # One mail's Message-ID; null removes every mail on the list.
+    message_id: str | None = None
+
+
 class CountDTO(BaseModel):
     count: int

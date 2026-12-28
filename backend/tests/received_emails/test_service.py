@@ -116,3 +116,22 @@ class TestForwardAddress:
 
     def test_none_without_an_address(self, test_db):
         assert received_email_service.forward_address({"smtp_recipient_address": None}) is None
+
+
+class TestDismiss:
+    def test_one_stays_away_after_a_reread(self, test_db):
+        uid = make_user()
+        received_email_service.record(mail("<a@t>"), uid, Outcome())
+        received_email_service.record(mail("<b@t>"), uid, Outcome())
+        assert received_email_service.dismiss(uid, "<a@t>") == 1
+        received_email_service.record(mail("<a@t>"), uid, Outcome(error=True))
+        assert [i["message_id"] for i in received_email_service.list_recent(uid)] == ["<b@t>"]
+        assert received_email_service.count_unseen_problems(uid) == 1
+
+    def test_all(self, test_db):
+        uid = make_user()
+        received_email_service.record(mail("<a@t>"), uid, Outcome())
+        received_email_service.record(mail("<b@t>"), uid, Outcome())
+        assert received_email_service.dismiss(uid, None) == 2
+        assert received_email_service.list_recent(uid) == []
+        assert received_email_service.count_unseen_problems(uid) == 0

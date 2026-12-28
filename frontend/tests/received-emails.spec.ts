@@ -57,6 +57,16 @@ test('a guest with no trip is welcomed and told why a mail became nothing', asyn
   // The same list on its own page, reached from Settings.
   await page.goto('/#/received-emails');
   await expect(page.getByTestId('received-item')).toContainText('purchase confirmation');
+
+  // Read it: remove it from the list.
+  let dismissed: unknown = undefined;
+  await page.route('**/api/received-emails/dismiss', async (route) => {
+    dismissed = route.request().postDataJSON();
+    await route.fulfill({ status: 204 });
+  });
+  await page.getByTestId('received-dismiss').click();
+  await expect(page.getByTestId('received-item')).toHaveCount(0);
+  expect(dismissed).toEqual({ message_id: '<latam@e2e>' });
 });
 
 test('without a forwarding address the plain empty state stays', async ({ page }) => {

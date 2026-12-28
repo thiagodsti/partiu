@@ -30,3 +30,20 @@ class TestReceivedEmailsApi:
 
         with TestClient(api_app, base_url="https://testserver") as c:
             assert c.get("/api/received-emails").status_code == 401
+
+    def test_dismiss_one_and_all(self, test_db, auth_client):
+        uid = _me(auth_client)
+        received_email_service.record(mail("<a@t>"), uid, Outcome())
+        received_email_service.record(mail("<b@t>"), uid, Outcome())
+        r = auth_client.post("/api/received-emails/dismiss", json={"message_id": "<a@t>"})
+        assert r.status_code == 204
+        assert [
+            i["message_id"] for i in auth_client.get("/api/received-emails").json()["items"]
+        ] == ["<b@t>"]
+        r = auth_client.post("/api/received-emails/dismiss", json={"message_id": "<nope@t>"})
+        assert r.status_code == 404
+        assert auth_client.post("/api/received-emails/dismiss", json={}).status_code == 204
+        assert auth_client.get("/api/received-emails").json()["items"] == []
+
+    def test_dismiss_needs_a_body(self, test_db, auth_client):
+        assert auth_client.post("/api/received-emails/dismiss").status_code == 422

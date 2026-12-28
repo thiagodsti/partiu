@@ -27,6 +27,19 @@
     }
   }
   load();
+
+  let clearing = $state(false);
+  async function clearAll() {
+    clearing = true;
+    try {
+      await receivedEmailsApi.dismiss(null);
+      items = [];
+    } catch {
+      // Nothing removed: the list stays as it was.
+    } finally {
+      clearing = false;
+    }
+  }
 </script>
 
 <TopNav title={$t('received.title')} backHref="#/trips" />
@@ -43,7 +56,16 @@
       </p>
     {/if}
     {#if items.length}
-      <ReceivedEmailsList {items} />
+      <ReceivedEmailsList
+        {items}
+        ondismiss={(id) => (items = items.filter((i) => i.message_id !== id))}
+      />
+      <button
+        class="btn btn-secondary btn-sm received-clear"
+        data-testid="received-clear"
+        disabled={clearing}
+        onclick={clearAll}>{$t('received.clear_all')}</button
+      >
     {:else}
       <EmptyState icon="✉️" title={$t('received.empty_title')} description={$t('welcome.none_yet')} />
     {/if}
@@ -54,6 +76,9 @@
   .received-intro {
     color: var(--text-secondary);
     font-size: 0.9rem;
+  }
+  .received-clear {
+    margin-top: var(--space-md);
   }
   .received-intro code {
     word-break: break-all;

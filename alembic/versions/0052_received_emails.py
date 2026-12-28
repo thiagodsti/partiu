@@ -7,6 +7,9 @@ reading (imported, offered for review, nothing found, error) and, when nothing
 was found, why — so the trips list can say "this mail had no arrival time,
 forward the purchase confirmation instead".
 
+Removing one from the list sets ``dismissed``: the row stays, so the next
+sync's one-day re-read does not bring the explanation back.
+
 Only subject, sender and dates are kept, never the body. Rows older than 90
 days are pruned as new ones are written.
 """
@@ -36,6 +39,7 @@ def upgrade() -> None:
             detail TEXT,
             trip_id TEXT,
             seen INTEGER NOT NULL DEFAULT 0,
+            dismissed INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (user_id, message_id)
         )
     """)

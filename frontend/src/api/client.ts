@@ -888,6 +888,9 @@ export const receivedEmailsApi = {
     get<{ items: ReceivedEmail[]; forward_address: string | null }>('/api/received-emails'),
   count: () => get<{ count: number }>('/api/received-emails/count'),
   seen: () => post<null>('/api/received-emails/seen'),
+  /** One mail off the list for good; null removes them all. */
+  dismiss: (messageId: string | null) =>
+    post<null>('/api/received-emails/dismiss', { message_id: messageId }),
 };
 
 export const integrationsApi = {

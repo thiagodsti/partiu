@@ -285,7 +285,11 @@
 
     <!-- Trips List -->
     {#if showWelcome && forwardAddress}
-      <WelcomeCard address={forwardAddress} items={received} />
+      <WelcomeCard
+        address={forwardAddress}
+        items={received}
+        ondismiss={(id) => (received = received.filter((i) => i.message_id !== id))}
+      />
     {:else if !loading && activeTrips.length === 0}
       <EmptyState
         title={$t("trips.empty_title")}

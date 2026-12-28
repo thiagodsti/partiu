@@ -72,7 +72,7 @@ class ReceivedEmailRepository:
                           t.name AS trip_name
                    FROM received_emails r
                    LEFT JOIN trips t ON t.id = r.trip_id
-                   WHERE r.user_id = ?
+                   WHERE r.user_id = ? AND r.dismissed = 0
                    ORDER BY r.received_at DESC, r.rowid DESC
                    LIMIT ?""",
                 (user_id, limit),
@@ -85,10 +85,24 @@ class ReceivedEmailRepository:
         with db_conn() as conn:
             row = conn.execute(
                 """SELECT COUNT(*) FROM received_emails
-                   WHERE user_id = ? AND seen = 0 AND outcome IN ('nothing', 'error')""",
+                   WHERE user_id = ? AND seen = 0 AND dismissed = 0
+                     AND outcome IN ('nothing', 'error')""",
                 (user_id,),
             ).fetchone()
         return int(row[0])
+
+    def dismiss(self, user_id: int, message_id: str | None) -> int:
+        """Take one mail (or, with None, all of them) off the list for good:
+        the row stays so a re-read does not bring it back."""
+        sql = (
+            "UPDATE received_emails SET dismissed = 1, seen = 1 WHERE user_id = ? AND dismissed = 0"
+        )
+        args: tuple = (user_id,)
+        if message_id is not None:
+            sql += " AND message_id = ?"
+            args = (user_id, message_id)
+        with db_write() as conn:
+            return conn.execute(sql, args).rowcount
 
     def mark_all_seen(self, user_id: int) -> None:
         with db_write() as conn:

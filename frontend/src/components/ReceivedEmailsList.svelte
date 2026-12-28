@@ -1,14 +1,25 @@
 <script lang="ts">
   /* The mails a person sent to their Partiu address and what became of each
    * (backend/received_emails): on the welcome card and its own page. */
-  import type { ReceivedEmail } from '../api/client';
+  import { receivedEmailsApi, type ReceivedEmail } from '../api/client';
   import { t, locale } from '../lib/i18n';
   import { explain } from '../lib/receivedEmails';
 
   interface Props {
     items: ReceivedEmail[];
+    /** Called once a mail was removed from the list on the server. */
+    ondismiss?: (messageId: string) => void;
   }
-  const { items }: Props = $props();
+  const { items, ondismiss }: Props = $props();
+
+  async function dismiss(messageId: string) {
+    try {
+      await receivedEmailsApi.dismiss(messageId);
+      ondismiss?.(messageId);
+    } catch {
+      // Still listed: the tap can be tried again.
+    }
+  }
 
   /** "LATAM Airlines" <info@latam.com> → LATAM Airlines; a bare address stays. */
   function who(sender: string | null): string {
@@ -46,6 +57,13 @@
           >
         {/if}
       </div>
+      <button
+        class="received-dismiss"
+        aria-label={$t('received.dismiss')}
+        title={$t('received.dismiss')}
+        data-testid="received-dismiss"
+        onclick={() => dismiss(item.message_id)}>×</button
+      >
     </li>
   {/each}
 </ul>
@@ -101,6 +119,24 @@
   .received-text {
     margin: 6px 0 0;
     font-size: 0.9rem;
+  }
+  .received-dismiss {
+    flex: none;
+    align-self: flex-start;
+    width: 32px;
+    height: 32px;
+    margin: -6px -6px 0 0;
+    border: none;
+    border-radius: 50%;
+    background: none;
+    color: var(--text-secondary);
+    font-size: 1.3rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .received-dismiss:hover {
+    background: var(--bg-subtle);
+    color: var(--text-primary);
   }
   .received-action {
     display: inline-block;

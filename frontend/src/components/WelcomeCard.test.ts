@@ -49,3 +49,17 @@ describe('WelcomeCard', () => {
     expect(seen).toHaveBeenCalledOnce();
   });
 });
+
+describe('WelcomeCard dismiss', () => {
+  it('removes an explanation on the server and tells the page', async () => {
+    const { fireEvent, waitFor } = await import('@testing-library/svelte');
+    const client = await import('../api/client');
+    const dismiss = vi.fn().mockResolvedValue(null);
+    (client.receivedEmailsApi as unknown as { dismiss: typeof dismiss }).dismiss = dismiss;
+    const ondismiss = vi.fn();
+    const { getByTestId } = render(WelcomeCard, { address: 'a@b.c', items: [mail], ondismiss });
+    await fireEvent.click(getByTestId('received-dismiss'));
+    await waitFor(() => expect(ondismiss).toHaveBeenCalledWith('<m@t>'));
+    expect(dismiss).toHaveBeenCalledWith('<m@t>');
+  });
+});

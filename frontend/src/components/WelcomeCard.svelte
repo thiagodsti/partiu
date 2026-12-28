@@ -10,8 +10,9 @@
   interface Props {
     address: string;
     items: ReceivedEmail[];
+    ondismiss?: (messageId: string) => void;
   }
-  const { address, items }: Props = $props();
+  const { address, items, ondismiss }: Props = $props();
 
   let copied = $state(false);
 
@@ -64,7 +65,7 @@
 
   <h3 class="welcome-received-title">{$t('received.title')}</h3>
   {#if items.length}
-    <ReceivedEmailsList {items} />
+    <ReceivedEmailsList {items} {ondismiss} />
   {:else}
     <p class="step-text" data-testid="welcome-none">{$t('welcome.none_yet')}</p>
   {/if}

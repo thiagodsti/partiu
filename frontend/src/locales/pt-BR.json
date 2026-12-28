@@ -1184,5 +1184,7 @@
   "received.load_error": "Não foi possível carregar os e-mails recebidos",
   "received.intro": "Os e-mails que você encaminhou nos últimos 90 dias para",
   "received.empty_title": "Nenhum e-mail recebido",
-  "received.settings_link": "Ver os e-mails recebidos e o que aconteceu com cada um"
+  "received.settings_link": "Ver os e-mails recebidos e o que aconteceu com cada um",
+  "received.dismiss": "Remover da lista",
+  "received.clear_all": "Limpar a lista"
 }

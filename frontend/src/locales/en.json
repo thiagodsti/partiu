@@ -1184,5 +1184,7 @@
   "received.load_error": "Could not load received emails",
   "received.intro": "The emails you forwarded in the last 90 days to",
   "received.empty_title": "No emails received",
-  "received.settings_link": "See received emails and what happened to each"
+  "received.settings_link": "See received emails and what happened to each",
+  "received.dismiss": "Remove from the list",
+  "received.clear_all": "Clear the list"
 }

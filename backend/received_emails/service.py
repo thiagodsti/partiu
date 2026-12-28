@@ -107,6 +107,11 @@ class ReceivedEmailService:
     def mark_all_seen(self, user_id: int) -> None:
         self._repository.mark_all_seen(user_id)
 
+    def dismiss(self, user_id: int, message_id: str | None) -> int:
+        """Remove one mail's explanation from the list, or all with None.
+        Returns how many were removed."""
+        return self._repository.dismiss(user_id, message_id)
+
     def forward_address(self, user: dict) -> str | None:
         """The address this user can forward bookings to, when one works:
         mail routing is on and the address is on its domain, or the built-in
