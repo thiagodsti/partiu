@@ -142,6 +142,7 @@
     display: inline-block;
     margin-top: 6px;
     font-weight: 600;
-    color: var(--accent-text);
+    color: var(--text-primary);
+    text-decoration: underline;
   }
 </style>

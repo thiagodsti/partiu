@@ -933,7 +933,7 @@ class TestReceivedEmailsLog:
                 (name, address),
             ).lastrowid
 
-    def _run(self, user_id, emails, legs, *, rule=None, log=lambda _m: True):
+    def _run(self, user_id, emails, legs, *, rule=None, log=lambda _m: True, bcbp=(0, 0)):
         from backend.sync.pipeline import _process_emails
 
         if rule is None:
@@ -948,7 +948,7 @@ class TestReceivedEmailsLog:
             patch("backend.sync.pipeline.apply_airport_timezones", side_effect=lambda x: x),
             patch("backend.sync.pipeline.auto_group_flights", return_value={}),
             patch("backend.sync.pipeline._process_boarding_pass_email", return_value=0),
-            patch("backend.sync.pipeline._process_bcbp_email", return_value=(0, 0)),
+            patch("backend.sync.pipeline._process_bcbp_email", return_value=bcbp),
             patch("backend.sync.pipeline._apply_boarding_pass_details", return_value=0),
             patch("backend.sync.pipeline._apply_cancellations", return_value=0),
             patch("backend.sync.pipeline._apply_schedule_change_notices", return_value=0),
@@ -1015,3 +1015,9 @@ class TestReceivedEmailsLog:
             _process_routed_emails({uid: [_make_email_msg()]}, use_llm=False, skip_dedup=False)
         log = pe.call_args.kwargs["log_received"]
         assert log(_make_email_msg()) is True
+
+    def test_boarding_pass_matching_no_stored_flight_is_not_an_import(self, test_db):
+        uid = self._user("rx7")
+        self._run(uid, [_make_email_msg("<rx7@t>")], [], bcbp=(1, 0))
+        [item] = self._items(uid)
+        assert item["outcome"] == "nothing"

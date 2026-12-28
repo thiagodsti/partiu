@@ -761,7 +761,7 @@ def _process_emails(
                 flights_updated += bcbp_updated
                 emails_processed += 1
                 produced.add(id(email_msg))
-                oc.updates += max(bcbp_updated, 1)
+                oc.updates += bcbp_updated
 
             # --- Extraction, most trustworthy strategy first ---------------
             # 1. The airline's own rule. Hand-written against real emails for

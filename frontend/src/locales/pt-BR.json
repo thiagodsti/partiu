@@ -1186,5 +1186,7 @@
   "received.empty_title": "Nenhum e-mail recebido",
   "received.settings_link": "Ver os e-mails recebidos e o que aconteceu com cada um",
   "received.dismiss": "Remover da lista",
-  "received.clear_all": "Limpar a lista"
+  "received.clear_all": "Limpar a lista",
+  "received.clear_error": "Não foi possível limpar a lista. Tente de novo.",
+  "received.empty_desc": "Nenhum e-mail para mostrar. Os próximos que você encaminhar aparecem aqui."
 }

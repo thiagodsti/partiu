@@ -72,6 +72,6 @@ test('a guest with no trip is welcomed and told why a mail became nothing', asyn
 test('without a forwarding address the plain empty state stays', async ({ page }) => {
   await signInPage(page, USER.username, USER.password);
   await page.goto('/#/trips');
-  await expect(page.getByText('New trip').first()).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText('No upcoming flights')).toBeVisible({ timeout: 15000 });
   await expect(page.getByTestId('welcome-card')).toHaveCount(0);
 });

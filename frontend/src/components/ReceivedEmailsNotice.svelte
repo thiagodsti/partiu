@@ -14,10 +14,18 @@
   let count = $state(0);
   $effect(() => {
     void refresh;
+    // Only the latest request may set the count: an older answer arriving
+    // late would hide or show the line wrongly.
+    let current = true;
     receivedEmailsApi
       .count()
-      .then((r) => (count = r.count))
+      .then((r) => {
+        if (current) count = r.count;
+      })
       .catch(() => {});
+    return () => {
+      current = false;
+    };
   });
 </script>
 
@@ -64,7 +72,8 @@
   }
   .received-notice-action {
     flex: none;
-    color: var(--accent-text);
+    color: var(--text-primary);
+    text-decoration: underline;
     font-weight: 600;
   }
 </style>

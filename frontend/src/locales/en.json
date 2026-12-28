@@ -1186,5 +1186,7 @@
   "received.empty_title": "No emails received",
   "received.settings_link": "See received emails and what happened to each",
   "received.dismiss": "Remove from the list",
-  "received.clear_all": "Clear the list"
+  "received.clear_all": "Clear the list",
+  "received.clear_error": "Could not clear the list. Try again.",
+  "received.empty_desc": "No emails to show. The next ones you forward appear here."
 }

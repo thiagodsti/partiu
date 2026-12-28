@@ -8,6 +8,7 @@
   import LoadingScreen from '../components/LoadingScreen.svelte';
   import ReceivedEmailsList from '../components/ReceivedEmailsList.svelte';
   import { t } from '../lib/i18n';
+  import { toasts } from '../lib/toastStore';
 
   let loading = $state(true);
   let loadError = $state('');
@@ -28,6 +29,20 @@
   }
   load();
 
+  // A mail forwarded while the page is open shows up without a reload.
+  $effect(() => {
+    const timer = setInterval(async () => {
+      try {
+        const r = await receivedEmailsApi.list();
+        items = r.items;
+        address = r.forward_address;
+      } catch {
+        // Keep what is shown; the next tick tries again.
+      }
+    }, 60_000);
+    return () => clearInterval(timer);
+  });
+
   let clearing = $state(false);
   async function clearAll() {
     clearing = true;
@@ -35,7 +50,8 @@
       await receivedEmailsApi.dismiss(null);
       items = [];
     } catch {
-      // Nothing removed: the list stays as it was.
+      // Nothing removed: the list stays as it was, and the button can be tapped again.
+      toasts.show($t('received.clear_error'), 'error');
     } finally {
       clearing = false;
     }
@@ -67,7 +83,7 @@
         onclick={clearAll}>{$t('received.clear_all')}</button
       >
     {:else}
-      <EmptyState icon="✉️" title={$t('received.empty_title')} description={$t('welcome.none_yet')} />
+      <EmptyState icon="✉️" title={$t('received.empty_title')} description={$t('received.empty_desc')} />
     {/if}
   {/if}
 </div>

@@ -40,7 +40,8 @@
       forwardAddress = r.forward_address;
       received = r.items;
     } catch {
-      forwardAddress = null;
+      // Keep the last answer: one failed refresh must not hide the card
+      // and stop the polling that would show the first trip.
     }
   }
 
