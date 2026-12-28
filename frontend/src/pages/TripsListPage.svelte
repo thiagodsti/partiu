@@ -33,12 +33,15 @@
   // and the plain empty state shows instead.
   let forwardAddress = $state<string | null>(null);
   let received = $state<ReceivedEmail[]>([]);
+  // Removed from the card: a refresh begun before the removal must not
+  // bring them back.
+  const dismissedHere = new Set<string>();
 
   async function loadReceived() {
     try {
       const r = await receivedEmailsApi.list();
       forwardAddress = r.forward_address;
-      received = r.items;
+      received = r.items.filter((i) => !dismissedHere.has(i.message_id));
     } catch {
       // Keep the last answer: one failed refresh must not hide the card
       // and stop the polling that would show the first trip.
@@ -289,7 +292,10 @@
       <WelcomeCard
         address={forwardAddress}
         items={received}
-        ondismiss={(id) => (received = received.filter((i) => i.message_id !== id))}
+        ondismiss={(id) => {
+          dismissedHere.add(id);
+          received = received.filter((i) => i.message_id !== id);
+        }}
       />
     {:else if !loading && activeTrips.length === 0}
       <EmptyState

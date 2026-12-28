@@ -14,13 +14,21 @@
   let loadError = $state('');
   let items = $state<ReceivedEmail[]>([]);
   let address = $state<string | null>(null);
+  // Removed here: a refresh that started before the removal must not bring
+  // them back.
+  const gone = new Set<string>();
+
+  function show(list: ReceivedEmail[]) {
+    items = list.filter((i) => !gone.has(i.message_id));
+    // On screen, so seen: the trips-list line must not count them.
+    if (items.some((i) => !i.seen)) receivedEmailsApi.seen().catch(() => {});
+  }
 
   async function load() {
     try {
       const r = await receivedEmailsApi.list();
-      items = r.items;
       address = r.forward_address;
-      if (items.some((i) => !i.seen)) receivedEmailsApi.seen().catch(() => {});
+      show(r.items);
     } catch (err) {
       loadError = (err as Error).message;
     } finally {
@@ -34,8 +42,8 @@
     const timer = setInterval(async () => {
       try {
         const r = await receivedEmailsApi.list();
-        items = r.items;
         address = r.forward_address;
+        show(r.items);
       } catch {
         // Keep what is shown; the next tick tries again.
       }
@@ -48,6 +56,7 @@
     clearing = true;
     try {
       await receivedEmailsApi.dismiss(null);
+      for (const i of items) gone.add(i.message_id);
       items = [];
     } catch {
       // Nothing removed: the list stays as it was, and the button can be tapped again.
@@ -74,7 +83,10 @@
     {#if items.length}
       <ReceivedEmailsList
         {items}
-        ondismiss={(id) => (items = items.filter((i) => i.message_id !== id))}
+        ondismiss={(id) => {
+          gone.add(id);
+          items = items.filter((i) => i.message_id !== id);
+        }}
       />
       <button
         class="btn btn-secondary btn-sm received-clear"
