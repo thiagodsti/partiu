@@ -198,14 +198,21 @@
   // minute: the sync runs on a timer, and the first trip should just appear.
   $effect(() => {
     if (!showWelcome) return;
+    // Stopping the timer does not stop a reading already under way: once the
+    // welcome is gone (an upload imported a trip), that older answer must not
+    // overwrite the list.
+    let alive = true;
     const timer = setInterval(async () => {
       await loadReceived();
       // Whatever the list shows (an explanation may have been removed), the
       // first trip should appear on its own.
       const data = await tripsApi.list().catch(() => null);
-      if (data) tripsList = data.trips ?? [];
+      if (data && alive) tripsList = data.trips ?? [];
     }, 60_000);
-    return () => clearInterval(timer);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
   });
   let bannerStays = $state<Record<string, TripStay[]>>({});
   let staysRead = 0;
