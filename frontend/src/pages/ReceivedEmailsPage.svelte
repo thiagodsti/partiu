@@ -17,8 +17,12 @@
   // Removed here: a refresh that started before the removal must not bring
   // them back.
   const gone = new Set<string>();
+  // Cleared when the page goes away: a late answer must not mark anything seen.
+  let alive = true;
 
   function show(list: ReceivedEmail[]) {
+    if (!alive) return;
+    loadError = '';
     items = list.filter((i) => !gone.has(i.message_id));
     // On screen, so seen: the trips-list line must not count them.
     if (items.some((i) => !i.seen)) receivedEmailsApi.seen().catch(() => {});
@@ -48,16 +52,21 @@
         // Keep what is shown; the next tick tries again.
       }
     }, 60_000);
-    return () => clearInterval(timer);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
   });
 
   let clearing = $state(false);
   async function clearAll() {
     clearing = true;
+    // What the server removes is what was on screen when the tap happened.
+    const shown = items.map((i) => i.message_id);
     try {
       await receivedEmailsApi.dismiss(null);
-      for (const i of items) gone.add(i.message_id);
-      items = [];
+      for (const id of shown) gone.add(id);
+      items = items.filter((i) => !gone.has(i.message_id));
     } catch {
       // Nothing removed: the list stays as it was, and the button can be tapped again.
       toasts.show($t('received.clear_error'), 'error');
