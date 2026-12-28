@@ -212,6 +212,18 @@ def _delivery_address(msg, domain: str, collector_id: int, users: dict) -> list[
     return others or found[:1]
 
 
+def addressed_to(msg, address: str | None) -> bool:
+    """Whether the mail names ``address`` among its recipients or delivery
+    headers: it was sent to that address, not merely found in the mailbox."""
+    target = normalize_address(address)
+    if not target:
+        return False
+    named = list(getattr(msg, "recipients", []) or []) + list(
+        getattr(msg, "delivered_to", []) or []
+    )
+    return any(normalize_address(a) == target for a in named)
+
+
 def fill_user_addresses(user_id: int) -> None:
     """Give an account made or signed in through the provider its recipient address.
 

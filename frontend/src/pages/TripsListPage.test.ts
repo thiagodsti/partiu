@@ -2,8 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import TripsListPage from './TripsListPage.svelte';
 
-const { mockStays, mockList, mockSyncStatus, mockSyncNow, mockRefreshImage, mockToastsShow, mockReviewCount, mockUploadEml } = vi.hoisted(
+const { mockReceived, mockStays, mockList, mockSyncStatus, mockSyncNow, mockRefreshImage, mockToastsShow, mockReviewCount, mockUploadEml } = vi.hoisted(
   () => ({
+    mockReceived: vi.fn(() => Promise.resolve({ items: [], forward_address: null as string | null })),
     mockStays: vi.fn(),
     mockReviewCount: vi.fn(() => Promise.resolve({ count: 0 })),
     mockUploadEml: vi.fn(),
@@ -19,6 +20,11 @@ vi.mock('../api/client', () => ({
   tripsApi: { list: mockList, refreshImage: mockRefreshImage },
   syncApi: { status: mockSyncStatus, now: mockSyncNow, uploadEml: mockUploadEml },
   emailReviewApi: { count: mockReviewCount },
+  receivedEmailsApi: {
+    list: mockReceived,
+    count: () => Promise.resolve({ count: 0 }),
+    seen: () => Promise.resolve(null),
+  },
   staysApi: { list: mockStays },
 }));
 
@@ -88,6 +94,20 @@ describe('TripsListPage', () => {
     mockSyncStatus.mockReturnValue(new Promise(() => {}));
     const { container } = render(TripsListPage);
     expect(container.querySelector('.loading-screen')).toBeInTheDocument();
+  });
+
+  it('welcomes someone with no trip yet, with the address to forward to', async () => {
+    mockList.mockResolvedValueOnce({ trips: [] });
+    mockReceived.mockResolvedValueOnce({ items: [], forward_address: 'ana@teda.work' });
+    const { findByTestId } = render(TripsListPage);
+    expect((await findByTestId('welcome-address')).textContent).toBe('ana@teda.work');
+  });
+
+  it('keeps the plain empty state when forwarding is not set up', async () => {
+    mockList.mockResolvedValueOnce({ trips: [] });
+    const { container, findByText } = render(TripsListPage);
+    expect(await findByText('trips.empty_title')).toBeInTheDocument();
+    expect(container.querySelector('[data-testid=welcome-card]')).toBeNull();
   });
 
   it('renders trip cards after loading', async () => {

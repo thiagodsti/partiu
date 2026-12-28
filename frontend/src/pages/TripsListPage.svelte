@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { tripsApi, syncApi, staysApi } from "../api/client";
+  import { tripsApi, syncApi, staysApi, receivedEmailsApi, type ReceivedEmail } from "../api/client";
   import { tripImageBust } from "../lib/tripImageStore";
   import type { Trip, SyncStatus, TripStay } from "../api/types";
   import { todayAt, tripDayOf } from "../lib/today";
@@ -11,6 +11,8 @@
   import TripCard from "../components/TripCard.svelte";
   import SyncStatusBar from "../components/SyncStatusBar.svelte";
   import ReviewEmailsNotice from "../components/ReviewEmailsNotice.svelte";
+  import ReceivedEmailsNotice from "../components/ReceivedEmailsNotice.svelte";
+  import WelcomeCard from "../components/WelcomeCard.svelte";
   import { toasts } from "../lib/toastStore";
   import { t } from "../lib/i18n";
   import { ImageRefreshManager } from "../lib/imageRefresh.svelte";
@@ -26,6 +28,30 @@
 
   let syncPollInterval: ReturnType<typeof setInterval> | null = null;
 
+  // The welcome card (no trip yet): the address to forward to and what
+  // happened to the mail sent there. Null address: forwarding is not set up,
+  // and the plain empty state shows instead.
+  let forwardAddress = $state<string | null>(null);
+  let received = $state<ReceivedEmail[]>([]);
+  // Removed from the card: a refresh begun before the removal must not
+  // bring them back.
+  const dismissedHere = new Set<string>();
+
+  let receivedGeneration = 0;
+  async function loadReceived() {
+    // Only the latest request may update the card.
+    const mine = ++receivedGeneration;
+    try {
+      const r = await receivedEmailsApi.list();
+      if (mine !== receivedGeneration) return;
+      forwardAddress = r.forward_address;
+      received = r.items.filter((i) => !dismissedHere.has(i.message_id));
+    } catch {
+      // Keep the last answer: one failed refresh must not hide the card
+      // and stop the polling that would show the first trip.
+    }
+  }
+
   // ---- Load ----
   async function load() {
     loading = true;
@@ -38,6 +64,7 @@
       tripsList = data?.trips ?? [];
       syncStatus = status;
       reviewRefresh += 1;
+      if (tripsList.length === 0) await loadReceived();
     } catch (err) {
       error = (err as Error).message;
     } finally {
@@ -164,6 +191,29 @@
   // they cannot be read (this time: an older reading is dropped), the
   // device's date stands in.
   const ongoingTrips = $derived(activeTrips.filter((tr) => inferTripStatus(tr) === "ongoing"));
+
+  // ---- Welcome ----
+  const showWelcome = $derived(!loading && !error && tripsList.length === 0 && !!forwardAddress);
+  // While someone waits for their first forwarded mail, look again every
+  // minute: the sync runs on a timer, and the first trip should just appear.
+  $effect(() => {
+    if (!showWelcome) return;
+    // Stopping the timer does not stop a reading already under way: once the
+    // welcome is gone (an upload imported a trip), that older answer must not
+    // overwrite the list.
+    let alive = true;
+    const timer = setInterval(async () => {
+      await loadReceived();
+      // Whatever the list shows (an explanation may have been removed), the
+      // first trip should appear on its own.
+      const data = await tripsApi.list().catch(() => null);
+      if (data && alive) tripsList = data.trips ?? [];
+    }, 60_000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  });
   let bannerStays = $state<Record<string, TripStay[]>>({});
   let staysRead = 0;
   $effect(() => {
@@ -244,9 +294,21 @@
     </SyncStatusBar>
 
     <ReviewEmailsNotice refresh={reviewRefresh} />
+    {#if !showWelcome}
+      <ReceivedEmailsNotice refresh={reviewRefresh} />
+    {/if}
 
     <!-- Trips List -->
-    {#if !loading && activeTrips.length === 0}
+    {#if showWelcome && forwardAddress}
+      <WelcomeCard
+        address={forwardAddress}
+        items={received}
+        ondismiss={(id) => {
+          dismissedHere.add(id);
+          received = received.filter((i) => i.message_id !== id);
+        }}
+      />
+    {:else if !loading && activeTrips.length === 0}
       <EmptyState
         title={$t("trips.empty_title")}
         description={$t("trips.empty_desc")}

@@ -867,6 +867,34 @@ export const emailReviewApi = {
   stopIgnoring: (domain: string) => del<null>(`/api/email-review/ignored-senders/${encodeURIComponent(domain)}`),
 };
 
+/** A mail the user sent to their Partiu address and what became of it
+ * (backend/received_emails). */
+export interface ReceivedEmail {
+  message_id: string;
+  subject: string | null;
+  sender: string | null;
+  email_date: string | null;
+  received_at: string;
+  outcome: 'imported' | 'review' | 'nothing' | 'error';
+  reason: 'incomplete_legs' | 'airline_no_itinerary' | 'no_booking' | null;
+  detail: string | null;
+  trip_id: string | null;
+  trip_name: string | null;
+  seen: boolean;
+}
+
+export const receivedEmailsApi = {
+  list: () =>
+    get<{ items: ReceivedEmail[]; forward_address: string | null }>('/api/received-emails'),
+  count: () => get<{ count: number }>('/api/received-emails/count'),
+  /** These mails were on screen (never ones that arrived since). */
+  seen: (messageIds: string[]) =>
+    post<null>('/api/received-emails/seen', { message_ids: messageIds }),
+  /** These mails off the list for good. */
+  dismiss: (messageIds: string[]) =>
+    post<null>('/api/received-emails/dismiss', { message_ids: messageIds }),
+};
+
 export const integrationsApi = {
   list: () => get<IntegrationStatus[]>('/api/settings/admin/integrations'),
 };

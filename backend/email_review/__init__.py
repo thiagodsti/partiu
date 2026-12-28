@@ -12,6 +12,6 @@ Layering (routes -> service -> repository -> database):
 that produced nothing.
 """
 
-from .service import consider_for_review, email_review_service
+from .service import consider_for_review, email_review_service, is_pending_review
 
-__all__ = ["consider_for_review", "email_review_service"]
+__all__ = ["consider_for_review", "email_review_service", "is_pending_review"]

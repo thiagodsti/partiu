@@ -1087,6 +1087,13 @@
         >
           {$t("settings.forwarding_desc")}
         </div>
+        <a
+          href="#/received-emails"
+          class="received-link"
+          data-testid="received-emails-link"
+          style="display:inline-block;margin-bottom:var(--space-md);font-weight:600"
+          >{$t("received.settings_link")} →</a
+        >
 
         <form onsubmit={saveSettings}>
           <div class="form-group">
