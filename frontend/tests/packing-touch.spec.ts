@@ -84,18 +84,43 @@ test('the checkbox hit area covers the full height of the row', async ({ page })
   expect((await measure()).drawn).toBeLessThanOrEqual(24); // still drawn small, on purpose
 });
 
+/**
+ * Waits until the checkbox stays in the same place on screen. Content above
+ * the list (the map, the cover photo) can finish loading after the scroll and
+ * move the row, so a tap aimed before that lands elsewhere, as with the
+ * hit-area probe above. Waiting keeps the test to a single tap, which is what
+ * it is here to prove.
+ */
+async function settle(page: Page, checkbox: ReturnType<Page['locator']>) {
+  let last = '';
+  await expect
+    .poll(async () => {
+      await checkbox.scrollIntoViewIfNeeded();
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const box = await checkbox.boundingBox();
+      const now = JSON.stringify(box && [Math.round(box.x), Math.round(box.y)]);
+      const still = box !== null && now === last;
+      last = now;
+      return still;
+    }, { intervals: [250] })
+    .toBe(true);
+}
+
 test('one tap toggles an item', async ({ page }) => {
   const rows = await packingRows(page);
 
   const row = rows.first();
+  const checkbox = row.locator('.checkbox');
   const before = await row.evaluate((el) => el.classList.contains('is-checked'));
-  await row.locator('.checkbox').tap();
+  await settle(page, checkbox);
+  await checkbox.tap();
   await expect
     .poll(() => row.evaluate((el) => el.classList.contains('is-checked')))
     .toBe(!before);
 
   // Put it back, so the test leaves the list as it found it.
-  await row.locator('.checkbox').tap();
+  await settle(page, checkbox);
+  await checkbox.tap();
   await expect
     .poll(() => row.evaluate((el) => el.classList.contains('is-checked')))
     .toBe(before);
