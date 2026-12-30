@@ -93,11 +93,31 @@ describe('service worker API routing', () => {
 
   it('leaves calendar feeds and management requests to the network', () => {
     loadServiceWorker();
-    for (const [path, method] of [['/api/calendar-feeds/secret/travel.ics', 'GET'], ['/api/calendar-subscriptions', 'GET'], ['/api/calendar-subscriptions/1', 'DELETE']]) {
+    for (const [path, method] of [
+      ['/api/calendar-feeds/secret/travel.ics', 'GET'],
+      ['/api/calendar-subscriptions', 'GET'],
+      ['/api/calendar-subscriptions/1', 'DELETE'],
+      ['/api/calendar%2Dsubscriptions', 'GET'],
+      ['/api/calendar%2Dfeeds/secret/travel.ics', 'GET'],
+      ['/api%2Fcalendar-subscriptions/1', 'DELETE'],
+      ['/api%2Fcalendar-feeds%2Fsecret%2Ftrip.ics', 'GET'],
+    ]) {
       let handled = false;
       fetchHandler({ request: new Request(`https://partiu.test${path}`, { method }), respondWith: () => { handled = true; }, waitUntil: () => {} });
       expect(handled).toBe(false);
     }
+  });
+
+  it('lets malformed encoded paths reach the network and keeps ordinary API routing', async () => {
+    loadServiceWorker();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}')));
+    for (const path of ['/api/calendar-subscriptions/%ZZ', '/api/trips/%ZZ']) {
+      let handled = false;
+      fetchHandler({ request: new Request(`https://partiu.test${path}`), respondWith: () => { handled = true; }, waitUntil: () => {} });
+      expect(handled).toBe(false);
+    }
+    const response = await dispatch(new Request('https://partiu.test/api/trips/t1'));
+    expect(response.ok).toBe(true);
   });
 
   it('purges the API cache before a mutation resolves, not after', async () => {

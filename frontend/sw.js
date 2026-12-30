@@ -85,8 +85,18 @@ self.addEventListener('fetch', (event) => {
   // requests, so the responses are opaque.
   if (url.origin !== self.location.origin) return;
 
+  // Work from a decoded path when deciding cache policy. URL.pathname keeps
+  // percent escapes, so encoded separators or letters must not bypass the
+  // credential/feed exclusion below. Invalid escapes are left to the network.
+  let routingPath;
+  try {
+    routingPath = decodeURIComponent(url.pathname);
+  } catch {
+    return;
+  }
+
   // Calendar credentials and feeds must never enter caches or the offline outbox.
-  if (/^\/api\/(calendar-subscriptions|calendar-feeds)(\/|$)/.test(url.pathname)) return;
+  if (/^\/api\/(calendar-subscriptions|calendar-feeds)(\/|$)/.test(routingPath)) return;
 
   if (url.pathname.startsWith('/api/')) {
     // A trip's live stream (Server-Sent Events) never goes through the
