@@ -9,11 +9,9 @@ from typing import Any
 from ..auth import can_access_trip
 from ..database import db_conn, db_write
 from ..trips.ical_service import IcalService
-from .domain import CalendarSubscription
+from .domain import DEFAULT_FILTERS, CalendarSubscription, normalize_filters
 from .repository import CalendarSubscriptionRepository
 
-FILTERS = ("flights", "stays", "segments", "car_rentals", "plan_items", "trip_overview")
-DEFAULT_FILTERS = ("flights", "stays", "segments", "car_rentals", "plan_items")
 MAX_SUBSCRIPTIONS = 20
 PREFIX = "partiu_cal_"
 
@@ -28,10 +26,7 @@ class CalendarSubscriptionService:
 
     @staticmethod
     def _filters(value):
-        result = tuple(f for f in FILTERS if f in value)
-        if len(result) != len(value):
-            raise ValueError("Event filters must be unique")
-        return result
+        return normalize_filters(value)
 
     @staticmethod
     def _validate_scope(scope, trip_id):
@@ -90,31 +85,11 @@ class CalendarSubscriptionService:
             item = self.repo.find_token(conn, _hash(token))
             if not item:
                 return None
-            if item.scope == "trip":
-                rows = conn.execute(
-                    "SELECT * FROM trips WHERE id=? AND (user_id=? OR EXISTS(SELECT 1 FROM trip_shares s WHERE s.trip_id=trips.id AND s.user_id=? AND s.status='accepted'))",
-                    (item.trip_id, item.user_id, item.user_id),
-                ).fetchall()
-            elif item.scope == "owned":
-                rows = conn.execute(
-                    "SELECT * FROM trips WHERE user_id=?", (item.user_id,)
-                ).fetchall()
-            elif item.scope == "shared":
-                rows = conn.execute(
-                    "SELECT t.* FROM trips t WHERE t.user_id IS NOT ? AND EXISTS (SELECT 1 FROM trip_shares s WHERE s.trip_id=t.id AND s.user_id=? AND s.status='accepted')",
-                    (item.user_id, item.user_id),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    "SELECT * FROM trips WHERE user_id=? UNION SELECT t.* FROM trips t JOIN trip_shares s ON s.trip_id=t.id WHERE s.user_id=? AND s.status='accepted'",
-                    (item.user_id, item.user_id),
-                ).fetchall()
+            rows = self.repo.trips_for_subscription(conn, item)
             from ..trips.mappers import row_to_trip
 
             trips = [row_to_trip(row) for row in rows]
-            return IcalService().render_calendar(
-                conn, trips, item.name, item.event_filters, subscription=True
-            )
+            return IcalService().render_calendar(conn, trips, item.name, item.event_filters)
 
     def update(
         self, user_id: int, sid: int, changes: dict[str, Any]

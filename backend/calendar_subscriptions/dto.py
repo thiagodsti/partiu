@@ -4,7 +4,16 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 Scope = Literal["all", "owned", "shared", "trip"]
-EventFilter = Literal["flights", "stays", "segments", "car_rentals", "plan_items", "trip_overview"]
+EventFilter = Literal[
+    "flights",
+    "stays",
+    "segments",
+    "car_rentals",
+    "booked_items",
+    "completed_items",
+    "plan_items",
+    "trip_overview",
+]
 
 
 class CreateSubscription(BaseModel):

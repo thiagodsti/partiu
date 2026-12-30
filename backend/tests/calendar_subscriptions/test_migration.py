@@ -18,9 +18,7 @@ class TestMigration:
         with db_conn() as conn:
             assert conn.execute("SELECT username FROM users WHERE id=1").fetchone()[0] == "existing"
             assert (
-                conn.execute(
-                    "SELECT message_id FROM received_emails WHERE user_id=1"
-                ).fetchone()[0]
+                conn.execute("SELECT message_id FROM received_emails WHERE user_id=1").fetchone()[0]
                 == "existing-mail"
             )
             assert conn.execute("SELECT count(*) FROM calendar_subscriptions").fetchone()[0] == 0
@@ -33,9 +31,7 @@ class TestMigration:
                 is None
             )
             assert (
-                conn.execute(
-                    "SELECT message_id FROM received_emails WHERE user_id=1"
-                ).fetchone()[0]
+                conn.execute("SELECT message_id FROM received_emails WHERE user_id=1").fetchone()[0]
                 == "existing-mail"
             )
         command.upgrade(config, "head")

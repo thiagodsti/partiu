@@ -1,5 +1,7 @@
 from unittest.mock import patch
 
+import pytest
+
 from backend.calendar_subscriptions.service import CalendarSubscriptionService
 from backend.database import db_write
 
@@ -44,8 +46,61 @@ class TestScope:
             assert service.render(tokens["trip"]) == "calendar"
             assert render.call_args.args[1] == []
             subscription = service.list_for_user(1)[-1]
+            with pytest.raises(LookupError):
+                service.update(1, subscription.id, {"trip_id": "pending"})
+            with db_write() as conn:
+                conn.execute(
+                    "INSERT INTO trip_shares (trip_id, user_id, invited_by, status) VALUES ('shared', 1, 2, 'accepted')"
+                )
+            assert service.render(tokens["trip"]) == "calendar"
+            assert [trip.id for trip in render.call_args.args[1]] == ["shared"]
             assert service.list_for_user(2) == []
             assert service.update(2, subscription.id, {"name": "intruder"}) is None
             assert service.rotate(2, subscription.id) is None
             assert not service.delete(2, subscription.id)
             assert service.update(1, subscription.id, {"name": "renamed"}) is not None
+
+    def test_filter_compatibility_and_canonical_order(self, test_db):
+        with db_write() as conn:
+            conn.execute(
+                "INSERT INTO users (id, username, password_hash, created_at) VALUES (1, 'user', 'x', '2026-01-01')"
+            )
+        service = CalendarSubscriptionService()
+        assert service._filters(["plan_items", "flights"]) == (
+            "flights",
+            "booked_items",
+            "completed_items",
+        )
+        assert service._filters(["completed_items", "flights", "booked_items"]) == (
+            "flights",
+            "booked_items",
+            "completed_items",
+        )
+        item, _ = service.create(1, "Legacy", "all", None, None)
+        with db_write() as conn:
+            conn.execute(
+                'UPDATE calendar_subscriptions SET event_filters=\'["trip_overview","plan_items","flights"]\' WHERE id=?',
+                (item.id,),
+            )
+        assert service.list_for_user(1)[0].event_filters == (
+            "flights",
+            "booked_items",
+            "completed_items",
+            "trip_overview",
+        )
+        for filters in (["flights", "flights"], ["plan_items", "booked_items"], ["unknown"]):
+            with pytest.raises(ValueError):
+                service._filters(filters)
+
+    def test_subscription_limit_and_user_deletion_revoke_feed(self, test_db):
+        with db_write() as conn:
+            conn.execute(
+                "INSERT INTO users (id, username, password_hash, created_at) VALUES (1, 'user', 'x', '2026-01-01')"
+            )
+        service = CalendarSubscriptionService()
+        tokens = [service.create(1, f"Feed {index}", "all", None, None)[1] for index in range(20)]
+        with pytest.raises(OverflowError):
+            service.create(1, "Overflow", "all", None, None)
+        with db_write() as conn:
+            conn.execute("DELETE FROM users WHERE id=1")
+        assert all(service.render(token) is None for token in tokens)

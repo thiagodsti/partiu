@@ -219,12 +219,24 @@ class PlannerRepository:
                     now,
                 ),
             )
+            if values["status"] in ("booked", "done"):
+                self._touch_trip(conn, trip_id, now)
 
     def update_item(self, item_id: str, trip_id: str, values: dict) -> None:
         self._update("trip_plan_items", _ITEM_COLUMNS, item_id, trip_id, values)
 
     def delete_item(self, item_id: str, trip_id: str) -> None:
-        self._delete("trip_plan_items", item_id, trip_id)
+        now = now_iso()
+        with db_write() as conn:
+            row = conn.execute(
+                "SELECT status FROM trip_plan_items WHERE id = ? AND trip_id = ?",
+                (item_id, trip_id),
+            ).fetchone()
+            conn.execute(
+                "DELETE FROM trip_plan_items WHERE id = ? AND trip_id = ?", (item_id, trip_id)
+            )
+            if row and row["status"] in ("booked", "done"):
+                self._touch_trip(conn, trip_id, now)
 
     # --- tasks -------------------------------------------------------------
     def list_tasks(self, trip_id: str) -> list[PlanTask]:
@@ -304,12 +316,32 @@ class PlannerRepository:
         if not columns:
             return
         assignments = ", ".join(f"{c} = ?" for c in columns)
-        params = [values[c] for c in columns] + [now_iso(), row_id, trip_id]
+        now = now_iso()
+        params = [values[c] for c in columns] + [now, row_id, trip_id]
         with db_write() as conn:
+            was_overview_item = False
+            if table == "trip_plan_items":
+                old = conn.execute(
+                    "SELECT status FROM trip_plan_items WHERE id = ? AND trip_id = ?",
+                    (row_id, trip_id),
+                ).fetchone()
+                was_overview_item = old is not None and old["status"] in ("booked", "done")
             conn.execute(
                 f"UPDATE {table} SET {assignments}, updated_at = ? WHERE id = ? AND trip_id = ?",
                 params,
             )
+            if table == "trip_plan_items" and (
+                was_overview_item or values.get("status") in ("booked", "done")
+            ):
+                PlannerRepository._touch_trip(conn, trip_id, now)
+
+    @staticmethod
+    def _touch_trip(conn: sqlite3.Connection, trip_id: str, now: str) -> None:
+        """Advance the overview revision in the same write as planner changes."""
+        conn.execute(
+            "UPDATE trips SET updated_at = ? WHERE id = ?",
+            (now, trip_id),
+        )
 
     @staticmethod
     def _delete(table: str, row_id: str, trip_id: str) -> None:

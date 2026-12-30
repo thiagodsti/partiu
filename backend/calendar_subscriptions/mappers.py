@@ -1,7 +1,7 @@
 import json
 import sqlite3
 
-from .domain import CalendarSubscription
+from .domain import CalendarSubscription, normalize_filters
 
 
 def from_row(row: sqlite3.Row) -> CalendarSubscription:
@@ -12,7 +12,7 @@ def from_row(row: sqlite3.Row) -> CalendarSubscription:
         token_hash=row["token_hash"],
         scope=row["scope"],
         trip_id=row["trip_id"],
-        event_filters=tuple(json.loads(row["event_filters"])),
+        event_filters=normalize_filters(json.loads(row["event_filters"])),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )

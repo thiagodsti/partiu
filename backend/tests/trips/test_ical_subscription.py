@@ -1,6 +1,6 @@
 """Independent RFC parser checks for subscription calendars."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from icalendar import Calendar
 
@@ -83,13 +83,55 @@ class TestSubscriptionCalendar:
         stay_id = StayService().create_stay(trip_id, user, stay_payload())
         rental_id = CarRentalService().create_rental(trip_id, user, rental_payload())
         seed_flight(test_db, trip_id, user, status="cancelled")
+        private_values = (
+            "FLIGHT-PRIVATE",
+            "SEGMENT-PRIVATE",
+            "STAY-PRIVATE",
+            "RENTAL-PRIVATE",
+            "PLAN-PRIVATE",
+        )
+        with db_write() as conn:
+            flight_id = conn.execute(
+                "SELECT id FROM flights WHERE trip_id = ?", (trip_id,)
+            ).fetchone()["id"]
+            conn.execute(
+                "UPDATE flights SET booking_reference = ?, passenger_name = ? WHERE id = ?",
+                (private_values[0], private_values[0], flight_id),
+            )
+            conn.execute(
+                "UPDATE trip_segments SET booking_reference = ?, notes = ? WHERE id = ?",
+                (private_values[1], private_values[1], segment_id),
+            )
+            conn.execute(
+                """UPDATE trip_stays SET booking_reference = ?, confirmation = ?, contact = ?,
+                   room_type = ?, notes = ? WHERE id = ?""",
+                (
+                    private_values[2],
+                    private_values[2],
+                    private_values[2],
+                    private_values[2],
+                    private_values[2],
+                    stay_id,
+                ),
+            )
+            conn.execute(
+                "UPDATE trip_car_rentals SET booking_reference = ?, driver_name = ?, notes = ? WHERE id = ?",
+                (private_values[3], private_values[3], private_values[3], rental_id),
+            )
+            conn.execute(
+                """INSERT INTO trip_plan_items
+                   (id, trip_id, date, title, notes, status, created_at, updated_at)
+                   VALUES ('private-plan', ?, '2026-03-29', 'Public title', ?, 'booked',
+                           '2026-01-01', '2026-01-01')""",
+                (trip_id, private_values[4]),
+            )
         trip = TripRepository().get_by_id(trip_id)
         with db_conn() as conn:
             text = IcalService().render_calendar(
                 conn,
                 [trip],
                 "Trip",
-                {"flights", "segments", "stays", "car_rentals", "trip_overview"},
+                {"flights", "segments", "stays", "car_rentals", "plan_items", "trip_overview"},
             )
         events = {str(event["UID"]): event for event in Calendar.from_ical(text).walk("VEVENT")}
         assert f"{segment_id}@partiu" in events
@@ -99,6 +141,8 @@ class TestSubscriptionCalendar:
         assert f"{rental_id}-pickup@partiu" in events
         assert f"{rental_id}-dropoff@partiu" in events
         assert f"{trip_id}-span@partiu" in events
+        assert "private-plan@partiu" in events
+        assert all(secret not in text for secret in private_values)
         assert any(str(event.get("STATUS")) == "CANCELLED" for event in events.values())
         assert not list(Calendar.from_ical(text).walk("VALARM"))
         with db_write() as conn:
@@ -157,6 +201,38 @@ class TestSubscriptionCalendar:
         event = list(Calendar.from_ical(text).walk("VEVENT"))[0]
         assert event.decoded("DTSTART").isoformat() == "2026-01-02"
         assert event.decoded("DTEND").isoformat() == "2026-01-04"
+
+    def test_overview_handles_international_date_line_and_maximum_date(self, test_db):
+        from backend.database import db_write
+
+        user = seed_user(test_db)
+        trip_id = seed_trip(test_db, user)
+        seed_flight(
+            test_db,
+            trip_id,
+            user,
+            departure_datetime="2026-03-01T10:00:00+00:00",
+            arrival_datetime="2026-03-01T14:00:00+00:00",
+            departure_timezone="Pacific/Kiritimati",
+            arrival_timezone="Pacific/Honolulu",
+        )
+        trip = TripRepository().get_by_id(trip_id)
+        with db_conn() as conn:
+            text = IcalService().render_calendar(conn, [trip], "Trip", {"trip_overview"})
+        event = list(Calendar.from_ical(text).walk("VEVENT"))[0]
+        assert event.decoded("DTSTART").strftime("%Y%m%d") == "20260301"
+        assert event.decoded("DTEND").strftime("%Y%m%d") == "20260303"
+
+        with db_write() as conn:
+            conn.execute(
+                """UPDATE trips SET planned_start_date = '9999-12-30',
+                   planned_end_date = '9999-12-31' WHERE id = ?""",
+                (trip_id,),
+            )
+        trip = TripRepository().get_by_id(trip_id)
+        with db_conn() as conn:
+            text = IcalService().render_calendar(conn, [trip], "Trip", {"trip_overview"})
+        assert not list(Calendar.from_ical(text).walk("VEVENT"))
 
     def test_overview_normalizes_mixed_dates_and_tracks_planner_edits(self, test_db):
         from backend.database import db_write
@@ -228,3 +304,126 @@ class TestSubscriptionCalendar:
         events = {str(event["SUMMARY"]): event for event in Calendar.from_ical(text).walk("VEVENT")}
         assert events["paris"].decoded("DTSTART") == datetime(2026, 3, 29, 1, 30, tzinfo=UTC)
         assert events["aware"].decoded("DTSTART") == datetime(2026, 3, 29, 1, 30, tzinfo=UTC)
+
+    def test_planner_filter_sets_are_independent_and_legacy_is_booked_or_done(self, test_db):
+        from backend.database import db_write
+
+        user = seed_user(test_db)
+        trip_id = seed_trip(test_db, user)
+        with db_write() as conn:
+            for item_id, status in (
+                ("booked-only", "booked"),
+                ("done-only", "done"),
+                ("idea-only", "idea"),
+            ):
+                conn.execute(
+                    """INSERT INTO trip_plan_items
+                       (id, trip_id, date, title, status, created_at, updated_at)
+                       VALUES (?, ?, '2026-03-29', ?, ?, '2026-01-01', '2026-01-01')""",
+                    (item_id, trip_id, item_id, status),
+                )
+        trip = TripRepository().get_by_id(trip_id)
+        with db_conn() as conn:
+            booked = IcalService().render_calendar(conn, [trip], "Trip", ("booked_items",))
+            completed = IcalService().render_calendar(conn, [trip], "Trip", ("completed_items",))
+            both = IcalService().render_calendar(conn, [trip], "Trip", ("plan_items",))
+
+        def summaries(text):
+            return {str(event["SUMMARY"]) for event in Calendar.from_ical(text).walk("VEVENT")}
+
+        assert summaries(booked) == {"booked-only"}
+        assert summaries(completed) == {"done-only"}
+        assert summaries(both) == {"booked-only", "done-only"}
+
+    def test_overview_revision_advances_when_planner_item_is_cleared_or_deleted(self, test_db):
+        from unittest.mock import patch
+
+        from backend.database import db_write
+        from backend.planner.repository import PlannerRepository
+
+        user = seed_user(test_db)
+        trip_id = seed_trip(test_db, user)
+        with db_write() as conn:
+            conn.execute(
+                """UPDATE trips SET planned_start_date = '2026-03-01',
+                   planned_end_date = '2026-03-03', updated_at = '2026-01-01T00:00:00+00:00'
+                   WHERE id = ?""",
+                (trip_id,),
+            )
+        repo = PlannerRepository()
+        with patch("backend.planner.repository.now_iso", return_value="2026-01-02T00:00:00+00:00"):
+            repo.create_item(
+                "overview-delete",
+                trip_id,
+                user,
+                {"date": "2026-03-06", "title": "Booked", "status": "booked"},
+            )
+
+        def revision():
+            current_trip = TripRepository().get_by_id(trip_id)
+            with db_conn() as conn:
+                text = IcalService().render_calendar(
+                    conn, [current_trip], "Trip", {"trip_overview"}
+                )
+            event = list(Calendar.from_ical(text).walk("VEVENT"))[0]
+            return event.decoded("LAST-MODIFIED"), event.decoded("DTEND")
+
+        before, before_end = revision()
+        assert before_end == date(2026, 3, 7)
+        with patch("backend.planner.repository.now_iso", return_value="2026-01-03T00:00:00+00:00"):
+            repo.update_item("overview-delete", trip_id, {"date": None, "status": "idea"})
+        cleared, cleared_end = revision()
+        assert cleared > before
+        assert cleared_end == date(2026, 3, 4)
+        with patch("backend.planner.repository.now_iso", return_value="2026-01-04T00:00:00+00:00"):
+            repo.update_item("overview-delete", trip_id, {"date": "2026-03-06", "status": "done"})
+        completed, completed_end = revision()
+        assert completed > cleared
+        assert completed_end == date(2026, 3, 7)
+        with patch("backend.planner.repository.now_iso", return_value="2026-01-05T00:00:00+00:00"):
+            repo.delete_item("overview-delete", trip_id)
+        deleted, deleted_end = revision()
+        assert deleted > completed
+        assert deleted_end == date(2026, 3, 4)
+
+    def test_flight_status_transition_advances_overview_revision(self, test_db):
+        from unittest.mock import patch
+
+        from backend.database import db_write
+        from backend.flights.repository import FlightRepository
+
+        user = seed_user(test_db)
+        trip_id = seed_trip(test_db, user)
+        seed_flight(
+            test_db,
+            trip_id,
+            user,
+            departure_datetime="2026-03-06T10:00:00+00:00",
+            arrival_datetime="2026-03-06T12:00:00+00:00",
+            status="confirmed",
+        )
+        with db_write() as conn:
+            row = conn.execute("SELECT id FROM flights WHERE trip_id = ?", (trip_id,)).fetchone()
+            conn.execute(
+                """UPDATE trips SET updated_at = '2026-01-01T00:00:00+00:00',
+                   planned_start_date = '2026-03-01', planned_end_date = '2026-03-03'
+                   WHERE id = ?""",
+                (trip_id,),
+            )
+
+        def revision():
+            current_trip = TripRepository().get_by_id(trip_id)
+            with db_conn() as conn:
+                text = IcalService().render_calendar(
+                    conn, [current_trip], "Trip", {"trip_overview"}
+                )
+            event = list(Calendar.from_ical(text).walk("VEVENT"))[0]
+            return event.decoded("LAST-MODIFIED"), event.decoded("DTEND")
+
+        before, before_end = revision()
+        assert before_end == date(2026, 3, 7)
+        with patch("backend.flights.repository.now_iso", return_value="2026-01-03T00:00:00+00:00"):
+            FlightRepository().update(row["id"], user, {"status": "cancelled"})
+        after, after_end = revision()
+        assert after > before
+        assert after_end == date(2026, 3, 4)

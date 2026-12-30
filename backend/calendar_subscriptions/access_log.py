@@ -13,7 +13,9 @@ class CalendarFeedAccessLogFilter(logging.Filter):
     # them. Keep the matched spelling so the rest of the request target stays
     # byte-for-byte as it arrived.
     _path = re.compile(
-        "(" + "".join(_encoded_char(c) for c in "/api/calendar-feeds/") + ")"
+        "("
+        + "".join(_encoded_char(c) for c in "/api/calendar-feeds/")
+        + ")"
         + r"(?:[^/%\s]|%(?!2f))+",
         re.IGNORECASE,
     )

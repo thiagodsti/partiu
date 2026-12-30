@@ -105,7 +105,7 @@ def _floating(dt_str: str, tz_name: str | None) -> str | None:
         dt = dt.replace(tzinfo=UTC)
     try:
         return dt.astimezone(ZoneInfo(tz_name)).strftime("%Y%m%dT%H%M%S")
-    except (KeyError, ValueError, TypeError):
+    except (KeyError, OverflowError, ValueError, TypeError):
         # KeyError covers ZoneInfoNotFoundError for a zone this host lacks.
         return None
 
@@ -121,9 +121,12 @@ def _plus_minutes(stamp: str, minutes: int) -> str:
     fmt = "%Y%m%dT%H%M%SZ" if stamp.endswith("Z") else "%Y%m%dT%H%M%S"
     try:
         parsed = datetime.strptime(stamp, fmt)
-    except (ValueError, TypeError):
+    except (OverflowError, ValueError, TypeError):
         return stamp
-    return (parsed + timedelta(minutes=minutes)).strftime(fmt)
+    try:
+        return (parsed + timedelta(minutes=minutes)).strftime(fmt)
+    except OverflowError:
+        return stamp
 
 
 def _parse_day_content(raw: str) -> tuple[str, list[dict]]:
@@ -186,12 +189,8 @@ class IcalService:
         )
         return content, f"{safe_name or trip_id}.ics"
 
-    def render_calendar(
-        self, conn, trips, name: str, event_filters, *, subscription: bool = True
-    ) -> str:
+    def render_calendar(self, conn, trips, name: str, event_filters) -> str:
         """Render caller-authorized trip rows within the caller's read snapshot."""
-        if not subscription:
-            raise ValueError("Static downloads use export_ical")
         return self._render_subscription(conn, trips, name, event_filters)
 
     def _render_static(self, trip_id, name, flights, segments, stays, car_rentals, day_notes):
@@ -310,7 +309,7 @@ class IcalService:
                 return (
                     dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
                 ).strftime("%Y%m%dT%H%M%SZ")
-            except (TypeError, ValueError):
+            except (OverflowError, TypeError, ValueError):
                 return "19700101T000000Z" if metadata else None
 
         def event(row, suffix, start, end, summary, location="", all_day=False):
@@ -342,7 +341,7 @@ class IcalService:
         def day(value, extra=0):
             try:
                 return (date.fromisoformat(value) + timedelta(days=extra)).strftime("%Y%m%d")
-            except (TypeError, ValueError):
+            except (OverflowError, TypeError, ValueError):
                 return None
 
         fields = {
@@ -353,14 +352,23 @@ class IcalService:
             "trip_plan_items": "id, trip_id, created_at, updated_at, status, date, time, title, place_name, lat, lon",
         }
 
+        row_cache = {}
+
         def rows(table):
+            if table in row_cache:
+                return row_cache[table]
+            result = []
             for i in range(0, len(ids), 500):
                 batch = ids[i : i + 500]
                 placeholders = ",".join("?" for _ in batch)
-                yield from conn.execute(
-                    f"SELECT {fields[table]} FROM {table} WHERE trip_id IN ({placeholders}) ORDER BY trip_id, id",
-                    batch,
+                result.extend(
+                    conn.execute(
+                        f"SELECT {fields[table]} FROM {table} WHERE trip_id IN ({placeholders}) ORDER BY trip_id, id",
+                        batch,
+                    ).fetchall()
                 )
+            row_cache[table] = result
+            return result
 
         if "trip_overview" in event_filters:
             dates = {
@@ -372,8 +380,7 @@ class IcalService:
                 for trip in trips
             }
             overview_modified = {
-                trip.id: stamp(trip.updated_at or trip.created_at, metadata=True)
-                for trip in trips
+                trip.id: stamp(trip.updated_at or trip.created_at, metadata=True) for trip in trips
             }
 
             def local_day(value, zone):
@@ -503,26 +510,37 @@ class IcalService:
                             f"{title}: {r['vendor']}",
                             r[place.replace("_place", "_address")] or r[place],
                         )
-        if "plan_items" in event_filters:
+        plan_filters = set(event_filters).intersection(
+            {"plan_items", "booked_items", "completed_items"}
+        )
+        if plan_filters:
             for r in rows("trip_plan_items"):
-                if r["status"] not in ("booked", "done") or not r["date"]:
+                selected = (
+                    ("plan_items" in plan_filters and r["status"] in ("booked", "done"))
+                    or ("booked_items" in plan_filters and r["status"] == "booked")
+                    or ("completed_items" in plan_filters and r["status"] == "done")
+                )
+                if not selected or not r["date"]:
                     continue
                 if r["time"]:
                     value = f"{r['date']}T{r['time']}"
                     try:
                         wall_time = datetime.fromisoformat(value)
-                    except ValueError:
+                    except (OverflowError, ValueError):
                         continue
                     tz = (
                         get_timezone_for_coords(r["lat"], r["lon"])
                         if r["lat"] is not None and r["lon"] is not None
                         else None
                     )
-                    at = (
-                        stamp(localize_naive_to_utc(wall_time, tz).isoformat())
-                        if tz or wall_time.tzinfo is not None
-                        else wall_time.strftime("%Y%m%dT%H%M%S")
-                    )
+                    try:
+                        at = (
+                            stamp(localize_naive_to_utc(wall_time, tz).isoformat())
+                            if tz or wall_time.tzinfo is not None
+                            else wall_time.strftime("%Y%m%dT%H%M%S")
+                        )
+                    except (OverflowError, ValueError):
+                        continue
                     event(r, "", at, None, r["title"], r["place_name"] or "")
                 else:
                     event(

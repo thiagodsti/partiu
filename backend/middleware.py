@@ -55,12 +55,16 @@ class FirstRunMiddleware(BaseHTTPMiddleware):
                 if not has_any_users():
                     from fastapi.responses import JSONResponse
 
-                    sensitive = request.url.path.startswith(("/api/calendar-subscriptions", "/api/calendar-feeds/"))
+                    sensitive = request.url.path.startswith(
+                        ("/api/calendar-subscriptions", "/api/calendar-feeds/")
+                    )
                     headers = {"Cache-Control": "no-store"} if sensitive else None
                     if request.url.path.startswith("/api/calendar-feeds/"):
                         headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
                     return JSONResponse(
-                        {"detail": "Setup required", "setup_required": True}, status_code=503, headers=headers
+                        {"detail": "Setup required", "setup_required": True},
+                        status_code=503,
+                        headers=headers,
                     )
 
         response = await call_next(request)
@@ -72,7 +76,9 @@ class FirstRunMiddleware(BaseHTTPMiddleware):
             else:
                 response.headers[header] = value
 
-        if request.url.path == "/api/calendar-subscriptions" or request.url.path.startswith("/api/calendar-subscriptions/"):
+        if request.url.path == "/api/calendar-subscriptions" or request.url.path.startswith(
+            "/api/calendar-subscriptions/"
+        ):
             response.headers["Cache-Control"] = "no-store"
 
         if request.url.path.startswith("/api/calendar-feeds/") and response.status_code >= 400:

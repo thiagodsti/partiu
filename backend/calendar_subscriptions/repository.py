@@ -6,6 +6,33 @@ from .mappers import from_row
 
 
 class CalendarSubscriptionRepository:
+    def trips_for_subscription(
+        self, conn: sqlite3.Connection, item: CalendarSubscription
+    ) -> list[sqlite3.Row]:
+        if item.scope == "trip":
+            query = """SELECT * FROM trips WHERE id=? AND (
+                user_id=? OR EXISTS(
+                    SELECT 1 FROM trip_shares s WHERE s.trip_id=trips.id
+                    AND s.user_id=? AND s.status='accepted'
+                )
+            )"""
+            params = (item.trip_id, item.user_id, item.user_id)
+        elif item.scope == "owned":
+            query = "SELECT * FROM trips WHERE user_id=?"
+            params = (item.user_id,)
+        elif item.scope == "shared":
+            query = """SELECT t.* FROM trips t WHERE t.user_id IS NOT ? AND EXISTS (
+                SELECT 1 FROM trip_shares s WHERE s.trip_id=t.id
+                AND s.user_id=? AND s.status='accepted'
+            )"""
+            params = (item.user_id, item.user_id)
+        else:
+            query = """SELECT * FROM trips WHERE user_id=? UNION
+                SELECT t.* FROM trips t JOIN trip_shares s ON s.trip_id=t.id
+                WHERE s.user_id=? AND s.status='accepted'"""
+            params = (item.user_id, item.user_id)
+        return conn.execute(query, params).fetchall()
+
     def list_for_user(self, conn: sqlite3.Connection, user_id: int) -> list[CalendarSubscription]:
         rows = conn.execute(
             "SELECT * FROM calendar_subscriptions WHERE user_id=? ORDER BY id", (user_id,)

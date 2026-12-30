@@ -3,6 +3,7 @@
 import sqlite3
 
 from ..database import db_conn, db_write
+from ..utils import now_iso
 from .domain import Flight
 from .mappers import row_to_flight
 
@@ -522,10 +523,31 @@ class FlightRepository:
     def update(self, flight_id: str, user_id: int, updates: dict) -> None:
         set_clause = ", ".join(f"{k} = ?" for k in updates)
         with db_write() as conn:
+            previous = None
+            if "status" in updates:
+                previous = conn.execute(
+                    "SELECT trip_id, status FROM flights WHERE id = ? AND user_id = ?",
+                    (flight_id, user_id),
+                ).fetchone()
             conn.execute(
                 f"UPDATE flights SET {set_clause} WHERE id = ? AND user_id = ?",
                 (*updates.values(), flight_id, user_id),
             )
+            cancellation_statuses = {"cancelled", "canceled"}
+            if (
+                previous
+                and previous["trip_id"]
+                and previous["status"] != updates["status"]
+                and (
+                    previous["status"] in cancellation_statuses
+                    or updates["status"] in cancellation_statuses
+                )
+            ):
+                changed_at = updates.get("updated_at") or now_iso()
+                conn.execute(
+                    "UPDATE trips SET updated_at = ? WHERE id = ?",
+                    (changed_at, previous["trip_id"]),
+                )
 
     def delete_owned(self, flight_id: str, user_id: int) -> None:
         with db_write() as conn:
