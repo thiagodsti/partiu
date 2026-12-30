@@ -364,7 +364,15 @@ class IcalService:
 
         if "trip_overview" in event_filters:
             dates = {
-                trip.id: [d for d in (trip.planned_start_date, trip.planned_end_date) if day(d)]
+                trip.id: [
+                    normalized
+                    for d in (trip.planned_start_date, trip.planned_end_date)
+                    if (normalized := day(d))
+                ]
+                for trip in trips
+            }
+            overview_modified = {
+                trip.id: stamp(trip.updated_at or trip.created_at, metadata=True)
                 for trip in trips
             }
 
@@ -403,11 +411,16 @@ class IcalService:
                         continue
                     for field, zone in pairs:
                         value = local_day(row[field], row[zone]) if zone else row[field]
-                        if day(value):
-                            dates[row["trip_id"]].append(value)
+                        if normalized := day(value):
+                            dates[row["trip_id"]].append(normalized)
             for row in rows("trip_plan_items"):
-                if row["status"] in ("booked", "done") and day(row["date"]):
-                    dates[row["trip_id"]].append(row["date"])
+                if row["status"] in ("booked", "done"):
+                    if normalized := day(row["date"]):
+                        dates[row["trip_id"]].append(normalized)
+                        changed = stamp(row["updated_at"] or row["created_at"], metadata=True)
+                        overview_modified[row["trip_id"]] = max(
+                            overview_modified[row["trip_id"]], changed
+                        )
             for trip in trips:
                 span = dates[trip.id]
                 if span:
@@ -415,7 +428,7 @@ class IcalService:
                         {
                             "id": trip.id,
                             "created_at": trip.created_at,
-                            "updated_at": trip.updated_at,
+                            "updated_at": overview_modified[trip.id],
                         },
                         "-span",
                         day(min(span)),

@@ -133,7 +133,7 @@ class TestSubscriptionCalendar:
             test_db,
             trip_id,
             user,
-            departure_datetime="2026-01-01T22:30:00+00:00",
+            departure_datetime="2026-01-01T23:30:00+00:00",
             arrival_datetime="2026-01-02T03:00:00+00:00",
             departure_timezone="Europe/Paris",
             arrival_timezone="Europe/Paris",
@@ -155,8 +155,51 @@ class TestSubscriptionCalendar:
         with db_conn() as conn:
             text = IcalService().render_calendar(conn, [trip], "Trip", {"trip_overview"})
         event = list(Calendar.from_ical(text).walk("VEVENT"))[0]
-        assert event.decoded("DTSTART").isoformat() == "2026-01-01"
+        assert event.decoded("DTSTART").isoformat() == "2026-01-02"
         assert event.decoded("DTEND").isoformat() == "2026-01-04"
+
+    def test_overview_normalizes_mixed_dates_and_tracks_planner_edits(self, test_db):
+        from backend.database import db_write
+
+        user = seed_user(test_db)
+        trip_id = seed_trip(test_db, user)
+        with db_write() as conn:
+            conn.execute(
+                """UPDATE trips SET planned_start_date = '20260102', planned_end_date = '2026-01-04',
+                   created_at = '2026-01-01T00:00:00+00:00',
+                   updated_at = '2026-01-02T01:00:00+02:00' WHERE id = ?""",
+                (trip_id,),
+            )
+            conn.execute(
+                """INSERT INTO trip_plan_items
+                   (id, trip_id, date, title, status, created_at, updated_at)
+                   VALUES ('overview-item', ?, '20260103', 'Plan', 'booked',
+                           '2026-01-01T00:00:00+00:00', '2026-01-02T00:00:00+00:00')""",
+                (trip_id,),
+            )
+        trip = TripRepository().get_by_id(trip_id)
+
+        def render():
+            with db_conn() as conn:
+                return IcalService().render_calendar(conn, [trip], "Trip", {"trip_overview"})
+
+        original = render()
+        overview = list(Calendar.from_ical(original).walk("VEVENT"))[0]
+        assert overview.decoded("DTSTART").strftime("%Y%m%d") == "20260102"
+        assert overview.decoded("DTEND").strftime("%Y%m%d") == "20260105"
+        assert overview.decoded("DTSTAMP") == datetime(2026, 1, 2, tzinfo=UTC)
+        assert overview.decoded("LAST-MODIFIED") == datetime(2026, 1, 2, tzinfo=UTC)
+        assert render() == original
+
+        with db_write() as conn:
+            conn.execute(
+                "UPDATE trip_plan_items SET date = '2026-01-05', updated_at = '2026-01-03T12:30:00+00:00' WHERE id = 'overview-item'"
+            )
+        changed = render()
+        overview = list(Calendar.from_ical(changed).walk("VEVENT"))[0]
+        assert overview.decoded("DTEND").strftime("%Y%m%d") == "20260106"
+        assert overview.decoded("DTSTAMP") == datetime(2026, 1, 3, 12, 30, tzinfo=UTC)
+        assert overview.decoded("LAST-MODIFIED") == datetime(2026, 1, 3, 12, 30, tzinfo=UTC)
 
     def test_planner_dst_and_aware_time(self, test_db):
         from unittest.mock import patch
