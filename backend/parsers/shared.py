@@ -358,6 +358,8 @@ _METRO_CITY_NAMES: dict[str, str] = {
     "buenos aires": "EZE",
     "milan": "MXP",
     "milano": "MXP",
+    "barcellona": "BCN",
+    "ginevra": "GVA",
     "rome": "FCO",
     "roma": "FCO",
     "moscow": "SVO",

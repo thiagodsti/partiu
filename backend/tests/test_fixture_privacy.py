@@ -43,6 +43,7 @@ ALLOWED_EMAIL_DOMAINS = (
 )
 ALLOWED_AIRLINE_DOMAIN_WORDS = (
     "latam",
+    "easyjet",
     "flysas",
     "sas",
     "norwegian",

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 # Increment this version whenever rules, extractors, or PDF logic are added or modified.
 # When a sync detects a version mismatch, it performs a full rescan
 # instead of an incremental one (deduplication prevents duplicate flights).
-PARSER_VERSION = "41"  # forward prefixes and booking subjects in more languages: a rescan fetches what the filter skipped
+PARSER_VERSION = "42"  # easyJet Italian booking confirmations
 # Every one of these is a mail that already matched its rule and was marked
 # processed after yielding nothing, so only the full rescan a bump triggers
 # walks back over them. ("33" added the cancellation extractors, for the same
@@ -19,7 +19,7 @@ PARSER_VERSION = "41"  # forward prefixes and booking subjects in more languages
 
 # ---------------------------------------------------------------------------
 # Shared subject filter — applied to every airline rule.
-# Covers flight-confirmation keywords across EN / PT / ES / DE / FR / NO / SV / DK / TR.
+# Covers flight-confirmation keywords across EN / PT / ES / IT / DE / FR / NO / SV / DK / TR.
 # The sender_pattern already pins the airline; this prevents matching marketing
 # or service emails that happen to come from the same domain.
 # Add new keywords here when a new language or format is discovered — all
@@ -28,7 +28,7 @@ PARSER_VERSION = "41"  # forward prefixes and booking subjects in more languages
 SUBJECT_PATTERN = (
     r"(?:confirm|reserv|booking|itinerar|ticket|receipt|"
     r"boarding|check.?in|travel|trip|flight|order|"
-    r"voo|passagem|bilhete|bilet|rezerv|viagem|compr|embarque|cart[aã]o|"
+    r"voo|passagem|bilhete|bilet|rezerv|viagem|compr|embarque|cart[aã]o|prenotazione|"
     r"vuelo|viaje|"
     r"buchung|reise|"
     r"billet|resa|rejse|bestilling|flygning|bokning|resehandling|resedokument|"
@@ -204,6 +204,16 @@ BUILTIN_AIRLINE_RULES = [
         "airline_code": "VY",
         "sender_pattern": r"(@vueling\.com|no-reply@vueling)",
         "custom_extractor": "vueling",
+        "priority": 10,
+    },
+    # =========================================================================
+    # easyJet Europe (EC) — Italian (IT) booking confirmations with EJU flight numbers
+    # =========================================================================
+    {
+        "airline_name": "easyJet",
+        "airline_code": "EC",
+        "sender_pattern": r"(?:^|[@.])easyjet\.com(?:$|[>\s])",
+        "custom_extractor": "easyjet",
         "priority": 10,
     },
     # =========================================================================
