@@ -44,6 +44,41 @@ from .stays_import import import_lodging_from_email
 
 logger = logging.getLogger(__name__)
 
+# A mailbox that cannot be read once is usually the mail server dropping the
+# connection (Gmail now and then answers a LOGIN with EOF), and the next run, a
+# few minutes later, reads it fine. Each failure is a warning; only this many
+# within a day make an error (what the phone alert listens for), and then at
+# most once a day while it keeps failing. Kept in memory: a restart starts the
+# count again.
+IMAP_FAILURES_FOR_ERROR = 20
+_IMAP_FAILURE_WINDOW = timedelta(hours=24)
+_imap_failures: dict[int, list[datetime]] = {}
+_imap_failure_reported: dict[int, datetime] = {}
+
+
+def _log_imap_failure(user_id: int, err_msg: str, now: datetime | None = None) -> None:
+    """Warn about a failed fetch; an error once it has failed all day."""
+    now = now or datetime.now(UTC)
+    recent = [t for t in _imap_failures.get(user_id, []) if now - t < _IMAP_FAILURE_WINDOW]
+    recent.append(now)
+    _imap_failures[user_id] = recent
+    reported = _imap_failure_reported.get(user_id)
+    if len(recent) >= IMAP_FAILURES_FOR_ERROR and (
+        reported is None or now - reported >= _IMAP_FAILURE_WINDOW
+    ):
+        _imap_failure_reported[user_id] = now
+        logger.error(
+            "User %d: IMAP fetch failed %d times in the last 24 h: %s",
+            user_id,
+            len(recent),
+            err_msg,
+        )
+    else:
+        logger.warning(
+            "User %d: IMAP fetch failed (%d in the last 24 h): %s", user_id, len(recent), err_msg
+        )
+
+
 _flight_repository = FlightRepository()
 _sync_repository = SyncRepository()
 
@@ -1207,7 +1242,7 @@ def run_email_sync_for_user(user: dict) -> dict:
 
         if not imap_result.success:
             err_msg = imap_result.error or "IMAP fetch failed"
-            logger.error("User %d: IMAP fetch failed: %s", user_id, err_msg)
+            _log_imap_failure(user_id, err_msg)
             _set_sync_status(user_id, "error", err_msg)
             return {"status": "error", "error": err_msg}
 

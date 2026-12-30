@@ -1051,3 +1051,53 @@ class TestReceivedEmailsLog:
         offer.assert_called_once()
         [item] = self._items(other)
         assert item["outcome"] == "review"
+
+
+class TestImapFailureLogging:
+    """One failed mailbox read is a warning; a day of them is an error."""
+
+    def _reset(self):
+        from backend.sync import pipeline
+
+        pipeline._imap_failures.clear()
+        pipeline._imap_failure_reported.clear()
+
+    def _levels(self, caplog, user_id: int, times):
+        from backend.sync.pipeline import _log_imap_failure
+
+        caplog.clear()
+        with caplog.at_level("WARNING", logger="backend.sync.pipeline"):
+            for t in times:
+                _log_imap_failure(user_id, "socket error: EOF", now=t)
+        return [r.levelname for r in caplog.records]
+
+    def test_a_single_failure_is_a_warning(self, caplog):
+        self._reset()
+        assert self._levels(caplog, 7, [datetime(2026, 12, 30, 16, 51, tzinfo=UTC)]) == ["WARNING"]
+
+    def test_twenty_in_a_day_is_one_error_then_daily(self, caplog):
+        from backend.sync.pipeline import IMAP_FAILURES_FOR_ERROR
+
+        self._reset()
+        start = datetime(2026, 12, 30, tzinfo=UTC)
+        every_10_min = [start + timedelta(minutes=10 * i) for i in range(6 * 30)]  # 30 h down
+        levels = self._levels(caplog, 7, every_10_min)
+        # The 20th failure is the first error; failing on, one more a day
+        # later, not one per run.
+        assert levels.index("ERROR") == IMAP_FAILURES_FOR_ERROR - 1
+        assert levels.count("ERROR") == 2
+
+    def test_failures_spread_over_days_never_add_up(self, caplog):
+        self._reset()
+        start = datetime(2026, 12, 1, tzinfo=UTC)
+        twice_a_day = [start + timedelta(hours=12 * i) for i in range(40)]
+        assert "ERROR" not in self._levels(caplog, 7, twice_a_day)
+
+    def test_each_mailbox_counts_on_its_own(self, caplog):
+        from backend.sync.pipeline import IMAP_FAILURES_FOR_ERROR
+
+        self._reset()
+        start = datetime(2026, 12, 30, tzinfo=UTC)
+        half = IMAP_FAILURES_FOR_ERROR // 2 + 1
+        times = [start + timedelta(minutes=i) for i in range(half)]
+        assert "ERROR" not in self._levels(caplog, 7, times) + self._levels(caplog, 8, times)
