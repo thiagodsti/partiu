@@ -1,7 +1,8 @@
 """Request/response DTOs for the flights HTTP API (routes.py).
 
-FlightDTO mirrors the `flights` table 1:1 (47 columns), matching the original
-route's unfiltered ``dict(row)`` response shape exactly. The aircraft-info
+FlightDTO mirrors the `flights` table but for `email_body`: the mail a flight
+came from is often 100 KB or more of HTML, which no page shows inline; it has
+its own endpoint (/api/flights/{id}/email). The aircraft-info
 endpoint deliberately has no response_model — its shape comes from an external
 module (backend.integrations.aircraft.client) that this refactor doesn't touch.
 """
@@ -41,7 +42,6 @@ class FlightDTO(BaseModel):
     notes: str | None
     created_at: str
     updated_at: str
-    email_body: str | None
     aircraft_registration: str | None
     user_id: int | None
     aircraft_fetch_attempts: int

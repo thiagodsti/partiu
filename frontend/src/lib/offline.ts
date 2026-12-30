@@ -16,9 +16,10 @@
  * every such cache when the account changes, so one person's offline trips
  * never reach the next person on a shared phone.
  *
- * **Keeping it fresh.** `syncAll` re-downloads every trip when the app starts
- * signed in, when it comes back online or into view (at most every few
- * minutes), and periodically; after a write the trip it touched is
+ * **Keeping it fresh.** `syncAll` re-downloads every trip a few seconds after
+ * the app starts signed in, comes back online or into view (at most every few
+ * minutes), and periodically, at low priority so the screen being opened
+ * goes first; after a write the trip it touched is
  * re-downloaded alone (`scheduleTripSync`). Sync reads bypass the service
  * worker (`SYNC_HEADER`), so they always come from the network rather than a
  * stale cached copy. Trips that no longer exist are pruned at the end of a
@@ -34,6 +35,11 @@ const SYNCED_AT_KEY = 'partiu.offline.syncedAt';
 const MIN_FULL_SYNC_GAP_MS = 5 * 60_000;
 const PERIODIC_SYNC_MS = 15 * 60_000;
 const TRIP_SYNC_DELAY_MS = 2_000;
+/** How long the copy waits after the app opens, comes back online or into
+ * view: the screen being opened goes first. A full copy is hundreds of reads
+ * that would otherwise queue in front of it, which from far away (the server
+ * in Sweden, a guest in Brazil) left that screen waiting for seconds. */
+export const SYNC_START_DELAY_MS = 5_000;
 
 /** What the outbox plugs in (it imports this module, not the reverse): a
  * sync waits for queued edits to be sent first, and puts the ones still
@@ -170,7 +176,13 @@ interface Run {
 
 async function fetchForSync(path: string, run: Run): Promise<Response | null> {
   try {
-    const res = await fetch(path, { credentials: 'include', headers: { [SYNC_HEADER]: '1' } });
+    // Low priority: what a page asks for meanwhile goes ahead of the copy.
+    const init: RequestInit & { priority?: 'low' } = {
+      credentials: 'include',
+      headers: { [SYNC_HEADER]: '1' },
+      priority: 'low',
+    };
+    const res = await fetch(path, init);
     // A 403 (shares, for a collaborator), a 404 (no cover image) or a 401
     // is simply not part of the copy; a 5xx is the server being down.
     if (res.status >= 500) run.incomplete = true;
@@ -342,26 +354,39 @@ export async function warmAppFiles(): Promise<void> {
 }
 
 let started = false;
+let soonTimer: ReturnType<typeof setTimeout> | null = null;
+let soonForce = false;
+
+/** Warm the app files and sync, once the screen being opened had its turn
+ * (SYNC_START_DELAY_MS). Asked again meanwhile, it still runs once; forced
+ * if any of the asks was. */
+export function syncSoon(force: boolean): void {
+  soonForce ||= force;
+  if (soonTimer) return;
+  soonTimer = setTimeout(() => {
+    soonTimer = null;
+    const f = soonForce;
+    soonForce = false;
+    void warmAppFiles();
+    void syncAll(f);
+  }, SYNC_START_DELAY_MS);
+}
 
 /** Start keeping the offline copy fresh; call once when signed in. */
 export function startOfflineSync(): void {
   if (typeof window === 'undefined') return;
   // Every sign-in (the app does not remount on one): the copy was cleared
   // with the previous account, so the new one is downloaded now.
-  void warmAppFiles();
-  void syncAll(true);
+  syncSoon(true);
   if (started) return;
   started = true;
   // Ask the browser not to evict the copy under storage pressure (iOS does).
   navigator.storage?.persist?.().catch(() => {});
   // A first visit installs the worker only now; warm once it takes control.
   navigator.serviceWorker?.addEventListener?.('controllerchange', () => void warmAppFiles());
-  window.addEventListener('online', () => {
-    void warmAppFiles();
-    void syncAll(true);
-  });
+  window.addEventListener('online', () => syncSoon(true));
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') void syncAll();
+    if (document.visibilityState === 'visible') syncSoon(false);
   });
   setInterval(() => void syncAll(true), PERIODIC_SYNC_MS);
 }

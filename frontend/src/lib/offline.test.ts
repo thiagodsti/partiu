@@ -1,6 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { installFakeCaches } from './test-support/fakeCaches';
-import { OFFLINE_CACHE, offlineHooks, readOffline, resetOfflineSync, syncAll, tripOfPath, tripUrls } from './offline';
+import {
+  OFFLINE_CACHE,
+  SYNC_START_DELAY_MS,
+  offlineHooks,
+  readOffline,
+  resetOfflineSync,
+  syncAll,
+  syncSoon,
+  tripOfPath,
+  tripUrls,
+} from './offline';
 
 const json = (v: unknown, status = 200) =>
   new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } });
@@ -34,6 +44,8 @@ describe('offline copy', () => {
     await (await caches.open(OFFLINE_CACHE)).put('/api/trips/old/plan', json({}));
     const fetchMock = vi.fn(async (path: string, init?: RequestInit) => {
       expect((init?.headers as Record<string, string>)['X-Partiu-Offline-Sync']).toBe('1');
+      // The screen being opened goes ahead of the copy.
+      expect((init as RequestInit & { priority?: string })?.priority).toBe('low');
       if (path === '/api/trips') return json({ trips: [{ id: 't1' }] });
       if (path === '/api/trips/t1') return json({ id: 't1', flights: [] });
       if (path === '/api/trips/t1/documents') return json([{ id: 'd1', page_count: 1 }]);
@@ -126,5 +138,23 @@ describe('offline copy', () => {
     await syncAll(true);
     await followUp;
     expect(fake.paths(OFFLINE_CACHE)).toContain('/api/trips/t2');
+  });
+
+  it('the copy waits for the screen being opened, and runs once however often asked', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn(async () => json({}, 401));
+      vi.stubGlobal('fetch', fetchMock);
+      syncSoon(false);
+      syncSoon(true);
+      await vi.advanceTimersByTimeAsync(SYNC_START_DELAY_MS - 1);
+      expect(fetchMock).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      // Forced (one ask was), and once: the app-wide reads, a single time each.
+      const calls = fetchMock.mock.calls.map((c) => String((c as unknown[])[0]));
+      expect(calls.filter((p) => p === '/api/auth/me')).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -362,6 +362,17 @@ class TestFlightEmail:
         r = auth_client.get("/api/flights/nonexistent/email")
         assert r.status_code == 404
 
+    def test_mail_is_only_on_its_own_endpoint(self, auth_client):
+        # Often 100 KB or more a flight: the flight itself must not carry it.
+        from backend.database import db_write
+
+        fid = _create_flight(auth_client)
+        with db_write() as conn:
+            conn.execute("UPDATE flights SET email_body = ? WHERE id = ?", ("<p>big mail</p>", fid))
+        assert "email_body" not in auth_client.get(f"/api/flights/{fid}").json()
+        assert "email_body" not in auth_client.get("/api/flights").json()["flights"][0]
+        assert auth_client.get(f"/api/flights/{fid}/email").json()["html_body"] == "<p>big mail</p>"
+
 
 class TestFlightAircraft:
     def test_get_aircraft_no_cache_future_flight(self, auth_client):
