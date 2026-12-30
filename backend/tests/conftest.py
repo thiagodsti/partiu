@@ -112,6 +112,7 @@ def api_app(test_db):
     from backend.day_notes import routes as day_notes_routes
     from backend.directions import routes as directions_routes
     from backend.email_review import routes as email_review_routes
+    from backend.etag import ETagMiddleware
     from backend.expenses import guests_routes
     from backend.expenses import routes as expenses_routes
     from backend.flights import routes as flights_routes
@@ -170,6 +171,7 @@ def api_app(test_db):
     app.include_router(presence_routes.router)
     app.include_router(profile_routes.router)
     app.add_middleware(RevisionMiddleware)  # type: ignore[arg-type]
+    app.add_middleware(ETagMiddleware)  # type: ignore[arg-type]
     return app
 
 

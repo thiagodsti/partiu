@@ -64,6 +64,52 @@ describe('offline copy', () => {
     expect(await readOffline('/api/trips/t1')).toEqual({ id: 't1', flights: [] });
   });
 
+  it('a second sync downloads only what changed', async () => {
+    const tagged = (v: unknown, etag: string) =>
+      new Response(JSON.stringify(v), { headers: { 'Content-Type': 'application/json', ETag: etag } });
+    let version = 1;
+    const asked: { path: string; ifNoneMatch?: string }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: string, init?: RequestInit) => {
+        const sent = (init?.headers as Record<string, string>)['If-None-Match'];
+        asked.push({ path, ifNoneMatch: sent });
+        expect(init?.cache).toBe('no-store');
+        const body =
+          path === '/api/trips'
+            ? { trips: [{ id: 't1' }] }
+            : path === '/api/trips/t1'
+              ? { id: 't1', flights: [{ id: 'f1' }] }
+              : path === '/api/trips/t1/documents'
+                ? [{ id: 'd1', page_count: 1 }]
+                : path === '/api/trips/t1/plan'
+                  ? { version }
+                  : path.endsWith('/boarding-passes')
+                    ? []
+                    : { path };
+        const etag = `W/"${path}-${path === '/api/trips/t1/plan' ? version : 0}"`;
+        if (sent === etag) return new Response(null, { status: 304, headers: { ETag: etag } });
+        return tagged(body, etag);
+      }),
+    );
+    await syncAll(true);
+    const first = fake.paths(OFFLINE_CACHE);
+    expect(asked.filter((a) => a.path === '/api/documents/d1/view?page=0')).toHaveLength(1);
+
+    asked.length = 0;
+    version = 2; // only the plan changed
+    await syncAll(true);
+    // Everything but the document page was asked "changed since?";
+    expect(asked.every((a) => a.ifNoneMatch)).toBe(true);
+    // the page, which never changes, was not asked for at all,
+    expect(asked.map((a) => a.path)).not.toContain('/api/documents/d1/view?page=0');
+    // nothing unchanged was dropped, and the change came down.
+    expect(fake.paths(OFFLINE_CACHE)).toEqual(first);
+    expect(await readOffline('/api/trips/t1/plan')).toEqual({ version: 2 });
+    expect(await readOffline('/api/trips/t1')).toEqual({ id: 't1', flights: [{ id: 'f1' }] });
+    expect(fake.paths(OFFLINE_CACHE)).toContain('/api/flights/f1');
+  });
+
   it('a sync the network dropped out of keeps what it did not reach', async () => {
     await (await caches.open(OFFLINE_CACHE)).put('/api/trips/t1/plan', json({ items: ['kept'] }));
     vi.stubGlobal(

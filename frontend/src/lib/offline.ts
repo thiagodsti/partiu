@@ -16,10 +16,14 @@
  * every such cache when the account changes, so one person's offline trips
  * never reach the next person on a shared phone.
  *
- * **Keeping it fresh.** `syncAll` re-downloads every trip a few seconds after
+ * **Keeping it fresh.** `syncAll` goes over every trip a few seconds after
  * the app starts signed in, comes back online or into view (at most every few
  * minutes), and periodically, at low priority so the screen being opened
- * goes first; after a write the trip it touched is
+ * goes first. Only what changed is downloaded: each read sends back the ETag
+ * of the copy it has and an unchanged one is answered with a bodiless 304
+ * (backend/etag.py), and documents' pages and boarding-pass images, which
+ * never change, are not asked for again at all. After a write the trip it
+ * touched is
  * re-downloaded alone (`scheduleTripSync`). Sync reads bypass the service
  * worker (`SYNC_HEADER`), so they always come from the network rather than a
  * stale cached copy. Trips that no longer exist are pruned at the end of a
@@ -174,61 +178,103 @@ interface Run {
   epoch: number;
 }
 
-async function fetchForSync(path: string, run: Run): Promise<Response | null> {
+/** Documents' pages and boarding-pass images never change once uploaded
+ * (they can only be deleted, which the prune at the end of a sync handles):
+ * one already in the copy is not asked for again. */
+const IMMUTABLE = /^\/api\/(documents\/[^/]+\/view|boarding-passes\/[^/]+\/image)(\?|$)/;
+
+/** A sync read: the response, and whether it differs from the copy. */
+interface Got {
+  res: Response;
+  changed: boolean;
+}
+
+/** Read `path` for the copy. When the copy already has it with an ETag, the
+ * server is asked whether it changed (`If-None-Match`); a 304 hands back the
+ * copy's own response, so only what changed crosses the network. */
+async function fetchForSync(path: string, run: Run, cache: Cache): Promise<Got | null> {
   try {
+    const cached = await cache.match(path).catch(() => undefined);
+    const etag = cached?.headers.get('ETag');
+    const headers: Record<string, string> = { [SYNC_HEADER]: '1' };
+    if (etag) headers['If-None-Match'] = etag;
     // Low priority: what a page asks for meanwhile goes ahead of the copy.
+    // No HTTP cache: the 304 must reach this code, not be resolved by the
+    // browser against a copy of its own.
     const init: RequestInit & { priority?: 'low' } = {
       credentials: 'include',
-      headers: { [SYNC_HEADER]: '1' },
+      headers,
       priority: 'low',
+      cache: 'no-store',
     };
     const res = await fetch(path, init);
+    if (res.status === 304 && cached) return { res: cached, changed: false };
     // A 403 (shares, for a collaborator), a 404 (no cover image) or a 401
     // is simply not part of the copy; a 5xx is the server being down.
     if (res.status >= 500) run.incomplete = true;
-    return res.ok ? res : null;
+    return res.ok ? { res, changed: true } : null;
   } catch {
     run.incomplete = true;
     return null;
   }
 }
 
+/** Keep one read in the copy (unless the account changed meanwhile). */
+async function keep(cache: Cache, path: string, got: Got, run: Run): Promise<boolean> {
+  if (run.epoch !== epoch) return false;
+  run.kept.add(path);
+  if (got.changed) {
+    try {
+      await cache.put(path, got.res);
+    } catch {
+      // Quota: keep going; the most-read JSON is small.
+    }
+  }
+  return true;
+}
+
 async function storeAll(cache: Cache, paths: string[], run: Run): Promise<boolean> {
-  const kept = run.kept;
   let reached = false;
   // A few at a time: this runs in the background on a phone.
   for (let i = 0; i < paths.length; i += 4) {
     const batch = paths.slice(i, i + 4);
-    const results = await Promise.all(batch.map((p) => fetchForSync(p, run)));
+    const results = await Promise.all(
+      batch.map(async (p) => {
+        if (IMMUTABLE.test(p) && (await cache.match(p).catch(() => undefined))) return 'have' as const;
+        return fetchForSync(p, run, cache);
+      }),
+    );
     for (let k = 0; k < batch.length; k++) {
-      const res = results[k];
-      if (!res) continue;
-      reached = true;
-      if (run.epoch !== epoch) return false;
-      kept.add(batch[k]);
-      try {
-        await cache.put(batch[k], res);
-      } catch {
-        // Quota: keep going; the most-read JSON is small.
+      const got = results[k];
+      if (got === 'have') {
+        if (run.epoch !== epoch) return false;
+        run.kept.add(batch[k]);
+        continue;
       }
+      if (!got) continue;
+      reached = true;
+      if (!(await keep(cache, batch[k], got, run))) return false;
     }
   }
   return reached;
 }
 
 async function syncTripInto(cache: Cache, tripId: string, run: Run): Promise<boolean> {
-  const tripRes = await fetchForSync(`/api/trips/${tripId}`, run);
-  if (!tripRes || run.epoch !== epoch) return false;
-  const trip = (await tripRes.clone().json()) as TripRefs;
-  await cache.put(`/api/trips/${tripId}`, tripRes);
-  run.kept.add(`/api/trips/${tripId}`);
-  // The lists that name the documents and passes are read once here and
-  // stored with the rest below.
-  const docsRes = await fetchForSync(`/api/trips/${tripId}/documents`, run);
-  const docs = docsRes ? ((await docsRes.json()) as DocRef[]) : [];
-  const passesRes = await fetchForSync(`/api/trips/${tripId}/boarding-passes`, run);
-  const passes = passesRes ? ((await passesRes.json()) as PassRef[]) : [];
-  const urls = tripUrls(tripId, trip, docs, passes).filter((u) => u !== `/api/trips/${tripId}`);
+  const base = `/api/trips/${tripId}`;
+  const tripGot = await fetchForSync(base, run, cache);
+  if (!tripGot) return false;
+  const trip = (await tripGot.res.clone().json()) as TripRefs;
+  if (!(await keep(cache, base, tripGot, run))) return false;
+  // The lists that name the documents and passes are read first: they say
+  // which pages and images the rest of the trip is.
+  const docsGot = await fetchForSync(`${base}/documents`, run, cache);
+  const docs = docsGot ? ((await docsGot.res.clone().json()) as DocRef[]) : [];
+  if (docsGot && !(await keep(cache, `${base}/documents`, docsGot, run))) return false;
+  const passesGot = await fetchForSync(`${base}/boarding-passes`, run, cache);
+  const passes = passesGot ? ((await passesGot.res.clone().json()) as PassRef[]) : [];
+  if (passesGot && !(await keep(cache, `${base}/boarding-passes`, passesGot, run))) return false;
+  const done = new Set([base, `${base}/documents`, `${base}/boarding-passes`]);
+  const urls = tripUrls(tripId, trip, docs, passes).filter((u) => !done.has(u));
   await storeAll(cache, urls, run);
   if (run.epoch !== epoch) return false;
   await offlineHooks.afterTripStored(tripId);
