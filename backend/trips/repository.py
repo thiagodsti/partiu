@@ -38,12 +38,15 @@ class TripRepository:
         return row_to_trip(row) if row else None
 
     def get_flights_for_trip(self, trip_id: str) -> list[dict]:
+        """The trip's flights without the mail each came from: that is often
+        100 KB or more of HTML a flight, which the trip page never shows (it
+        has /api/flights/{id}/email) and every phone would download."""
         with db_conn() as conn:
             rows = conn.execute(
                 "SELECT * FROM flights WHERE trip_id = ? ORDER BY departure_datetime",
                 (trip_id,),
             ).fetchall()
-        return [dict(r) for r in rows]
+        return [{k: r[k] for k in r.keys() if k != "email_body"} for r in rows]
 
     def get_owner_username(self, user_id: int | None) -> str | None:
         if user_id is None:

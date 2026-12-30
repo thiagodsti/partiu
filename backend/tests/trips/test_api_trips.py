@@ -129,6 +129,8 @@ class TestTripsListGet:
         data = r2.json()
         assert data["name"] == "My Trip"
         assert len(data["flights"]) == 1
+        # The mail each flight came from stays on /api/flights/{id}/email.
+        assert "email_body" not in data["flights"][0]
 
     def test_get_trip_not_found(self, auth_client):
         r = auth_client.get("/api/trips/nonexistent-id")
