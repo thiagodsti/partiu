@@ -110,6 +110,35 @@ describe('offline copy', () => {
     expect(fake.paths(OFFLINE_CACHE)).toContain('/api/flights/f1');
   });
 
+  it('a trip that cannot be stored stops the run before it prunes or says it is up to date', async () => {
+    const cache = await caches.open(OFFLINE_CACHE);
+    await cache.put('/api/flights/old', json({ id: 'old' }));
+    const put = cache.put.bind(cache);
+    const failing = {
+      ...cache,
+      match: cache.match.bind(cache),
+      keys: cache.keys.bind(cache),
+      delete: cache.delete.bind(cache),
+      put: async (req: RequestInfo | URL, res: Response) => {
+        if (String(req) === '/api/trips/t1') throw new DOMException('full', 'QuotaExceededError');
+        return put(req, res);
+      },
+    } as Cache;
+    vi.spyOn(caches, 'open').mockResolvedValue(failing);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: string) => {
+        if (path === '/api/trips') return json({ trips: [{ id: 't1' }] });
+        if (path === '/api/trips/t1') return json({ id: 't1', flights: [] });
+        return json([]);
+      }),
+    );
+    const before = localStorage.getItem('partiu.offline.syncedAt');
+    await syncAll(true);
+    expect(fake.paths(OFFLINE_CACHE)).toContain('/api/flights/old');
+    expect(localStorage.getItem('partiu.offline.syncedAt')).toBe(before);
+  });
+
   it('a sync the network dropped out of keeps what it did not reach', async () => {
     await (await caches.open(OFFLINE_CACHE)).put('/api/trips/t1/plan', json({ items: ['kept'] }));
     vi.stubGlobal(

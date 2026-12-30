@@ -219,17 +219,21 @@ async function fetchForSync(path: string, run: Run, cache: Cache): Promise<Got |
   }
 }
 
-/** Keep one read in the copy (unless the account changed meanwhile). */
-async function keep(cache: Cache, path: string, got: Got, run: Run): Promise<boolean> {
+/** Keep one read in the copy (unless the account changed meanwhile). A
+ * failed write is let through only when `bestEffort`: the trip itself must
+ * not be skipped, or the run would go on to prune what only the old copy of
+ * it still names and call the copy up to date. */
+async function keep(cache: Cache, path: string, got: Got, run: Run, bestEffort = true): Promise<boolean> {
   if (run.epoch !== epoch) return false;
-  run.kept.add(path);
   if (got.changed) {
     try {
       await cache.put(path, got.res);
-    } catch {
+    } catch (e) {
       // Quota: keep going; the most-read JSON is small.
+      if (!bestEffort) throw e;
     }
   }
+  run.kept.add(path);
   return true;
 }
 
@@ -264,7 +268,8 @@ async function syncTripInto(cache: Cache, tripId: string, run: Run): Promise<boo
   const tripGot = await fetchForSync(base, run, cache);
   if (!tripGot) return false;
   const trip = (await tripGot.res.clone().json()) as TripRefs;
-  if (!(await keep(cache, base, tripGot, run))) return false;
+  // A failed write here ends the run, as it always did (see keep).
+  if (!(await keep(cache, base, tripGot, run, false))) return false;
   // The lists that name the documents and passes are read first: they say
   // which pages and images the rest of the trip is.
   const docsGot = await fetchForSync(`${base}/documents`, run, cache);

@@ -14,15 +14,23 @@ tag, so ``If-None-Match`` is compared loosely (RFC 9110's weak comparison,
 ignoring a ``-zstd``/``-gzip``/``-br`` suffix a compressing proxy added).
 
 Streams (``text/event-stream``) pass through untouched: they never end, so
-they cannot be buffered and hashed.
+they cannot be buffered and hashed. Neither is a response that brings its own
+ETag (a file) buffered: it streams on, or, when it matches, is drained
+without being kept.
 """
 
 import hashlib
+import re
 
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 _ENCODING_SUFFIXES = ("-zstd", "-gzip", "-br", "-deflate")
+# One entry of an If-None-Match list: "*" or a whole entity tag. A tag may
+# contain commas, so the list is read tag by tag, never split at commas.
+_TAG = re.compile(r'\*|(?:W/)?"[^"]*"')
+# What a 304 keeps of the 200 it stands for (RFC 9110 §15.4.5).
+_KEPT_ON_304 = ("etag", "cache-control", "vary", "content-location", "expires", "date")
 
 
 def _opaque(tag: str) -> str:
@@ -30,7 +38,7 @@ def _opaque(tag: str) -> str:
     tag = tag.strip()
     if tag.startswith("W/"):
         tag = tag[2:]
-    tag = tag.strip('"')
+    tag = tag[1:-1] if len(tag) >= 2 and tag[0] == tag[-1] == '"' else tag
     for suffix in _ENCODING_SUFFIXES:
         if tag.endswith(suffix):
             return tag[: -len(suffix)]
@@ -40,7 +48,15 @@ def _opaque(tag: str) -> str:
 def matches(if_none_match: str, etag: str) -> bool:
     """Whether an If-None-Match header names this ETag (weak comparison)."""
     wanted = _opaque(etag)
-    return any(t.strip() == "*" or _opaque(t) == wanted for t in if_none_match.split(","))
+    return any(t == "*" or _opaque(t) == wanted for t in _TAG.findall(if_none_match))
+
+
+def _not_modified(headers: Headers) -> list[Message]:
+    kept = MutableHeaders({k: v for k, v in headers.items() if k in _KEPT_ON_304})
+    return [
+        {"type": "http.response.start", "status": 304, "headers": kept.raw},
+        {"type": "http.response.body", "body": b""},
+    ]
 
 
 class ETagMiddleware:
@@ -59,20 +75,35 @@ class ETagMiddleware:
         if_none_match = Headers(scope=scope).get("if-none-match")
         start: Message | None = None
         chunks: list[bytes] = []
-        passthrough = False
+        # "pass": forward as is; "drain": swallow (a 304 was sent instead);
+        # "buffer": collect the body to hash it.
+        mode = "buffer"
 
         async def wrapped(message: Message) -> None:
-            nonlocal start, passthrough
-            if passthrough:
+            nonlocal start, mode
+            if mode == "pass":
                 await send(message)
+                return
+            if mode == "drain":
                 return
             if message["type"] == "http.response.start":
                 headers = Headers(raw=message["headers"])
                 if message["status"] != 200 or headers.get("content-type", "").startswith(
                     "text/event-stream"
                 ):
-                    passthrough = True
+                    mode = "pass"
                     await send(message)
+                    return
+                own = headers.get("etag")
+                if own is not None:
+                    # The route tagged it already: no need to see the body.
+                    if if_none_match and matches(if_none_match, own):
+                        mode = "drain"
+                        for m in _not_modified(headers):
+                            await send(m)
+                    else:
+                        mode = "pass"
+                        await send(message)
                     return
                 start = message
                 return
@@ -83,26 +114,13 @@ class ETagMiddleware:
             if message.get("more_body", False):
                 return
             body = b"".join(chunks)
+            chunks.clear()
             headers = MutableHeaders(raw=start["headers"])
-            etag = headers.get("etag")
-            if etag is None:
-                digest = hashlib.blake2b(body, digest_size=12).hexdigest()
-                etag = f'W/"{digest}"'
-                headers["etag"] = etag
+            etag = f'W/"{hashlib.blake2b(body, digest_size=12).hexdigest()}"'
+            headers["etag"] = etag
             if if_none_match and matches(if_none_match, etag):
-                kept = {
-                    k: v
-                    for k, v in headers.items()
-                    if k in ("etag", "cache-control", "vary", "content-location", "expires", "date")
-                }
-                await send(
-                    {
-                        "type": "http.response.start",
-                        "status": 304,
-                        "headers": MutableHeaders(kept).raw,
-                    }
-                )
-                await send({"type": "http.response.body", "body": b""})
+                for m in _not_modified(headers):
+                    await send(m)
                 return
             await send(start)
             await send({"type": "http.response.body", "body": body})
