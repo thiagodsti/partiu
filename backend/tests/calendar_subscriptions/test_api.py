@@ -57,6 +57,12 @@ class TestCalendarSubscriptions:
                 ).status_code
                 == 304
             )
+            assert (
+                client.get(
+                    item["feed_path"], headers={"If-None-Match": '"a,*,b"'}
+                ).status_code
+                == 200
+            )
             head = client.head(item["feed_path"])
             assert (
                 head.status_code == 200

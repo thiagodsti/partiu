@@ -6,6 +6,7 @@ from fastapi.responses import Response as RawResponse
 from ..auth.audit_log import audit
 from ..auth.session import get_current_user
 from ..config import settings
+from ..etag import matches
 from .domain import CalendarSubscription
 from .dto import CreatedResponse, CreateSubscription, SubscriptionResponse, UpdateSubscription
 from .service import CalendarSubscriptionService
@@ -96,15 +97,6 @@ def delete_subscription(sub_id: int, user=Depends(_session_user)):
     return Response(status_code=204)
 
 
-def _matches(if_none_match: str | None, etag: str) -> bool:
-    if not if_none_match:
-        return False
-    return any(
-        part.strip() == "*" or part.strip().removeprefix("W/") == etag
-        for part in if_none_match.split(",")
-    )
-
-
 @router.api_route("/api/calendar-feeds/{token}/travel.ics", methods=["GET", "HEAD"])
 def calendar_feed(token: str, request: Request):
     content = service.render(token)
@@ -121,7 +113,7 @@ def calendar_feed(token: str, request: Request):
         "Content-Type": "text/calendar; charset=utf-8",
     }
     headers["Content-Length"] = str(len(body))
-    if _matches(request.headers.get("if-none-match"), etag):
+    if (if_none_match := request.headers.get("if-none-match")) and matches(if_none_match, etag):
         headers.pop("Content-Length")
         return RawResponse(status_code=304, headers=headers)
     return RawResponse(
