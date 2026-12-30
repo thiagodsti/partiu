@@ -63,13 +63,12 @@
 
   async function rotate(item: CalendarSubscription) {
     if (!confirm($t('calendar.rotate_confirm'))) return;
-    revealed = null;
-    copyStatus = '';
     busy = true;
     error = '';
     try {
       const { feed_path, ...updated } = await api.regenerate(item.id);
       items = items.map(i => i.id === updated.id ? updated : i);
+      copyStatus = '';
       revealed = { id: item.id, url: new URL(feed_path, window.location.origin).href };
     } catch (e) {
       error = String((e as Error).message ?? e);
@@ -129,23 +128,23 @@
   {#if !demo || editing !== null}
     <form onsubmit={save}>
       <label class="form-label" for="calendar-name">{$t('calendar.name')}</label>
-      <input class="form-input" id="calendar-name" required maxlength="100" bind:value={name} />
+      <input class="form-input" id="calendar-name" required maxlength="100" disabled={busy} bind:value={name} />
       <label class="form-label" for="calendar-scope">{$t('calendar.scope')}</label>
-      <select class="form-input" id="calendar-scope" value={scope} onchange={(e) => scope = e.currentTarget.value as CalendarScope}>
+      <select class="form-input" id="calendar-scope" disabled={busy} value={scope} onchange={(e) => scope = e.currentTarget.value as CalendarScope}>
         {#each scopes as option}<option value={option}>{$t(`calendar.scope_${option}`)}</option>{/each}
       </select>
       {#if scope === 'trip'}
         <label class="form-label" for="calendar-trip">{$t('calendar.trip')}</label>
-      <select class="form-input" id="calendar-trip" value={tripId} onchange={(e) => tripId = e.currentTarget.value} required><option value="">{$t('calendar.choose_trip')}</option>{#if tripId && !trips.some(trip => trip.id === tripId)}<option value={tripId}>{$t('calendar.unavailable')}</option>{/if}{#each trips as trip}<option value={trip.id}>{trip.name}</option>{/each}
+      <select class="form-input" id="calendar-trip" disabled={busy} value={tripId} onchange={(e) => tripId = e.currentTarget.value} required><option value="">{$t('calendar.choose_trip')}</option>{#if tripId && !trips.some(trip => trip.id === tripId)}<option value={tripId}>{$t('calendar.unavailable')}</option>{/if}{#each trips as trip}<option value={trip.id}>{trip.name}</option>{/each}
       </select>
       {/if}
-      <fieldset>
+      <fieldset disabled={busy}>
         <legend>{$t('calendar.filters')}</legend>
         {#each filters as filter}<label><input type="checkbox" value={filter} bind:group={selected} /> {$t(`calendar.filter_${filter}`)}</label>
         {/each}
       </fieldset>
       <button class="btn btn-primary" disabled={busy || loading || !name.trim()} type="submit">{editing === null ? $t('calendar.create') : $t('calendar.save')}</button>
-      {#if editing !== null}<button type="button" class="btn" onclick={reset}>{$t('calendar.cancel')}</button>{/if}
+      {#if editing !== null}<button type="button" class="btn" disabled={busy} onclick={reset}>{$t('calendar.cancel')}</button>{/if}
     </form>
   {/if}
 </div>
