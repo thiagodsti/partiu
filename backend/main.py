@@ -29,6 +29,7 @@ from .database import init_database
 from .day_notes import routes as day_notes_routes
 from .directions import routes as directions_routes
 from .email_review import routes as email_review_routes
+from .etag import ETagMiddleware
 from .expenses import guests_routes
 from .expenses import routes as expenses_routes
 from .flights import routes as flights_routes
@@ -168,6 +169,7 @@ app.add_middleware(
 )
 app.add_middleware(FirstRunMiddleware)  # type: ignore[arg-type]
 app.add_middleware(RevisionMiddleware)  # type: ignore[arg-type]
+app.add_middleware(ETagMiddleware)  # type: ignore[arg-type]
 
 # Include API routers
 # NOTE: sharing_routes MUST be registered BEFORE trips router to avoid
