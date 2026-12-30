@@ -16,7 +16,7 @@ test('creates and revokes a calendar subscription', async ({ page }) => {
   await panel.getByRole('button', { name: /edit|editar/i }).click();
   await panel.locator('#calendar-scope').selectOption('owned');
   await panel.getByRole('button', { name: /save|salvar/i }).click();
-  const subscriptionRow = panel.getByText('My calendar', { exact: true }).locator('..');
+  const subscriptionRow = panel.locator('.calendar-subscription-row').filter({ hasText: 'My calendar' });
   await expect(subscriptionRow).toContainText('My trips');
   await expect(panel.getByLabel(/subscription URL|URL da assinatura/i)).toHaveValue(url);
   expect((await anonymous.get(url)).status()).toBe(200);

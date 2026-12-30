@@ -4,7 +4,7 @@ A calendar subscription is a live, read-only iCalendar feed. It is useful when y
 
 ## Create a subscription
 
-In Partiu, open **Settings → Calendar subscriptions** and create a subscription with a name, scope, and filters. Choose one of four scopes: all trips you own and accepted collaborator shares; trips you own; trips shared with you; or one specific trip you can currently access. The six filters control flights, stays, ground transport segments, rentals, booked or done dated activities, and an optional trip overview (off by default). The overview is an all-day trip date range. Subscription events contain no alarms.
+In Partiu, open **Settings → Calendar subscriptions** and create a subscription with a name, scope, and filters. Choose one of four scopes: all trips you own and accepted collaborator shares; trips you own; trips shared with you; or one specific trip you can currently access. The filters control flights, stays, ground transport segments, rentals, booked activities, completed activities, and an optional trip overview (off by default). Booked and completed activities are separate and both are enabled by default. Completed activities may include checked items from earlier day checklists, even when those entries were not booked. The overview is an all-day trip date range. Subscription events contain no alarms.
 
 Copy the generated URL when it is displayed. Partiu shows the full URL once because its random token grants access to the feed. Store it as carefully as a password; anyone who has it can read the feed. User-authored subscription names and trip, activity, and location names may contain sensitive details and can appear in the feed.
 
@@ -19,7 +19,7 @@ Clients control when they refresh, so changes may not appear immediately. Google
 
 ## What the feed contains
 
-The feed includes the selected kinds of reservations and dated planner activities with booked or done status. Event times are represented in UTC in the feed. Planner times without a location remain floating local times because there is no place from which to derive a timezone. This does not change the existing per-trip static `.ics` download, which continues to export event times in the local time of each place.
+The feed includes the selected kinds of reservations and dated planner activities with booked or done status. Booked activities and completed activities have separate filters; completed activities may include checked items from earlier day checklists. Event times are represented in UTC in the feed. Planner times without a location remain floating local times because there is no place from which to derive a timezone. This does not change the existing per-trip static `.ics` download, which continues to export event times in the local time of each place.
 
 ## Access and revocation
 

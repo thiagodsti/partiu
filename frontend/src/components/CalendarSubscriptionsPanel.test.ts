@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), update: vi.fn(
 vi.mock('../api/client', () => ({ calendarSubscriptionsApi: mocks, tripsApi: { list: mocks.trips } }));
 vi.mock('../lib/i18n', async () => ({ t: (await import('svelte/store')).readable((key: string) => key) }));
 import CalendarSubscriptionsPanel from './CalendarSubscriptionsPanel.svelte';
-const item = { id: 1, name: 'Travel', scope: 'all', trip_id: null, event_filters: ['flights'], created_at: '2026-01-01', updated_at: '2026-01-01' };
+const item = { id: 1, name: 'Travel', scope: 'trip', trip_id: 'trip-1', event_filters: ['flights'], created_at: '2026-01-01', updated_at: '2026-01-01' };
 const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
 function stubClipboard() {
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn().mockResolvedValue(undefined) } });
@@ -25,6 +25,28 @@ describe('CalendarSubscriptionsPanel', () => {
     await waitFor(() => expect(screen.getByLabelText('calendar.url')).toHaveProperty('value', `${window.location.origin}/api/calendar-feeds/secret/travel.ics`));
     await fireEvent.click(screen.getByText('calendar.dismiss'));
     expect(screen.queryByLabelText('calendar.url')).toBeNull();
+  });
+  it('creates with booked and completed activities enabled by default', async () => {
+    mocks.create.mockImplementation(async (body) => ({ ...item, ...body, feed_path: '/api/calendar-feeds/token/travel.ics' }));
+    render(CalendarSubscriptionsPanel);
+    await screen.findByText('calendar.empty');
+    await fireEvent.input(screen.getByLabelText('calendar.name'), { target: { value: 'Travel' } });
+    await fireEvent.click(screen.getByText('calendar.create'));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ event_filters: ['flights', 'stays', 'segments', 'car_rentals', 'booked_items', 'completed_items'] })));
+  });
+
+  it('keeps subscriptions usable when trip loading fails', async () => {
+    mocks.list.mockResolvedValue([item]);
+    mocks.trips.mockRejectedValue(new Error('trips unavailable'));
+    mocks.revoke.mockResolvedValue(null);
+    vi.stubGlobal('confirm', () => true);
+    render(CalendarSubscriptionsPanel);
+    await screen.findByText('Travel');
+    expect(document.querySelector('.calendar-subscription-row')?.textContent).toContain('calendar.unavailable');
+    expect(screen.getByText('calendar.revoke')).toBeTruthy();
+    expect(screen.getByLabelText('calendar.name')).toBeTruthy();
+    await fireEvent.click(screen.getByText('calendar.revoke'));
+    await waitFor(() => expect(mocks.revoke).toHaveBeenCalledWith(1));
   });
   it('edits, rotates and revokes a subscription', async () => {
     mocks.list.mockResolvedValue([item]); mocks.update.mockResolvedValue({ ...item, name: 'Changed' });
@@ -92,6 +114,26 @@ describe('CalendarSubscriptionsPanel', () => {
     await fireEvent.click(screen.getAllByText('calendar.rotate')[1]);
     expect(mocks.regenerate).toHaveBeenCalledWith(1);
     await waitFor(() => expect(screen.getByLabelText('calendar.url')).toHaveProperty('value', `${window.location.origin}/api/calendar-feeds/new/travel.ics`));
+    expect(screen.queryByText('calendar.copied')).toBeNull();
+  });
+
+  it('does not apply a pending clipboard result to a rotated URL', async () => {
+    let finishCopy!: () => void;
+    mocks.list.mockResolvedValue([item]);
+    mocks.create.mockResolvedValue({ ...item, id: 2, feed_path: '/api/calendar-feeds/old/travel.ics' });
+    mocks.regenerate.mockResolvedValue({ ...item, feed_path: '/api/calendar-feeds/new/travel.ics' });
+    vi.stubGlobal('confirm', () => true);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(() => new Promise<void>(resolve => { finishCopy = resolve; })) } });
+    render(CalendarSubscriptionsPanel);
+    await screen.findByText('Travel');
+    await fireEvent.input(screen.getByLabelText('calendar.name'), { target: { value: 'New feed' } });
+    await fireEvent.click(screen.getByText('calendar.create'));
+    await screen.findByLabelText('calendar.url');
+    await fireEvent.click(screen.getByText('calendar.copy'));
+    await fireEvent.click(screen.getAllByText('calendar.rotate')[1]);
+    await waitFor(() => expect(screen.getByLabelText('calendar.url')).toHaveValue(`${window.location.origin}/api/calendar-feeds/new/travel.ics`));
+    finishCopy();
+    await Promise.resolve();
     expect(screen.queryByText('calendar.copied')).toBeNull();
   });
 

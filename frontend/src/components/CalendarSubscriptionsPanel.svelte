@@ -4,22 +4,23 @@
   import type { CalendarSubscription, CalendarScope, CalendarFilter, Trip } from '../api/types';
   import { t } from '../lib/i18n';
   let { demo = false }: { demo?: boolean } = $props();
-  const filters: CalendarFilter[] = ['flights', 'stays', 'segments', 'car_rentals', 'plan_items', 'trip_overview'];
+  const filters: CalendarFilter[] = ['flights', 'stays', 'segments', 'car_rentals', 'booked_items', 'completed_items', 'trip_overview'];
   const scopes: CalendarScope[] = ['all', 'owned', 'shared', 'trip'];
   let items = $state<CalendarSubscription[]>([]);
   let trips = $state<Trip[]>([]);
   let loading = $state(true), busy = $state(false), error = $state('');
   let name = $state(''), scope = $state<CalendarScope>('all'), tripId = $state('');
-  let selected = $state<CalendarFilter[]>(filters.slice(0, 5));
-  let editing = $state<number | null>(null), revealed = $state<{ id: number; url: string } | null>(null);
+  let selected = $state<CalendarFilter[]>(filters.slice(0, 6));
+  let editing = $state<number | null>(null), revealed = $state<{ id: number; name: string; url: string } | null>(null);
   let copyStatus = $state('');
   async function copyUrl() {
     if (!revealed) return;
+    const target = revealed;
     try {
-      await navigator.clipboard.writeText(revealed.url);
-      copyStatus = $t('calendar.copied');
+      await navigator.clipboard.writeText(target.url);
+      if (revealed?.id === target.id && revealed.url === target.url) copyStatus = $t('calendar.copied');
     } catch {
-      copyStatus = $t('calendar.copy_failed');
+      if (revealed?.id === target.id && revealed.url === target.url) copyStatus = $t('calendar.copy_failed');
     }
   }
   function reset() {
@@ -27,7 +28,7 @@
     name = '';
     scope = 'all';
     tripId = '';
-    selected = filters.slice(0, 5);
+    selected = filters.slice(0, 6);
   }
 
   function edit(item: CalendarSubscription) {
@@ -50,7 +51,7 @@
       } else {
         const { feed_path, ...item } = await api.create(body);
         items = [item, ...items];
-        revealed = { id: item.id, url: new URL(feed_path, window.location.origin).href };
+        revealed = { id: item.id, name: item.name, url: new URL(feed_path, window.location.origin).href };
         copyStatus = '';
       }
       reset();
@@ -69,7 +70,7 @@
       const { feed_path, ...updated } = await api.regenerate(item.id);
       items = items.map(i => i.id === updated.id ? updated : i);
       copyStatus = '';
-      revealed = { id: item.id, url: new URL(feed_path, window.location.origin).href };
+      revealed = { id: item.id, name: updated.name, url: new URL(feed_path, window.location.origin).href };
     } catch (e) {
       error = String((e as Error).message ?? e);
     } finally {
@@ -93,37 +94,53 @@
     }
   }
 
-  onMount(async () => {
-    try {
-      const [list, result] = await Promise.all([api.list(), tripsApi.list()]);
-      items = list;
-      trips = result.trips;
-    } catch (e) {
+  onMount(() => {
+    void api.list().then(list => { items = list; }).catch(e => {
       error = String((e as Error).message ?? e);
-    } finally {
-      loading = false;
-    }
+    }).finally(() => { loading = false; });
+    void tripsApi.list().then(result => { trips = result.trips; }).catch(() => {
+      // Trip names are supplementary; unavailable names are shown per subscription.
+    });
   });
 </script>
 <div class="settings-section calendar-subscriptions-panel">
   <div class="settings-section-title">{$t('calendar.title')}</div>
   <p class="form-hint">{$t('calendar.description')}</p>
   {#if error}<p role="alert">{error}</p>{/if}
-  {#if loading}<p>{$t('calendar.loading')}</p>{:else if items.length === 0}<p>{$t('calendar.empty')}</p>{/if}
+  {#if loading}<p>{$t('calendar.loading')}</p>{:else if !error && items.length === 0}<p>{$t('calendar.empty')}</p>{/if}
   {#each items as item (item.id)}
-    <div><strong>{item.name}</strong> — {$t(`calendar.scope_${item.scope}`)}
+    <div class="calendar-subscription-row"><div><strong>{item.name}</strong> — {$t(`calendar.scope_${item.scope}`)}
       {#if item.scope === 'trip'}: {trips.find(trip => trip.id === item.trip_id)?.name ?? $t('calendar.unavailable')}{/if}
-      <span class="form-hint"> — {item.event_filters.map(filter => $t(`calendar.filter_${filter}`)).join(', ')}</span>
+      <div class="form-hint">{item.event_filters.map(filter => $t(`calendar.filter_${filter}`)).join(', ')}</div></div>
+      <div class="calendar-subscription-actions">
       <button class="btn btn-sm" disabled={busy} onclick={() => edit(item)}>{$t('calendar.edit')}</button>
       {#if !demo}<button class="btn btn-sm" disabled={busy} onclick={() => rotate(item)}>{$t('calendar.rotate')}</button>{/if}
       <button class="btn btn-danger btn-sm" disabled={busy} onclick={() => revoke(item)}>{$t('calendar.revoke')}</button>
+      </div>
     </div>
   {/each}
   {#if revealed}
-    <div role="status"><p>{$t('calendar.once')}</p><input aria-label={$t('calendar.url')} readonly value={revealed.url} onclick={(e) => e.currentTarget.select()} />
-      <button class="btn btn-sm" onclick={copyUrl}>{$t('calendar.copy')}</button>
-      <span aria-live="polite">{copyStatus}</span>
-      <button class="btn btn-sm" onclick={() => { revealed = null; copyStatus = ''; }}>{$t('calendar.dismiss')}</button></div>
+    {@const revealedName = items.find(item => item.id === revealed?.id)?.name ?? revealed?.name ?? ''}
+    <div class="calendar-subscription-revealed" role="status">
+      <p>
+        <strong>{revealedName}</strong>
+        — {$t('calendar.once')}
+      </p>
+      <div class="calendar-subscription-actions">
+        <input
+          class="form-input"
+          aria-label={$t('calendar.url')}
+          readonly
+          value={revealed.url}
+          onclick={(e) => e.currentTarget.select()}
+        />
+        <button class="btn btn-sm" onclick={copyUrl}>{$t('calendar.copy')}</button>
+        <span aria-live="polite">{copyStatus}</span>
+        <button class="btn btn-sm" onclick={() => { revealed = null; copyStatus = ''; }}>
+          {$t('calendar.dismiss')}
+        </button>
+      </div>
+    </div>
   {/if}
   {#if !demo || editing !== null}
     <form onsubmit={save}>
@@ -135,16 +152,45 @@
       </select>
       {#if scope === 'trip'}
         <label class="form-label" for="calendar-trip">{$t('calendar.trip')}</label>
-      <select class="form-input" id="calendar-trip" disabled={busy} value={tripId} onchange={(e) => tripId = e.currentTarget.value} required><option value="">{$t('calendar.choose_trip')}</option>{#if tripId && !trips.some(trip => trip.id === tripId)}<option value={tripId}>{$t('calendar.unavailable')}</option>{/if}{#each trips as trip}<option value={trip.id}>{trip.name}</option>{/each}
+      <select
+        class="form-input"
+        id="calendar-trip"
+        disabled={busy}
+        value={tripId}
+        onchange={(e) => tripId = e.currentTarget.value}
+        required
+      >
+        <option value="">{$t('calendar.choose_trip')}</option>
+        {#if tripId && !trips.some(trip => trip.id === tripId)}
+          <option value={tripId}>{$t('calendar.unavailable')}</option>
+        {/if}
+        {#each trips as trip}
+          <option value={trip.id}>{trip.name}</option>
+        {/each}
       </select>
       {/if}
       <fieldset disabled={busy}>
         <legend>{$t('calendar.filters')}</legend>
-        {#each filters as filter}<label><input type="checkbox" value={filter} bind:group={selected} /> {$t(`calendar.filter_${filter}`)}</label>
+        {#each filters as filter}
+          <label>
+            <input type="checkbox" value={filter} bind:group={selected} />
+            {$t(`calendar.filter_${filter}`)}
+          </label>
         {/each}
       </fieldset>
+      <p class="form-hint">{$t('calendar.completed_items_hint')}</p>
       <button class="btn btn-primary" disabled={busy || loading || !name.trim()} type="submit">{editing === null ? $t('calendar.create') : $t('calendar.save')}</button>
       {#if editing !== null}<button type="button" class="btn" disabled={busy} onclick={reset}>{$t('calendar.cancel')}</button>{/if}
     </form>
   {/if}
 </div>
+
+<style>
+  .calendar-subscription-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding: 0.9rem 0; border-bottom: 1px solid var(--border, #ddd); }
+  .calendar-subscription-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+  .calendar-subscription-revealed { margin: 1rem 0; padding: 1rem; border: 1px solid var(--border, #ddd); border-radius: 0.5rem; }
+  .calendar-subscription-revealed input { min-width: 0; flex: 1; }
+  form { display: grid; gap: 0.5rem; margin-top: 1rem; }
+  fieldset { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; margin-top: 0.5rem; }
+  @media (max-width: 600px) { .calendar-subscription-row { flex-direction: column; } }
+</style>
