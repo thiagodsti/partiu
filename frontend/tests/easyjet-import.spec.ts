@@ -18,16 +18,30 @@ async function login(): Promise<APIRequestContext> {
   return ctx;
 }
 
-test('uploading an Italian easyJet confirmation imports both flight legs', async () => {
+test('uploading Italian and forwarded English easyJet confirmations imports both itineraries', async () => {
   const ctx = await login();
-  const fixture = await readFile(new URL('../../backend/tests/fixtures/easyjet_anonymized.eml', import.meta.url));
-  const res = await ctx.post('/api/sync/upload-eml', {
-    multipart: {
-      files: { name: 'easyjet.eml', mimeType: 'message/rfc822', buffer: fixture },
+  const fixtures = [
+    {
+      name: 'easyjet.eml',
+      path: '../../backend/tests/fixtures/easyjet_anonymized.eml',
+      label: 'Italian easyJet confirmation',
     },
-  });
-  expect(res.ok(), `upload easyJet confirmation: ${await res.text()}`).toBeTruthy();
-  expect((await res.json()).flights_created).toBe(2);
+    {
+      name: 'easyjet-en-forwarded.eml',
+      path: '../../backend/tests/fixtures/easyjet_en_forwarded_anonymized.eml',
+      label: 'forwarded English easyJet confirmation',
+    },
+  ];
+  for (const item of fixtures) {
+    const fixture = await readFile(new URL(item.path, import.meta.url));
+    const res = await ctx.post('/api/sync/upload-eml', {
+      multipart: {
+        files: { name: item.name, mimeType: 'message/rfc822', buffer: fixture },
+      },
+    });
+    expect(res.ok(), `upload ${item.label}: ${await res.text()}`).toBeTruthy();
+    expect((await res.json()).flights_created, item.label).toBe(2);
+  }
 
   const flightsRes = await ctx.get('/api/flights?limit=100');
   expect(flightsRes.ok()).toBeTruthy();
@@ -38,7 +52,7 @@ test('uploading an Italian easyJet confirmation imports both flight legs', async
     booking_reference: string | null;
     passenger_name: string | null;
   }[];
-  expect(flights).toHaveLength(2);
+  expect(flights).toHaveLength(4);
   const outbound = flights.find((flight) => flight.flight_number === 'EC9101');
   const inbound = flights.find((flight) => flight.flight_number === 'EC9102');
   expect(outbound).toBeDefined();
@@ -50,5 +64,15 @@ test('uploading an Italian easyJet confirmation imports both flight legs', async
     passenger_name: 'Test Passenger',
   });
   expect(inbound).toMatchObject({ departure_airport: 'LIS', arrival_airport: 'MXP' });
+
+  const forwardedOutbound = flights.find((flight) => flight.flight_number === 'EC9201');
+  const forwardedInbound = flights.find((flight) => flight.flight_number === 'EC9202');
+  expect(forwardedOutbound).toMatchObject({
+    departure_airport: 'LIS',
+    arrival_airport: 'MAD',
+    booking_reference: 'TESTABC',
+    passenger_name: 'Test Passenger',
+  });
+  expect(forwardedInbound).toMatchObject({ departure_airport: 'MAD', arrival_airport: 'LIS' });
   await ctx.dispose();
 });

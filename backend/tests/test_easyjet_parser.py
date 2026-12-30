@@ -1,11 +1,18 @@
-"""Tests for Italian easyJet confirmations and their local airport names."""
+"""Tests for Italian and English easyJet confirmations."""
 
 from datetime import UTC, datetime
+from email import message_from_bytes
+from pathlib import Path
 
 import pytest
 
 from backend.parsers.builtin_rules import get_builtin_rules
-from backend.parsers.email_connector import EmailMessage, _matches_flight_filter
+from backend.parsers.email_connector import (
+    EmailMessage,
+    _matches_flight_filter,
+    decode_header_value,
+    get_email_body_and_html,
+)
 from backend.parsers.engine import extract_flights_from_email, match_rule_to_email
 from backend.parsers.shared import resolve_iata
 from backend.tests.conftest import load_eml_as_email_message
@@ -75,6 +82,45 @@ class TestEasyJetParser:
             easyjet_email.sender, easyjet_email.subject, [easyjet_rule.sender_pattern]
         )
 
+    def test_english_forward_uses_imap_body_and_extracts_both_legs(self, seeded_airports_db):
+        fixture_path = Path(__file__).parent / "fixtures" / "easyjet_en_forwarded_anonymized.eml"
+        msg = message_from_bytes(fixture_path.read_bytes())
+        body, raw_html, pdfs, _ics = get_email_body_and_html(msg)
+        forwarded = EmailMessage(
+            message_id="easyjet-en-forward-fixture",
+            sender=decode_header_value(msg.get("From") or ""),
+            subject=decode_header_value(msg.get("Subject") or ""),
+            body=body,
+            date=datetime(2026, 6, 1, 10, 0, tzinfo=UTC),
+            html_body=raw_html or "",
+            pdf_attachments=pdfs,
+        )
+        rule = match_rule_to_email(forwarded, get_builtin_rules())
+
+        assert _matches_flight_filter(forwarded.sender, forwarded.subject, [])
+        assert rule is not None
+        assert rule.airline_name == "easyJet"
+        flights = extract_flights_from_email(forwarded, rule)
+
+        assert [flight["flight_number"] for flight in flights] == ["EC9201", "EC9202"]
+        assert [
+            (flight["departure_airport"], flight["arrival_airport"])
+            for flight in flights
+        ] == [("LIS", "MAD"), ("MAD", "LIS")]
+        assert [flight["departure_datetime"] for flight in flights] == [
+            datetime(2026, 7, 12, 8, 15, tzinfo=UTC),
+            datetime(2026, 7, 19, 11, 25, tzinfo=UTC),
+        ]
+        assert [flight["arrival_datetime"] for flight in flights] == [
+            datetime(2026, 7, 12, 10, 10, tzinfo=UTC),
+            datetime(2026, 7, 19, 15, 10, tzinfo=UTC),
+        ]
+        assert [flight["booking_reference"] for flight in flights] == ["TESTABC", "TESTABC"]
+        assert [flight["passenger_name"] for flight in flights] == [
+            "Test Passenger",
+            "Test Passenger",
+        ]
+
     def test_forwarded_confirmation_matches_and_extracts_booking_reference(
         self, easyjet_email, seeded_airports_db
     ):
@@ -126,6 +172,37 @@ class TestEasyJetParser:
         assert [flight["flight_number"] for flight in flights] == ["EC9102"]
         assert flights[0]["departure_airport"] == "LIS"
         assert flights[0]["arrival_airport"] == "MXP"
+
+    def test_english_missing_arrival_does_not_pair_with_next_leg(self, seeded_airports_db):
+        rule = next(rule for rule in get_builtin_rules() if rule.airline_name == "easyJet")
+        email = EmailMessage(
+            message_id="easyjet-en-missing-arrival-test",
+            sender="Alex Example <alex@example.com>",
+            subject="easyJet booking reference: TESTABC",
+            body=(
+                "Passenger & Flight details 1 of 2\n"
+                "Lisbon (T1) to Madrid (Terminal 1)\n"
+                "EJU9201\n"
+                "Departs:\nSun 12 Jul 2026 08:15\n"
+                "Passenger & Flight details 2 of 2\n"
+                "Madrid (Terminal 1) to Lisbon (T1)\n"
+                "EJU9202\n"
+                "Departs:\nSun 19 Jul 2026 11:25\n"
+                "Arrives:\nSun 19 Jul 2026 15:10\n"
+                "Bag drop opens:\n09:25\n"
+                "Mr Test Passenger\n"
+                "Mrs Test Two\n"
+            ),
+            date=datetime(2026, 6, 1, tzinfo=UTC),
+            html_body="",
+            pdf_attachments=[],
+        )
+
+        flights = extract_flights_from_email(email, rule)
+
+        assert [flight["flight_number"] for flight in flights] == ["EC9202"]
+        assert flights[0]["departure_airport"] == "MAD"
+        assert flights[0]["arrival_airport"] == "LIS"
 
     @pytest.mark.parametrize(
         ("name", "expected"),

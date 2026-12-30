@@ -118,7 +118,7 @@ Want to try it before self-hosting? A public demo is available at:
 | Qatar Airways | QR |
 | Turkish Airlines (branded "Ticket Details" mail — HTML and PDF renderings) | TK |
 | Pegasus Airlines (Turkish-language booking confirmation) | PC |
-| easyJet / easyJet Europe (Italian-language confirmation) | EC |
+| easyJet / easyJet Europe (Italian- and English-language confirmations) | EC |
 
 More airlines can be added by contributing a new rule (see [Contributing](#contributing)).
 

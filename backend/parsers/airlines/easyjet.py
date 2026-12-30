@@ -1,4 +1,4 @@
-"""Parser for easyJet's Italian booking confirmation email."""
+"""Parser for easyJet booking confirmation emails."""
 
 import re
 
@@ -13,11 +13,16 @@ from ..shared import (
 )
 
 _SECTION_RE = re.compile(
-    r"Informazioni\s+sui\s+passeggeri\s+e\s+sul\s+volo\s+\d+\s+di\s+\d+",
-    re.IGNORECASE,
+    r"(?:Informazioni\s+sui\s+passeggeri\s+e\s+sul\s+volo\s+\d+\s+di\s+\d+"
+    r"|^Passenger\s*&\s*Flight\s+details\s+\d+\s+of\s+\d+)",
+    re.IGNORECASE | re.MULTILINE,
 )
 _ROUTE_RE = re.compile(
     r"^[ \t]*Da[ \t]+(.+?)[ \t]+a[ \t]+(.+?)[ \t]*$", re.IGNORECASE | re.MULTILINE
+)
+_EN_ROUTE_RE = re.compile(
+    r"^(.+?)[ \t]+to[ \t]+(.+?)[ \t]*$",
+    re.IGNORECASE | re.MULTILINE,
 )
 _FLIGHT_RE = re.compile(r"\b(EJU|EC)\s*(\d{3,5})\b", re.IGNORECASE)
 _DATE_TIME = (
@@ -25,17 +30,22 @@ _DATE_TIME = (
     r"\s*[,;]?\s*(?P<time>\d{1,2}:\d{2})"
 )
 _DEPARTURE_RE = re.compile(
-    r"^[ \t]*Partenza:[ \t]*(?:\r?\n[ \t]*)?" + _DATE_TIME, re.IGNORECASE | re.MULTILINE
+    r"^[ \t]*(?:Partenza|Departs):[ \t]*(?:\r?\n[ \t]*)?" + _DATE_TIME,
+    re.IGNORECASE | re.MULTILINE,
 )
 _ARRIVAL_RE = re.compile(
-    r"^[ \t]*Arrivo:[ \t]*(?:\r?\n[ \t]*)?" + _DATE_TIME, re.IGNORECASE | re.MULTILINE
+    r"^[ \t]*(?:Arrivo|Arrives):[ \t]*(?:\r?\n[ \t]*)?" + _DATE_TIME,
+    re.IGNORECASE | re.MULTILINE,
 )
 _GREETING_REF_RE = re.compile(
     r"\becco\s+i\s+dettagli\s+della\s+tua\s+prenotazione\s+([A-Z0-9]{6,8})\b",
     re.IGNORECASE,
 )
 _SUBJECT_REF_RE = re.compile(r"\bprenotazione\b[^:\r\n]{0,40}:\s*([A-Z0-9]{6,8})\b", re.IGNORECASE)
-_PASSENGER_RE = re.compile(r"^Sig\.(?:ra|na)?\s+(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
+_PASSENGER_RE = re.compile(
+    r"^(?:Sig\.(?:ra|na)?|Mr|Mrs|Ms|Miss|Master)\.?\s+(.+?)\s*$",
+    re.IGNORECASE | re.MULTILINE,
+)
 
 
 def _build_labeled_datetime(match: re.Match[str] | None):
@@ -64,7 +74,10 @@ def extract(email_msg, rule) -> list[dict]:
 
     flights = []
     for section in _SECTION_RE.split(text)[1:]:
-        route_match = _ROUTE_RE.search(section)
+        # English routes are the first line after their template header and
+        # are scoped to that block; Italian routes retain their explicit label.
+        section = section.lstrip()
+        route_match = _EN_ROUTE_RE.match(section) or _ROUTE_RE.search(section)
         if not route_match:
             continue
 
