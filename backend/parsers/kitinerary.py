@@ -3,7 +3,7 @@
 KItinerary (https://invent.kde.org/pim/kitinerary) is KDE's open-source
 itinerary extractor: ~370 per-provider extractors plus generic readers for
 schema.org markup, IATA boarding-pass barcodes, Apple Wallet passes and PDFs.
-It covers carriers Partiu has no rule for (easyJet, KLM, Swiss, Eurowings, Aer
+It covers carriers Partiu has no rule for (KLM, Swiss, Eurowings, Aer
 Lingus, IndiGo, ...) and is the same structural kind of reader as ours: a
 per-template extractor that finds what it knows or returns nothing — not the
 proximity guessing this codebase removed.

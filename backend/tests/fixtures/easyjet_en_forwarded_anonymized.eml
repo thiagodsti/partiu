@@ -1,0 +1,67 @@
+From: Alex Example <alex@example.com>
+To: test@example.com
+Subject: Fw: easyJet booking reference: TESTABC
+Message-ID: <easyjet-en-forward@example.com>
+Date: Mon, 1 Jun 2026 10:00:00 +0000
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="easyjet-en-forward"
+
+--easyjet-en-forward
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 8bit
+
+Forwarded message
+From: easyJet <noreply@easyjet.com>
+Subject: easyJet booking reference: TESTABC
+
+Booking reference: TESTABC
+Passenger & Flight details 1 of 2
+Lisbon (T1) to Madrid (Terminal 1)
+EJU9201
+Departs:
+Sun 12 Jul 2026 08:15
+Arrives:
+Sun 12 Jul 2026 10:10
+Bag drop opens:
+06:15
+Mr Test Passenger
+Mrs Test Two
+
+Passenger & Flight details 2 of 2
+Madrid (Terminal 1) to Lisbon (T1)
+EJU9202
+Departs:
+Sun 19 Jul 2026 11:25
+Arrives:
+Sun 19 Jul 2026 15:10
+Bag drop opens:
+09:25
+Mr Test Passenger
+Mrs Test Two
+
+--easyjet-en-forward
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: 8bit
+
+<html><body>
+<div>Forwarded message</div>
+<div>From: easyJet &lt;noreply@easyjet.com&gt;</div>
+<div>Subject: easyJet booking reference: TESTABC</div>
+<hr>
+<div>Booking reference: <strong>TESTABC</strong></div>
+<h2>Passenger &amp; Flight details 1 of 2</h2>
+<div>Lisbon (T1) to Madrid (Terminal 1)</div>
+<div>EJU9201</div>
+<div>Departs:</div><div>Sun 12 Jul 2026 08:15</div>
+<div>Arrives:</div><div>Sun 12 Jul 2026 10:10</div>
+<div>Bag drop opens:</div><div>06:15</div>
+<div>Mr Test Passenger</div><div>Mrs Test Two</div>
+<h2>Passenger &amp; Flight details 2 of 2</h2>
+<div>Madrid (Terminal 1) to Lisbon (T1)</div>
+<div>EJU9202</div>
+<div>Departs:</div><div>Sun 19 Jul 2026 11:25</div>
+<div>Arrives:</div><div>Sun 19 Jul 2026 15:10</div>
+<div>Bag drop opens:</div><div>09:25</div>
+<div>Mr Test Passenger</div><div>Mrs Test Two</div>
+</body></html>
+--easyjet-en-forward--

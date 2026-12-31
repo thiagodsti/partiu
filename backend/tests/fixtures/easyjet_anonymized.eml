@@ -1,0 +1,49 @@
+From: easyJet <noreply@easyjet.com>
+To: test@example.com
+Subject: easyJet numero di prenotazione: TESTXYZ
+Date: Tue, 12 May 2026 10:00:00 +0000
+Message-ID: <easyjet-fixture-001@example.com>
+MIME-Version: 1.0
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: 8bit
+
+<!doctype html>
+<html lang="it">
+  <body>
+    <table role="presentation" width="600" cellspacing="0" cellpadding="0">
+      <tr><td>Ciao, Test Passenger, ecco i dettagli della tua prenotazione TESTXYZ</td></tr>
+      <tr>
+        <td>
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="8">
+            <tr><td>Numero di prenotazione:</td><td>TESTXYZ</td></tr>
+            <tr><td>Passeggero:</td><td>Test Passenger</td></tr>
+          </table>
+        </td>
+      </tr>
+      <tr>
+        <td>
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="8">
+            <tr><td>Informazioni sui passeggeri e sul volo 1 di 2</td></tr>
+            <tr><td>Da Milano Malpensa (MXP) a Lisbona (LIS)</td></tr>
+            <tr><td>EJU9101</td></tr>
+            <tr><td>Partenza:</td></tr>
+            <tr><td>dom 14 giu 2026 08:15</td></tr>
+            <tr><td>Arrivo:</td></tr>
+            <tr><td>dom 14 giu 2026 10:10</td></tr>
+            <tr><td>Sig. Test Passenger</td></tr>
+          </table>
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="8">
+            <tr><td>Informazioni sui passeggeri e sul volo 2 di 2</td></tr>
+            <tr><td>Da Lisbona (LIS) a Milano Malpensa (MXP)</td></tr>
+            <tr><td>EJU9102</td></tr>
+            <tr><td>Partenza:</td></tr>
+            <tr><td>dom 21 giu 2026 11:25</td></tr>
+            <tr><td>Arrivo:</td></tr>
+            <tr><td>dom 21 giu 2026 15:10</td></tr>
+            <tr><td>Sig. Test Passenger</td></tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>

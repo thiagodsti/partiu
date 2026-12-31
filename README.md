@@ -29,7 +29,7 @@ Want to try it before self-hosting? A public demo is available at:
 
 ### Email import
 - Reads your Gmail (or any IMAP mailbox) and turns airline confirmation emails into flights: flight number, airports, times, seat, cabin, passenger and booking reference
-- Built-in support for [19 airlines](#supported-airlines), plus a shared parser for the standard e-ticket receipts (Amadeus, Sabre, Travelport) that any airline can issue, and the flight markup many airlines embed for Gmail
+- Built-in support for [20 airlines](#supported-airlines), plus a shared parser for the standard e-ticket receipts (Amadeus, Sabre, Travelport) that any airline can issue, and the flight markup many airlines embed for Gmail
 - Many more airlines and booking sites out of the box, through [KDE Itinerary](https://apps.kde.org/itinerary/)'s extractor bundled in the Docker image:
   - **train, bus and ferry tickets** become transport legs — on the trip they belong to, or a new trip of their own
   - **event, restaurant and attraction tickets** become "booked" items in the planner of the trip covering that day (they never create a trip)
@@ -118,6 +118,7 @@ Want to try it before self-hosting? A public demo is available at:
 | Qatar Airways | QR |
 | Turkish Airlines (branded "Ticket Details" mail — HTML and PDF renderings) | TK |
 | Pegasus Airlines (Turkish-language booking confirmation) | PC |
+| easyJet (Italian- and English-language confirmations; easyJet Europe / easyJet UK / easyJet Switzerland flights) | EC / U2 / DS |
 
 More airlines can be added by contributing a new rule (see [Contributing](#contributing)).
 
