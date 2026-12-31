@@ -204,6 +204,80 @@ class TestEasyJetParser:
         assert flights[0]["departure_airport"] == "MAD"
         assert flights[0]["arrival_airport"] == "LIS"
 
+    def test_indented_english_header_keeps_second_leg_when_first_arrival_is_missing(
+        self, seeded_airports_db
+    ):
+        rule = next(rule for rule in get_builtin_rules() if rule.airline_name == "easyJet")
+        email = EmailMessage(
+            message_id="easyjet-indented-header-test",
+            sender="easyJet <noreply@easyjet.com>",
+            subject="easyJet booking reference: TESTABC",
+            body=(
+                "Passenger & Flight details 1 of 2\n"
+                "Lisbon (T1) to Madrid (Terminal 1)\n"
+                "EJU9201\n"
+                "Departs: Sun 12 Jul 2026 08:15\n"
+                "  Passenger & Flight details 2 of 2\n"
+                "Madrid (Terminal 1) to Lisbon (T1)\n"
+                "EJU9202\n"
+                "Departs: Sun 19 Jul 2026 11:25\n"
+                "Arrives: Sun 19 Jul 2026 15:10\n"
+            ),
+            date=datetime(2026, 6, 1, tzinfo=UTC),
+            html_body="",
+            pdf_attachments=[],
+        )
+
+        flights = extract_flights_from_email(email, rule)
+
+        assert [flight["flight_number"] for flight in flights] == ["EC9202"]
+        assert [(flight["departure_airport"], flight["arrival_airport"]) for flight in flights] == [
+            ("MAD", "LIS")
+        ]
+
+    @pytest.mark.parametrize(
+        ("prefix", "number", "expected_code"),
+        [
+            ("EC", "9302", "EC"),
+            ("EZY", "9303", "U2"),
+            ("U2", "9304", "U2"),
+            ("EZS", "9305", "DS"),
+            ("DS", "9306", "DS"),
+        ],
+    )
+    def test_each_easyjet_brand_prefix_sets_its_carrier_code(
+        self, seeded_airports_db, prefix, number, expected_code
+    ):
+        rule = next(rule for rule in get_builtin_rules() if rule.airline_name == "easyJet")
+        email = EmailMessage(
+            message_id=f"easyjet-brand-{prefix}-{number}",
+            sender="easyJet <noreply@easyjet.com>",
+            subject="easyJet booking reference: TESTABC",
+            body=(
+                "Passenger & Flight details 1 of 2\n"
+                "Lisbon (T1) to Madrid (Terminal 1)\n"
+                "EJU9301\n"
+                "Departs: Sun 12 Jul 2026 08:15\n"
+                "Arrives: Sun 12 Jul 2026 10:10\n"
+                "Passenger & Flight details 2 of 2\n"
+                "Madrid (Terminal 1) to Lisbon (T1)\n"
+                f"{prefix.lower()} {number}\n"
+                "Departs: Sun 19 Jul 2026 11:25\n"
+                "Arrives: Sun 19 Jul 2026 15:10\n"
+            ),
+            date=datetime(2026, 6, 1, tzinfo=UTC),
+            html_body="",
+            pdf_attachments=[],
+        )
+
+        flights = extract_flights_from_email(email, rule)
+
+        assert [flight["flight_number"] for flight in flights] == ["EC9301", f"{expected_code}{number}"]
+        assert [flight["airline_code"] for flight in flights] == ["EC", expected_code]
+        assert [
+            (flight["departure_airport"], flight["arrival_airport"]) for flight in flights
+        ] == [("LIS", "MAD"), ("MAD", "LIS")]
+
     @pytest.mark.parametrize(
         ("name", "expected"),
         [("Barcellona (Terminal 2C)", "BCN"), ("Ginevra (T1)", "GVA")],

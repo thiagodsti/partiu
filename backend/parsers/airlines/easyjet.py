@@ -14,7 +14,7 @@ from ..shared import (
 
 _SECTION_RE = re.compile(
     r"(?:Informazioni\s+sui\s+passeggeri\s+e\s+sul\s+volo\s+\d+\s+di\s+\d+"
-    r"|^Passenger\s*&\s*Flight\s+details\s+\d+\s+of\s+\d+)",
+    r"|^[ \t]*Passenger\s*&\s*Flight\s+details\s+\d+\s+of\s+\d+)",
     re.IGNORECASE | re.MULTILINE,
 )
 _ROUTE_RE = re.compile(
@@ -24,7 +24,8 @@ _EN_ROUTE_RE = re.compile(
     r"^(.+?)[ \t]+to[ \t]+(.+?)[ \t]*$",
     re.IGNORECASE | re.MULTILINE,
 )
-_FLIGHT_RE = re.compile(r"\b(EJU|EC)\s*(\d{3,5})\b", re.IGNORECASE)
+_FLIGHT_RE = re.compile(r"\b(EJU|EC|EZY|U2|EZS|DS)\s*(\d{3,5})\b", re.IGNORECASE)
+_CARRIER_CODES = {"EJU": "EC", "EC": "EC", "EZY": "U2", "U2": "U2", "EZS": "DS", "DS": "DS"}
 _DATE_TIME = (
     r"(?:[\wÀ-ÿ.]+[, ]+)?(?P<date>\d{1,2}\s+[\wÀ-ÿ.]+\s+\d{4})"
     r"\s*[,;]?\s*(?P<time>\d{1,2}:\d{2})"
@@ -81,11 +82,12 @@ def extract(email_msg, rule) -> list[dict]:
         if not route_match:
             continue
 
-        # EJU is easyJet Europe's ICAO prefix; this project stores easyJet as EC.
+        # Map easyJet's three operating brands to their IATA codes per section.
         flight_match = _FLIGHT_RE.search(section[route_match.end() : route_match.end() + 180])
         if not flight_match:
             continue
-        flight_number = f"EC{flight_match.group(2)}"
+        airline_code = _CARRIER_CODES[flight_match.group(1).upper()]
+        flight_number = f"{airline_code}{flight_match.group(2)}"
 
         dep_dt = _build_labeled_datetime(_DEPARTURE_RE.search(section))
         arr_dt = _build_labeled_datetime(_ARRIVAL_RE.search(section))
@@ -110,5 +112,6 @@ def extract(email_msg, rule) -> list[dict]:
             passenger=passenger,
         )
         if flight:
+            flight["airline_code"] = airline_code
             flights.append(flight)
     return flights
