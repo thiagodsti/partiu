@@ -109,6 +109,9 @@ describe('formatDuration', () => {
 // ---- formatDayMonth ----
 
 describe('formatDayMonth', () => {
+  beforeAll(() => { vi.stubEnv('TZ', 'UTC'); });
+  afterAll(() => { vi.unstubAllEnvs(); });
+
   it('returns empty string for a missing date', () => {
     expect(formatDayMonth(null)).toBe('');
     expect(formatDayMonth(undefined)).toBe('');
@@ -120,7 +123,8 @@ describe('formatDayMonth', () => {
   });
 
   it('uses the airport timezone for flight instants', () => {
-    expect(formatDayMonth('2030-02-08T23:45:00Z', 'America/Chicago')).toContain('8');
+    // Feb 9 02:30Z is Feb 8 20:30 in Chicago, independent of browser TZ.
+    expect(formatDayMonth('2030-02-09T02:30:00Z', 'America/Chicago')).toContain('8');
   });
 
   // The whole reason this exists: the full date runs to "26 de set. de 2026"
@@ -1210,6 +1214,29 @@ describe('accommodationGaps with overnight flights', () => {
       { ...overnight, status: 'cancelled' },
     ] as Flight[];
     expect(accommodationGaps([stay], '2030-02-08', '2030-02-11', flights)).toEqual(['2030-02-08']);
+  });
+
+  it('keeps the hotel gap when either airport timezone is unavailable or invalid', () => {
+    const overnight = makeFlight({
+      departure_airport: 'ORD', arrival_airport: 'CDG',
+      departure_datetime: '2030-02-09T02:30:00Z', arrival_datetime: '2030-02-09T10:45:00Z',
+      departure_timezone: 'America/Chicago', arrival_timezone: 'Europe/Paris',
+    });
+    const flights = [
+      { ...overnight, departure_timezone: null },
+      { ...overnight, arrival_timezone: '' },
+      { ...overnight, departure_timezone: 'Not/A_Timezone' },
+      { ...overnight, arrival_timezone: 'Not/A_Timezone' },
+      { ...overnight, departure_timezone: null, arrival_timezone: null },
+      {
+        ...overnight,
+        departure_datetime: '2030-02-08T23:45:00Z', arrival_datetime: '2030-02-09T08:05:00Z',
+        departure_timezone: null, arrival_timezone: null,
+      },
+    ] as Flight[];
+    for (const flight of flights) {
+      expect(accommodationGaps([stay], '2030-02-08', '2030-02-11', [flight])).toEqual(['2030-02-08']);
+    }
   });
 
   it('uses airport dates when a flight crosses midnight within one UTC date', () => {

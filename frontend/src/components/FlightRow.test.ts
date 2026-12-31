@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterAll, beforeAll, describe, it, expect, vi } from 'vitest';
 import { render } from '@testing-library/svelte';
 import FlightRow from './FlightRow.svelte';
 import type { Flight } from '../api/types';
@@ -11,16 +11,19 @@ vi.mock('../lib/i18n', () => ({
 }));
 
 describe('FlightRow dates', () => {
+  beforeAll(() => { vi.stubEnv('TZ', 'UTC'); });
+  afterAll(() => { vi.unstubAllEnvs(); });
+
   it('shows departure date and time in the departure airport timezone', () => {
     const flight = {
       id: 'f1', trip_id: 't1', flight_number: 'PX123',
       departure_airport: 'ORD', arrival_airport: 'CDG',
-      departure_datetime: '2030-02-08T23:45:00Z', arrival_datetime: '2030-02-09T08:05:00Z',
+      departure_datetime: '2030-02-09T02:30:00Z', arrival_datetime: '2030-02-09T10:45:00Z',
       departure_timezone: 'America/Chicago', arrival_timezone: 'Europe/Paris',
-      duration_minutes: 500, status: 'upcoming',
+      duration_minutes: 495, status: 'upcoming',
     } as Flight;
     const { container } = render(FlightRow, { props: { flight } });
     expect(container.querySelector('.flight-row-date')?.textContent).toContain('8');
-    expect(container.querySelector('.flight-row-dep')?.textContent).toBe('17:45');
+    expect(container.querySelector('.flight-row-dep')?.textContent).toBe('20:30');
   });
 });

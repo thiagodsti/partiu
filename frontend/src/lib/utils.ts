@@ -862,13 +862,20 @@ export function localDateKey(
 /** Whether a flight is in the air over the night that starts on `date`. */
 export function flightOvernightOnDate(date: string, flight: Flight): boolean {
   if (isFlightCancelled(flight) || !flight.departure_datetime || !flight.arrival_datetime) return false;
-  const departureInstant = new Date(flight.departure_datetime).getTime();
-  const arrivalInstant = new Date(flight.arrival_datetime).getTime();
-  if (!Number.isFinite(departureInstant) || !Number.isFinite(arrivalInstant) || arrivalInstant <= departureInstant) return false;
-  const departureDate = localDateKey(flight.departure_datetime, flight.departure_timezone);
-  const arrivalDate = localDateKey(flight.arrival_datetime, flight.arrival_timezone);
-  return departureDate !== null && arrivalDate !== null &&
-    departureDate < arrivalDate && departureDate <= date && date < arrivalDate;
+  // An overnight air interval is only useful for hotel-gap suppression when
+  // both airport-local calendar dates can be established. localDateKey has a
+  // browser-zone fallback for general display; that fallback is unsafe here.
+  if (!flight.departure_timezone?.trim() || !flight.arrival_timezone?.trim()) return false;
+  const departureInstant = new Date(flight.departure_datetime);
+  const arrivalInstant = new Date(flight.arrival_datetime);
+  if (!Number.isFinite(departureInstant.getTime()) || !Number.isFinite(arrivalInstant.getTime()) || arrivalInstant <= departureInstant) return false;
+  try {
+    const departureDate = departureInstant.toLocaleDateString('en-CA', { timeZone: flight.departure_timezone });
+    const arrivalDate = arrivalInstant.toLocaleDateString('en-CA', { timeZone: flight.arrival_timezone });
+    return departureDate < arrivalDate && departureDate <= date && date < arrivalDate;
+  } catch {
+    return false;
+  }
 }
 
 /** What a leg is doing on a given day. */
