@@ -50,6 +50,23 @@ export function parseDisplayDate(iso: string): Date {
   return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(iso);
 }
 
+/** Format date parts in an airport's zone when `iso` is an instant. Bare
+ * calendar dates remain calendar dates; an invalid zone falls back to browser time. */
+function formatDateAtTimezone(
+  date: Date,
+  iso: string,
+  options: Intl.DateTimeFormatOptions,
+  timezone?: string | null,
+): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) && timezone) options.timeZone = timezone;
+  try {
+    return date.toLocaleDateString(appLocale(), options);
+  } catch {
+    delete options.timeZone;
+    return date.toLocaleDateString(appLocale(), options);
+  }
+}
+
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return '';
   try {
@@ -69,7 +86,7 @@ export function formatDate(iso: string | null | undefined): string {
  * worth dropping: a row always sits inside a trip whose full dates are in the
  * header, and a leg that crosses a day gets a DateDivider spelling it out.
  */
-export function formatDayMonth(iso: string | null | undefined): string {
+export function formatDayMonth(iso: string | null | undefined, timezone?: string | null): string {
   if (!iso) return '';
   const d = parseDisplayDate(iso);
   // Stricter than formatDate, which hands an unparseable value to
@@ -77,19 +94,19 @@ export function formatDayMonth(iso: string | null | undefined): string {
   // `new Date('nonsense')` does not throw, so its try/catch never fires.
   // A row is better off showing nothing than showing those two words.
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleDateString(appLocale(), { month: 'short', day: 'numeric' });
+  return formatDateAtTimezone(d, iso, { month: 'short', day: 'numeric' }, timezone);
 }
 
-export function formatDateLong(iso: string | null | undefined): string {
+export function formatDateLong(iso: string | null | undefined, timezone?: string | null): string {
   if (!iso) return '—';
   try {
     const d = parseDisplayDate(iso);
-    return d.toLocaleDateString(appLocale(), {
+    return formatDateAtTimezone(d, iso, {
       weekday: 'short',
       month: 'short',
       day: 'numeric',
       year: 'numeric',
-    });
+    }, timezone);
   } catch {
     return iso.slice(0, 10);
   }
@@ -832,12 +849,26 @@ export function localDateKey(
   if (!iso) return null;
   try {
     // en-CA gives ISO-ordered parts, so the result is already a sortable key.
-    return new Date(iso).toLocaleDateString('en-CA', {
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return null;
+    return date.toLocaleDateString('en-CA', {
       timeZone: timezone ?? undefined,
     });
   } catch {
     return iso.slice(0, 10);
   }
+}
+
+/** Whether a flight is in the air over the night that starts on `date`. */
+export function flightOvernightOnDate(date: string, flight: Flight): boolean {
+  if (isFlightCancelled(flight) || !flight.departure_datetime || !flight.arrival_datetime) return false;
+  const departureInstant = new Date(flight.departure_datetime).getTime();
+  const arrivalInstant = new Date(flight.arrival_datetime).getTime();
+  if (!Number.isFinite(departureInstant) || !Number.isFinite(arrivalInstant) || arrivalInstant <= departureInstant) return false;
+  const departureDate = localDateKey(flight.departure_datetime, flight.departure_timezone);
+  const arrivalDate = localDateKey(flight.arrival_datetime, flight.arrival_timezone);
+  return departureDate !== null && arrivalDate !== null &&
+    departureDate < arrivalDate && departureDate <= date && date < arrivalDate;
 }
 
 /** What a leg is doing on a given day. */
@@ -945,10 +976,12 @@ export function staysForDay(stays: TripStay[], date: string): StayDay {
 }
 
 /**
- * Nights in the trip's span with no accommodation booked, as date keys.
+ * Nights in the trip's span with no accommodation booked or overnight flight.
  *
  * The last day of a trip is not a night — you leave that morning — so the range
- * checked stops one day short of `endDate`. Returns `[]` when the trip has no
+ * checked stops one day short of `endDate`. A valid overnight flight covers
+ * each night from its local departure date through the day before local arrival.
+ * Returns `[]` when the trip has no
  * span yet, or no stays at all: "every night is missing" is not a useful thing
  * to tell someone who has not started booking.
  */
@@ -956,6 +989,7 @@ export function accommodationGaps(
   stays: TripStay[],
   startDate: string | null | undefined,
   endDate: string | null | undefined,
+  flights: Flight[] = [],
 ): string[] {
   if (!startDate || !endDate || stays.length === 0) return [];
 
@@ -964,7 +998,7 @@ export function accommodationGaps(
   for (let offset = 0; offset <= lastNight; offset++) {
     const date = addDaysToDateKey(startDate, offset);
     const covered = stays.some((s) => date >= s.check_in_date && date < s.check_out_date);
-    if (!covered) gaps.push(date);
+    if (!covered && !flights.some((flight) => flightOvernightOnDate(date, flight))) gaps.push(date);
   }
   return gaps;
 }

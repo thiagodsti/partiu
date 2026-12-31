@@ -48,7 +48,7 @@
   import TripStays from '../components/TripStays.svelte';
   import TripTransport from '../components/TripTransport.svelte';
   import PlanMap, { type MapCity, type MapLine, type MapPoint } from '../components/PlanMap.svelte';
-  import { formatTime, localDateKey, mainDestinationAirport } from '../lib/utils';
+  import { formatTime, flightOvernightOnDate, localDateKey, mainDestinationAirport } from '../lib/utils';
   import { toasts } from '../lib/toastStore';
   import { parseDayNote, serializeDayNote, type LegacyChecklistItem } from '../lib/dayNotes';
   import { PLAN_COLORS, stopColor as sharedStopColor } from '../lib/planColors';
@@ -373,11 +373,7 @@
    * day spent in the air (a flight leaving that evening) is not one either. */
   function missingStay(date: string): boolean {
     if (date === days[days.length - 1] || stayFor(date)) return false;
-    return !flights.some(
-      (f) =>
-        localDateKey(f.departure_datetime, f.departure_timezone) === date &&
-        localDateKey(f.arrival_datetime, f.arrival_timezone) !== date,
-    );
+    return !flights.some((f) => flightOvernightOnDate(date, f));
   }
 
   const missingNights = $derived(days.filter(missingStay).length);

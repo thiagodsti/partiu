@@ -224,8 +224,8 @@
     const key = flightStatusKey(flight?.status);
     return key ? $t(key) : (flight?.status ?? "");
   });
-  const depDate = $derived(formatDateLong(flight?.departure_datetime));
-  const arrDate = $derived(formatDateLong(flight?.arrival_datetime));
+  const depDate = $derived(formatDateLong(flight?.departure_datetime, flight?.departure_timezone));
+  const arrDate = $derived(formatDateLong(flight?.arrival_datetime, flight?.arrival_timezone));
   const showArrDate = $derived(arrDate !== depDate);
   const mapUrl = $derived(seatMapUrl(flight?.aircraft_type));
 
@@ -412,8 +412,8 @@
           ⏱ {$t("flight.rescheduled_banner", {
             values: {
               date: formatDayMonth(flight.rescheduled_at!),
-              dep: `${formatDayMonth(flight.rescheduled_from_departure!)} ${formatTime(flight.rescheduled_from_departure!, flight.departure_timezone)}`,
-              arr: `${formatDayMonth(flight.rescheduled_from_arrival!)} ${formatTime(flight.rescheduled_from_arrival!, flight.arrival_timezone)}`,
+              dep: `${formatDayMonth(flight.rescheduled_from_departure!, flight.departure_timezone)} ${formatTime(flight.rescheduled_from_departure!, flight.departure_timezone)}`,
+              arr: `${formatDayMonth(flight.rescheduled_from_arrival!, flight.arrival_timezone)} ${formatTime(flight.rescheduled_from_arrival!, flight.arrival_timezone)}`,
             },
           })}
         </div>

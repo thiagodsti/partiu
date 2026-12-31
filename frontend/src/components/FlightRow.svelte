@@ -34,7 +34,7 @@
   <!-- Departure time leads the row, the way it leads a line on a board. -->
   <div class="flight-row-clock">
     <span class="flight-row-dep">{formatTime(f.departure_datetime, f.departure_timezone)}</span>
-    <span class="flight-row-date">{formatDayMonth(f.departure_datetime)}</span>
+    <span class="flight-row-date">{formatDayMonth(f.departure_datetime, f.departure_timezone)}</span>
   </div>
   <div class="flight-row-route">
     <div class="flight-route">

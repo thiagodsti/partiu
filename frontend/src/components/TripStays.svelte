@@ -39,7 +39,7 @@
   // Uncovered nights are informational: they are the question "where am I
   // sleeping on the 14th?" answered before it is asked. Only shown once at
   // least one stay exists — listing every night of an unbooked trip is noise.
-  const gaps = $derived(accommodationGaps(stays, trip.start_date, trip.end_date));
+  const gaps = $derived(accommodationGaps(stays, trip.start_date, trip.end_date, flights));
 
   function warningFor(stay: TripStay): string | null {
     const side = stayOutsideTravel(stay, flights, segments);
