@@ -27,7 +27,7 @@
 <button type="button" class="flight-row segment-row-btn" onclick={() => onedit(s)}>
   <div class="flight-row-clock">
     <span class="flight-row-dep">{formatTime(s.departure_datetime, s.departure.timezone)}</span>
-    <span class="flight-row-date">{formatDayMonth(s.departure_datetime)}</span>
+    <span class="flight-row-date">{formatDayMonth(s.departure_datetime, s.departure.timezone)}</span>
   </div>
   <div class="flight-row-route">
     <div class="flight-route segment-route">

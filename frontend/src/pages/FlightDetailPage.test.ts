@@ -91,6 +91,25 @@ describe('FlightDetailPage', () => {
     expect(container.textContent).toContain('MIA');
   });
 
+  it('renders each flight date in its airport timezone', async () => {
+    mockGet.mockResolvedValue({
+      ...FLIGHT,
+      departure_airport: 'ORD',
+      arrival_airport: 'CDG',
+      departure_datetime: '2030-02-08T23:45:00Z',
+      arrival_datetime: '2030-02-09T08:05:00Z',
+      departure_timezone: 'America/Chicago',
+      arrival_timezone: 'Europe/Paris',
+    });
+    const { container } = render(FlightDetailPage, { props: { params: { tripId: 'trip-1', flightId: 'flight-1' } } });
+    await waitFor(() => expect(container.querySelectorAll('.flight-detail-airport .airport-date').length).toBeGreaterThan(0));
+    const dates = [...container.querySelectorAll('.flight-detail-airport')].map((airport) => airport.querySelector('.airport-date')?.textContent);
+    expect(dates[0]).toContain('8');
+    expect(dates[1]).toContain('9');
+    expect(container.textContent).toContain('17:45');
+    expect(container.textContent).toContain('09:05');
+  });
+
   it('renders flight number', async () => {
     mockGet.mockResolvedValue(FLIGHT);
     const { container } = render(FlightDetailPage, { props: { params: { tripId: 'trip-1', flightId: 'flight-1' } } });

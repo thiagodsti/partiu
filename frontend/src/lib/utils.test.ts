@@ -109,6 +109,9 @@ describe('formatDuration', () => {
 // ---- formatDayMonth ----
 
 describe('formatDayMonth', () => {
+  beforeAll(() => { vi.stubEnv('TZ', 'UTC'); });
+  afterAll(() => { vi.unstubAllEnvs(); });
+
   it('returns empty string for a missing date', () => {
     expect(formatDayMonth(null)).toBe('');
     expect(formatDayMonth(undefined)).toBe('');
@@ -117,6 +120,11 @@ describe('formatDayMonth', () => {
   it('renders the day and month', () => {
     const result = formatDayMonth('2026-09-26T07:25:00');
     expect(result).toContain('26');
+  });
+
+  it('uses the airport timezone for flight instants', () => {
+    // Feb 9 02:30Z is Feb 8 20:30 in Chicago, independent of browser TZ.
+    expect(formatDayMonth('2030-02-09T02:30:00Z', 'America/Chicago')).toContain('8');
   });
 
   // The whole reason this exists: the full date runs to "26 de set. de 2026"
@@ -1162,6 +1170,82 @@ describe('localDateKey', () => {
 
   it('returns null for a missing instant', () => {
     expect(localDateKey(null)).toBeNull();
+  });
+
+  it('returns null for malformed instants', () => {
+    expect(localDateKey('not-a-date')).toBeNull();
+  });
+});
+
+describe('accommodationGaps with overnight flights', () => {
+  const stay = makeStay({ check_in_date: '2030-02-09', check_out_date: '2030-02-11' });
+
+  it('excludes nights spent in the air using departure and arrival airport dates', () => {
+    const chicagoToParis = makeFlight({
+      departure_airport: 'ORD', arrival_airport: 'CDG',
+      departure_datetime: '2030-02-08T23:45:00Z', arrival_datetime: '2030-02-09T08:05:00Z',
+      departure_timezone: 'America/Chicago', arrival_timezone: 'Europe/Paris',
+    });
+    expect(accommodationGaps([stay], '2030-02-08', '2030-02-11', [chicagoToParis])).toEqual([]);
+  });
+
+  it('excludes the London to Tokyo flight night and retains genuine uncovered nights', () => {
+    const londonToTokyo = makeFlight({
+      departure_airport: 'LHR', arrival_airport: 'HND',
+      departure_datetime: '2030-11-25T18:10:00Z', arrival_datetime: '2030-11-26T07:45:00Z',
+      departure_timezone: 'Europe/London', arrival_timezone: 'Asia/Tokyo',
+    });
+    const existing = makeStay({ check_in_date: '2030-11-26', check_out_date: '2030-11-28' });
+    expect(accommodationGaps([existing], '2030-11-25', '2030-11-28', [londonToTokyo])).toEqual([]);
+    expect(accommodationGaps([existing], '2030-11-24', '2030-11-28', [londonToTokyo])).toEqual(['2030-11-24']);
+  });
+
+  it('does not suppress a gap for missing, invalid, same-day, reversed or cancelled flights', () => {
+    const overnight = makeFlight({
+      departure_airport: 'ORD', arrival_airport: 'CDG',
+      departure_datetime: '2030-02-08T23:45:00Z', arrival_datetime: '2030-02-09T08:05:00Z',
+      departure_timezone: 'America/Chicago', arrival_timezone: 'Europe/Paris',
+    });
+    const flights = [
+      { ...overnight, arrival_datetime: undefined },
+      { ...overnight, arrival_datetime: 'invalid' },
+      { ...overnight, arrival_datetime: '2030-02-09T00:00:00Z', arrival_timezone: 'America/Chicago' },
+      { ...overnight, arrival_datetime: '2030-02-08T22:00:00Z' },
+      { ...overnight, status: 'cancelled' },
+    ] as Flight[];
+    expect(accommodationGaps([stay], '2030-02-08', '2030-02-11', flights)).toEqual(['2030-02-08']);
+  });
+
+  it('keeps the hotel gap when either airport timezone is unavailable or invalid', () => {
+    const overnight = makeFlight({
+      departure_airport: 'ORD', arrival_airport: 'CDG',
+      departure_datetime: '2030-02-09T02:30:00Z', arrival_datetime: '2030-02-09T10:45:00Z',
+      departure_timezone: 'America/Chicago', arrival_timezone: 'Europe/Paris',
+    });
+    const flights = [
+      { ...overnight, departure_timezone: null },
+      { ...overnight, arrival_timezone: '' },
+      { ...overnight, departure_timezone: 'Not/A_Timezone' },
+      { ...overnight, arrival_timezone: 'Not/A_Timezone' },
+      { ...overnight, departure_timezone: null, arrival_timezone: null },
+      {
+        ...overnight,
+        departure_datetime: '2030-02-08T23:45:00Z', arrival_datetime: '2030-02-09T08:05:00Z',
+        departure_timezone: null, arrival_timezone: null,
+      },
+    ] as Flight[];
+    for (const flight of flights) {
+      expect(accommodationGaps([stay], '2030-02-08', '2030-02-11', [flight])).toEqual(['2030-02-08']);
+    }
+  });
+
+  it('uses airport dates when a flight crosses midnight within one UTC date', () => {
+    const flight = makeFlight({
+      departure_airport: 'ORD', arrival_airport: 'CDG',
+      departure_datetime: '2030-02-09T02:30:00Z', arrival_datetime: '2030-02-09T10:45:00Z',
+      departure_timezone: 'America/Chicago', arrival_timezone: 'Europe/Paris',
+    });
+    expect(accommodationGaps([stay], '2030-02-08', '2030-02-11', [flight])).toEqual([]);
   });
 });
 
