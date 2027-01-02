@@ -26,6 +26,15 @@ class TestCalendarSubscriptions:
             assert created.status_code == 201
             assert created.headers["cache-control"] == "no-store"
             item = created.json()
+            assert item["event_filters"] == [
+                "flights",
+                "stays",
+                "segments",
+                "car_rentals",
+                "booked_items",
+                "completed_items",
+                "trip_overview",
+            ]
             compatibility = client.post(
                 "/api/calendar-subscriptions",
                 json={"name": "Older client", "scope": "all", "event_filters": ["plan_items"]},
@@ -133,7 +142,8 @@ class TestCalendarSubscriptions:
                     (trips[name], other, status),
                 )
         created = auth_client.post(
-            "/api/calendar-subscriptions", json={"name": "All", "scope": "all"}
+            "/api/calendar-subscriptions",
+            json={"name": "All", "scope": "all", "event_filters": ["flights"]},
         ).json()
         path = created["feed_path"]
 

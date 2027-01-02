@@ -26,13 +26,25 @@ describe('CalendarSubscriptionsPanel', () => {
     await fireEvent.click(screen.getByText('calendar.dismiss'));
     expect(screen.queryByLabelText('calendar.url')).toBeNull();
   });
-  it('creates with booked and completed activities enabled by default', async () => {
+  it('creates with all default filters enabled except the hotel stay banner', async () => {
     mocks.create.mockImplementation(async (body) => ({ ...item, ...body, feed_path: '/api/calendar-feeds/token/travel.ics' }));
     render(CalendarSubscriptionsPanel);
     await screen.findByText('calendar.empty');
     await fireEvent.input(screen.getByLabelText('calendar.name'), { target: { value: 'Travel' } });
     await fireEvent.click(screen.getByText('calendar.create'));
-    await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ event_filters: ['flights', 'stays', 'segments', 'car_rentals', 'booked_items', 'completed_items'] })));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ event_filters: ['flights', 'stays', 'segments', 'car_rentals', 'booked_items', 'completed_items', 'trip_overview'] })));
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ event_filters: expect.not.arrayContaining(['stay_banners']) }));
+  });
+
+  it('preserves an explicitly empty filter selection while editing', async () => {
+    mocks.list.mockResolvedValue([{ ...item, event_filters: [] }]);
+    mocks.update.mockImplementation(async (_id, body) => ({ ...item, ...body }));
+    render(CalendarSubscriptionsPanel);
+    await screen.findByText('Travel');
+    await fireEvent.click(screen.getByText('calendar.edit'));
+    expect(Array.from(document.querySelectorAll<HTMLInputElement>('.calendar-subscriptions-panel input[type="checkbox"]')).every(input => !input.checked)).toBe(true);
+    await fireEvent.click(screen.getByText('calendar.save'));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(1, expect.objectContaining({ event_filters: [] })));
   });
 
   it('keeps subscriptions usable when trip loading fails', async () => {

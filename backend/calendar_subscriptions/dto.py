@@ -7,6 +7,7 @@ Scope = Literal["all", "owned", "shared", "trip"]
 EventFilter = Literal[
     "flights",
     "stays",
+    "stay_banners",
     "segments",
     "car_rentals",
     "booked_items",

@@ -77,6 +77,20 @@ class TestScope:
             "completed_items",
         )
         item, _ = service.create(1, "Legacy", "all", None, None)
+        assert item.event_filters == (
+            "flights",
+            "stays",
+            "segments",
+            "car_rentals",
+            "booked_items",
+            "completed_items",
+            "trip_overview",
+        )
+        # Explicit selections remain explicit when a subscription is edited.
+        edited = service.update(1, item.id, {"name": "Renamed"})
+        assert edited is not None and edited.event_filters == item.event_filters
+        explicit, _ = service.create(1, "Explicit", "all", None, ["stays"])
+        assert explicit.event_filters == ("stays",)
         with db_write() as conn:
             conn.execute(
                 'UPDATE calendar_subscriptions SET event_filters=\'["trip_overview","plan_items","flights"]\' WHERE id=?',

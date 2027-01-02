@@ -4,13 +4,14 @@
   import type { CalendarSubscription, CalendarScope, CalendarFilter, Trip } from '../api/types';
   import { t } from '../lib/i18n';
   let { demo = false }: { demo?: boolean } = $props();
-  const filters: CalendarFilter[] = ['flights', 'stays', 'segments', 'car_rentals', 'booked_items', 'completed_items', 'trip_overview'];
+  const filters: CalendarFilter[] = ['flights', 'stays', 'stay_banners', 'segments', 'car_rentals', 'booked_items', 'completed_items', 'trip_overview'];
+  const defaultFilters: CalendarFilter[] = filters.filter(filter => filter !== 'stay_banners');
   const scopes: CalendarScope[] = ['all', 'owned', 'shared', 'trip'];
   let items = $state<CalendarSubscription[]>([]);
   let trips = $state<Trip[]>([]);
   let loading = $state(true), busy = $state(false), error = $state('');
   let name = $state(''), scope = $state<CalendarScope>('all'), tripId = $state('');
-  let selected = $state<CalendarFilter[]>(filters.slice(0, 6));
+  let selected = $state<CalendarFilter[]>([...defaultFilters]);
   let editing = $state<number | null>(null), revealed = $state<{ id: number; name: string; url: string } | null>(null);
   let copyStatus = $state('');
   async function copyUrl() {
@@ -28,7 +29,7 @@
     name = '';
     scope = 'all';
     tripId = '';
-    selected = filters.slice(0, 6);
+    selected = [...defaultFilters];
   }
 
   function edit(item: CalendarSubscription) {

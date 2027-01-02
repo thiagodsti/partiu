@@ -12,6 +12,209 @@ from backend.trips.repository import TripRepository
 
 
 class TestSubscriptionCalendar:
+    def test_stay_filters_keep_timed_markers_and_banners_independent(self, test_db):
+        from backend.stays.repository import StayRepository
+        from backend.tests.stays.conftest import row_values
+
+        user = seed_user(test_db)
+        trip_id = seed_trip(test_db, user)
+        StayRepository().create(
+            "synthetic-stay",
+            trip_id,
+            user,
+            row_values(
+                name="Sample Property",
+                address="1 Example Street",
+                lat=None,
+                lon=None,
+                timezone=None,
+                check_in_date="2026-03-28",
+                check_out_date="2026-03-30",
+                check_in_datetime="2026-03-28T15:00:00+00:00",
+                check_out_datetime="2026-03-30T10:00:00+00:00",
+            ),
+        )
+        trip = TripRepository().get_by_id(trip_id)
+        with db_conn() as conn:
+            timed = IcalService().render_calendar(conn, [trip], "Trip", {"stays"})
+            banners = IcalService().render_calendar(conn, [trip], "Trip", {"stay_banners"})
+            both = IcalService().render_calendar(
+                conn, [trip], "Trip", {"stays", "stay_banners"}
+            )
+
+        def event_map(text):
+            return {
+                str(event["UID"]): event
+                for event in Calendar.from_ical(text).walk("VEVENT")
+            }
+
+        timed_events = event_map(timed)
+        assert set(timed_events) == {
+            "synthetic-stay-checkin@partiu",
+            "synthetic-stay-checkout@partiu",
+        }
+        assert timed_events["synthetic-stay-checkin@partiu"].decoded("DTSTART") == datetime(
+            2026, 3, 28, 15, 0, tzinfo=UTC
+        )
+        banner_events = event_map(banners)
+        assert set(banner_events) == {"synthetic-stay@partiu"}
+        assert banner_events["synthetic-stay@partiu"].decoded("DTSTART") == date(2026, 3, 28)
+        assert banner_events["synthetic-stay@partiu"].decoded("DTEND") == date(2026, 3, 31)
+        assert set(event_map(both)) == set(timed_events) | set(banner_events)
+
+    def test_stays_without_clocks_get_separate_all_day_markers_and_static_export_is_unchanged(
+        self, test_db
+    ):
+        from backend.stays.repository import StayRepository
+        from backend.tests.stays.conftest import row_values
+
+        user = seed_user(test_db)
+        trip_id = seed_trip(test_db, user)
+        StayRepository().create(
+            "date-only-stay",
+            trip_id,
+            user,
+            row_values(
+                name="Sample Property",
+                lat=None,
+                lon=None,
+                timezone=None,
+                check_in_date="2026-06-02",
+                check_out_date="2026-06-04",
+                check_in_datetime="",
+                check_out_datetime="",
+            ),
+        )
+        trip = TripRepository().get_by_id(trip_id)
+        with db_conn() as conn:
+            text = IcalService().render_calendar(conn, [trip], "Trip", {"stays"})
+        events = list(Calendar.from_ical(text).walk("VEVENT"))
+        assert {str(event["UID"]) for event in events} == {
+            "date-only-stay-checkin@partiu",
+            "date-only-stay-checkout@partiu",
+        }
+        by_uid = {str(event["UID"]): event for event in events}
+        assert by_uid["date-only-stay-checkin@partiu"].decoded("DTSTART") == date(2026, 6, 2)
+        assert by_uid["date-only-stay-checkout@partiu"].decoded("DTSTART") == date(2026, 6, 4)
+
+        static_text = IcalService()._render_static(
+            trip_id, "Trip", [], [], StayRepository().list_for_trip(trip_id), [], []
+        )
+        static_events = list(Calendar.from_ical(static_text).walk("VEVENT"))
+        assert {str(event["UID"]) for event in static_events} == {"date-only-stay@partiu"}
+
+    def test_planner_zone_evidence_is_scoped_inclusive_and_conflicts_float(self, test_db):
+        from unittest.mock import patch
+
+        from backend.database import db_write
+        from backend.planner.repository import PlannerRepository
+        from backend.stays.repository import StayRepository
+        from backend.tests.stays.conftest import row_values
+
+        user = seed_user(test_db)
+        first_trip = seed_trip(test_db, user)
+        other_trip = seed_trip(test_db, user)
+        with db_write() as conn:
+            conn.execute(
+                "UPDATE trips SET created_at='2026-01-01T00:00:00+00:00', updated_at='2026-01-01T00:00:00+00:00' WHERE id IN (?, ?)",
+                (first_trip, other_trip),
+            )
+        planner = PlannerRepository()
+        planner.create_stop(
+            "boundary-stop",
+            first_trip,
+            user,
+            {
+                "name": "Synthetic stop",
+                "lat": 1,
+                "lon": 1,
+                "start_date": "2026-03-29",
+                "end_date": "2026-03-30",
+            },
+        )
+        planner.create_stop(
+            "other-trip-stop",
+            other_trip,
+            user,
+            {
+                "name": "Other synthetic stop",
+                "lat": 2,
+                "lon": 2,
+                "start_date": "2026-03-29",
+                "end_date": "2026-03-29",
+            },
+        )
+        StayRepository().create(
+            "stay-fallback",
+            first_trip,
+            user,
+            row_values(
+                name="Synthetic stay",
+                lat=None,
+                lon=None,
+                timezone="Asia/Tokyo",
+                check_in_date="2026-04-01",
+                check_out_date="2026-04-02",
+                check_in_datetime="",
+                check_out_datetime="",
+            ),
+        )
+        with db_write() as conn:
+            for item_id, trip_id, day_value, time_value, lat, lon in (
+                ("from-stop", first_trip, "2026-03-29", "03:30", None, None),
+                ("from-stay-end", first_trip, "2026-04-02", "08:00", None, None),
+                ("conflict", first_trip, "2026-03-30", "03:30", None, None),
+                ("own-coordinates", first_trip, "2026-03-29", "03:30", 4, 4),
+            ):
+                conn.execute(
+                    """INSERT INTO trip_plan_items
+                       (id, trip_id, date, time, title, status, lat, lon, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, 'booked', ?, ?, '2026-01-01', '2026-01-01')""",
+                    (item_id, trip_id, day_value, time_value, item_id, lat, lon),
+                )
+            conn.execute(
+                """INSERT INTO trip_plan_stops
+                   (id, trip_id, name, lat, lon, start_date, end_date, created_at, updated_at)
+                   VALUES ('conflicting-stop', ?, 'Conflict', 5, 5, '2026-03-30', '2026-03-30',
+                           '2026-01-01', '2026-01-01')""",
+                (first_trip,),
+            )
+            conn.execute(
+                "UPDATE trip_plan_stops SET updated_at='2026-03-01T00:00:00+00:00' WHERE id='boundary-stop'"
+            )
+        trips = [
+            TripRepository().get_by_id(first_trip),
+            TripRepository().get_by_id(other_trip),
+        ]
+        zone_by_coords = {
+            (1.0, 1.0): "Europe/Paris",
+            (2.0, 2.0): "Pacific/Honolulu",
+            (4.0, 4.0): "America/Los_Angeles",
+            (5.0, 5.0): "Asia/Tokyo",
+        }
+        with patch(
+            "backend.airports.timezone.get_timezone_for_coords",
+            side_effect=lambda lat, lon: zone_by_coords[(lat, lon)],
+        ):
+            with db_conn() as conn:
+                text = IcalService().render_calendar(conn, trips, "Trip", {"booked_items"})
+        events = {str(event["SUMMARY"]): event for event in Calendar.from_ical(text).walk("VEVENT")}
+        assert events["from-stop"].decoded("DTSTART") == datetime(
+            2026, 3, 29, 1, 30, tzinfo=UTC
+        )
+        assert events["from-stop"].decoded("LAST-MODIFIED") == datetime(
+            2026, 3, 1, 0, 0, tzinfo=UTC
+        )
+        # A stay's checkout date is included, and its filter need not be enabled.
+        assert events["from-stay-end"].decoded("DTSTART") == datetime(
+            2026, 4, 1, 23, 0, tzinfo=UTC
+        )
+        # Conflicting applicable evidence leaves the time floating.
+        assert events["conflict"].decoded("DTSTART") == datetime(2026, 3, 30, 3, 30)
+        assert events["own-coordinates"].decoded("DTSTART") == datetime(
+            2026, 3, 29, 10, 30, tzinfo=UTC
+        )
+
     def test_flight_is_utc_private_and_deterministic(self, test_db):
         user = seed_user(test_db)
         trip_id = seed_trip(test_db, user)
@@ -131,7 +334,15 @@ class TestSubscriptionCalendar:
                 conn,
                 [trip],
                 "Trip",
-                {"flights", "segments", "stays", "car_rentals", "plan_items", "trip_overview"},
+                {
+                    "flights",
+                    "segments",
+                    "stays",
+                    "stay_banners",
+                    "car_rentals",
+                    "plan_items",
+                    "trip_overview",
+                },
             )
         events = {str(event["UID"]): event for event in Calendar.from_ical(text).walk("VEVENT")}
         assert f"{segment_id}@partiu" in events

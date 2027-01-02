@@ -848,7 +848,7 @@ export interface DirectionsResponse {
 }
 
 export type CalendarScope = 'owned' | 'shared' | 'all' | 'trip';
-export type CalendarFilter = 'flights' | 'stays' | 'segments' | 'car_rentals' | 'booked_items' | 'completed_items' | 'trip_overview';
+export type CalendarFilter = 'flights' | 'stays' | 'stay_banners' | 'segments' | 'car_rentals' | 'booked_items' | 'completed_items' | 'trip_overview';
 export interface CalendarSubscription {
   id: number;
   name: string;

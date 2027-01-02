@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 FILTERS = (
     "flights",
     "stays",
+    "stay_banners",
     "segments",
     "car_rentals",
     "booked_items",
@@ -10,7 +11,7 @@ FILTERS = (
     "trip_overview",
 )
 LEGACY_FILTERS = {"plan_items": ("booked_items", "completed_items")}
-DEFAULT_FILTERS = tuple(event_filter for event_filter in FILTERS if event_filter != "trip_overview")
+DEFAULT_FILTERS = tuple(event_filter for event_filter in FILTERS if event_filter != "stay_banners")
 
 
 def normalize_filters(value) -> tuple[str, ...]:

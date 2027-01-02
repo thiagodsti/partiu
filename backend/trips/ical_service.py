@@ -2,12 +2,13 @@
 
 Downloads retain their floating local reservation times, details and alarms.
 Feeds use UTC for known reservation instants and omit private details and alarms.
-Dated booked or completed planner activities use their coordinate-derived zone;
-activities without a known zone use floating wall time unless already offset-aware.
+Timed planner activities use their own coordinates or a unique time zone from
+stops and stays on that trip day. Unresolved local times remain floating.
 """
 
 import json
 from datetime import UTC, date, datetime, timedelta
+from functools import cache
 from zoneinfo import ZoneInfo
 
 from .errors import TripError
@@ -300,8 +301,9 @@ class IcalService:
         from ..airports.timezone import get_timezone_for_coords, localize_naive_to_utc
 
         lines = _calendar_header(name, subscription=True)
-        trips = sorted({trip.id: trip for trip in trips}.values(), key=lambda trip: trip.id)
-        ids = [trip.id for trip in trips]
+        trips_by_id = {trip.id: trip for trip in trips}
+        ids = sorted(trips_by_id)
+        trips = [trips_by_id[trip_id] for trip_id in ids]
 
         def stamp(value, *, metadata=False):
             try:
@@ -312,13 +314,13 @@ class IcalService:
             except (OverflowError, TypeError, ValueError):
                 return "19700101T000000Z" if metadata else None
 
-        def event(row, suffix, start, end, summary, location="", all_day=False):
+        def event(row, suffix, start, end, summary, location="", all_day=False, updated=None):
             if not start or (all_day and (not end or end <= start)):
                 return
             if end and not all_day and end <= start:
                 end = None
             created = stamp(row["created_at"], metadata=True)
-            updated = stamp(row["updated_at"] or row["created_at"], metadata=True)
+            updated = updated or stamp(row["updated_at"] or row["created_at"], metadata=True)
             lines.extend(
                 _event_header(f"{row['id']}{suffix}", updated)
                 + [
@@ -347,7 +349,8 @@ class IcalService:
         fields = {
             "flights": "id, trip_id, created_at, updated_at, status, departure_airport, arrival_airport, departure_datetime, arrival_datetime, departure_timezone, arrival_timezone, flight_number, airline_name",
             "trip_segments": "id, trip_id, created_at, updated_at, type, operator, number, departure_place, arrival_place, departure_datetime, arrival_datetime, departure_timezone, arrival_timezone",
-            "trip_stays": "id, trip_id, created_at, updated_at, name, address, check_in_date, check_out_date, check_in_datetime, check_out_datetime",
+            "trip_stays": "id, trip_id, created_at, updated_at, name, address, timezone, check_in_date, check_out_date, check_in_datetime, check_out_datetime",
+            "trip_plan_stops": "id, trip_id, created_at, updated_at, lat, lon, start_date, end_date",
             "trip_car_rentals": "id, trip_id, created_at, updated_at, vendor, pickup_place, pickup_address, pickup_date, pickup_datetime, dropoff_place, dropoff_address, dropoff_date, dropoff_datetime",
             "trip_plan_items": "id, trip_id, created_at, updated_at, status, date, time, title, place_name, lat, lon",
         }
@@ -466,7 +469,88 @@ class IcalService:
                     f"{' '.join(p for p in (r['operator'], r['number']) if p) or r['type']}: {route}",
                     route,
                 )
+
+        @cache
+        def valid_zone(value):
+            if not value:
+                return None
+            try:
+                ZoneInfo(value)
+            except (KeyError, TypeError, ValueError):
+                return None
+            return value
+
+        @cache
+        def coords_zone(lat, lon):
+            if lat is None or lon is None:
+                return None
+            try:
+                latitude, longitude = float(lat), float(lon)
+            except (TypeError, ValueError):
+                return None
+            if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+                return None
+            return valid_zone(get_timezone_for_coords(latitude, longitude))
+
+        @cache
+        def zone_evidence():
+            evidence_by_trip = {}
+            for stop in rows("trip_plan_stops"):
+                start, end = day(stop["start_date"]), day(stop["end_date"])
+                zone = coords_zone(stop["lat"], stop["lon"])
+                if start and end and zone:
+                    evidence_by_trip.setdefault(stop["trip_id"], []).append(
+                        (start, end, zone, stop)
+                    )
+            for stay in rows("trip_stays"):
+                start, end = day(stay["check_in_date"]), day(stay["check_out_date"])
+                zone = valid_zone(stay["timezone"])
+                if start and end and zone:
+                    evidence_by_trip.setdefault(stay["trip_id"], []).append(
+                        (start, end, zone, stay)
+                    )
+            return evidence_by_trip
+
+        def item_zone(item, item_day):
+            evidence = [
+                (zone, row)
+                for start, end, zone, row in zone_evidence().get(item["trip_id"], ())
+                if start <= item_day <= end
+            ]
+            zones = {zone for zone, _ in evidence}
+            # A travel day can match locations on both sides of a timezone boundary.
+            # Without one unambiguous zone, keep the item's wall time floating.
+            zone = next(iter(zones)) if len(zones) == 1 else None
+            trip = trips_by_id.get(item["trip_id"])
+            changed = [stamp(item["updated_at"] or item["created_at"], metadata=True)]
+            changed.extend(
+                stamp(row["updated_at"] or row["created_at"], metadata=True)
+                for _, row in evidence
+            )
+            if trip:
+                changed.append(stamp(trip.updated_at or trip.created_at, metadata=True))
+            return zone, max(changed)
+
         if "stays" in event_filters:
+            for r in rows("trip_stays"):
+                where = r["address"] or r["name"]
+                for suffix, field, date_field, title in (
+                    ("-checkin", "check_in_datetime", "check_in_date", "Check in"),
+                    ("-checkout", "check_out_datetime", "check_out_date", "Check out"),
+                ):
+                    if r[field] and (at := stamp(r[field])):
+                        event(r, suffix, at, _plus_minutes(at, 30), f"{title}: {r['name']}", where)
+                    elif at_day := day(r[date_field]):
+                        event(
+                            r,
+                            suffix,
+                            at_day,
+                            day(r[date_field], 1),
+                            f"{title}: {r['name']}",
+                            where,
+                            True,
+                        )
+        if "stay_banners" in event_filters:
             for r in rows("trip_stays"):
                 where = r["address"] or r["name"]
                 event(
@@ -478,12 +562,6 @@ class IcalService:
                     where,
                     True,
                 )
-                for suffix, field, title in (
-                    ("-checkin", "check_in_datetime", "Check in"),
-                    ("-checkout", "check_out_datetime", "Check out"),
-                ):
-                    if r[field] and (at := stamp(r[field])):
-                        event(r, suffix, at, _plus_minutes(at, 30), f"{title}: {r['name']}", where)
         if "car_rentals" in event_filters:
             for r in rows("trip_car_rentals"):
                 start, end = day(r["pickup_date"]), day(r["dropoff_date"])
@@ -528,11 +606,12 @@ class IcalService:
                         wall_time = datetime.fromisoformat(value)
                     except (OverflowError, ValueError):
                         continue
-                    tz = (
-                        get_timezone_for_coords(r["lat"], r["lon"])
-                        if r["lat"] is not None and r["lon"] is not None
-                        else None
-                    )
+                    item_day = day(r["date"])
+                    own_zone = coords_zone(r["lat"], r["lon"])
+                    if own_zone:
+                        tz, updated = own_zone, None
+                    else:
+                        tz, updated = item_zone(r, item_day)
                     try:
                         at = (
                             stamp(localize_naive_to_utc(wall_time, tz).isoformat())
@@ -541,7 +620,15 @@ class IcalService:
                         )
                     except (OverflowError, ValueError):
                         continue
-                    event(r, "", at, None, r["title"], r["place_name"] or "")
+                    event(
+                        r,
+                        "",
+                        at,
+                        None,
+                        r["title"],
+                        r["place_name"] or "",
+                        updated=updated,
+                    )
                 else:
                     event(
                         r,
