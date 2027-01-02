@@ -108,6 +108,7 @@ def api_app(test_db):
     from backend.auth import oidc_routes as auth_oidc_routes
     from backend.auth import routes as auth_routes
     from backend.boarding_passes import routes as bp_routes
+    from backend.calendar_subscriptions import routes as calendar_subscription_routes
     from backend.car_rentals import routes as car_rentals_routes
     from backend.day_notes import routes as day_notes_routes
     from backend.directions import routes as directions_routes
@@ -137,6 +138,7 @@ def api_app(test_db):
     from backend.weather import routes as weather_routes
 
     app = FastAPI()
+    app.include_router(calendar_subscription_routes.router)
     app.include_router(auth_routes.router)
     app.include_router(auth_oidc_routes.router)
     app.include_router(users_routes.router)

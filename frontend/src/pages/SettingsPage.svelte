@@ -10,6 +10,7 @@
   import SyncStatusBar from "../components/SyncStatusBar.svelte";
   import TrashPanel from "../components/TrashPanel.svelte";
   import ActivityPanel from "../components/ActivityPanel.svelte";
+  import CalendarSubscriptionsPanel from "../components/CalendarSubscriptionsPanel.svelte";
   import ApiKeysPanel from "../components/ApiKeysPanel.svelte";
   import OidcPanel from "../components/OidcPanel.svelte";
   import ProfilePanel from "../components/ProfilePanel.svelte";
@@ -1779,6 +1780,7 @@
     </div>
 
     <!-- API keys: own component, like the trash, so it loads and fails on its own. -->
+    <CalendarSubscriptionsPanel demo={isDemo} />
     <ApiKeysPanel demo={isDemo} />
 
     <!-- Guests -->

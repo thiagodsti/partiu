@@ -1,34 +1,14 @@
-"""Builds the iCalendar (.ics) export for a trip — a self-contained concern
-kept out of service.py (which owns trip CRUD, not calendar formatting).
+"""Serialize authenticated trip downloads and privacy-limited calendar feeds.
 
-The export covers everything on the trip's timeline:
-
-* **flights** and **ground segments** as timed events, both with a 1h alarm;
-* **car rentals** as both counter appointments (each with an alarm), plus an
-  all-day context block when the hire spans more than one day
-* **stays** as an all-day block covering the nights, plus a timed check-out
-  reminder — see `_stay_events` for why it is split in two;
-* **day-planner content** as all-day events, one per day that has a note or a
-  checklist. Planner entries carry no time of their own, so an all-day event is
-  the honest representation — inventing a clock time would put "buy tickets" at
-  an arbitrary hour.
-
-Timed events are emitted as **floating** local times (no ``Z``, no ``TZID``)
-whenever the place's timezone is known. A floating value means "this wall clock,
-wherever the calendar is read", which is what an itinerary actually wants: a
-flight boarding at 14:00 Lisbon should read 14:00 while you are still at home,
-and the flight home at 18:00 should read 18:00 — each in the local time printed
-on its own ticket, not rebased on the phone's current zone. UTC (the previous
-behaviour) showed a Lisbon departure as 10:00 to a reader in São Paulo.
-
-An event whose zone is *unknown* — a hand-typed station, a flight whose airports
-never resolved — stays anchored in UTC. Printing an unconverted UTC clock as if
-it were local would be a wrong time presented as a right one, which is worse
-than a converted one.
+Downloads retain their floating local reservation times, details and alarms.
+Feeds use UTC for known reservation instants and omit private details and alarms.
+Timed planner activities use their own coordinates or a unique time zone from
+stops and stays on that trip day. Unresolved local times remain floating.
 """
 
 import json
 from datetime import UTC, date, datetime, timedelta
+from functools import cache
 from zoneinfo import ZoneInfo
 
 from .errors import TripError
@@ -38,6 +18,27 @@ from .repository import TripRepository
 # space. Day-planner notes run to 10,000 characters, so folding is not optional
 # here the way it nearly was for flight-sized fields.
 _MAX_LINE_OCTETS = 75
+
+
+def _calendar_header(name: str, *, subscription: bool) -> list[str]:
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Partiu//Trip Export//EN",
+        "CALSCALE:GREGORIAN",
+    ]
+    if not subscription:
+        lines.append("METHOD:PUBLISH")
+    lines.append(f"X-WR-CALNAME:{_escape(name)}")
+    return lines
+
+
+def _event_header(uid: str, timestamp: str) -> list[str]:
+    return ["BEGIN:VEVENT", f"UID:{uid}@partiu", f"DTSTAMP:{timestamp}"]
+
+
+def _serialize_calendar(lines: list[str]) -> str:
+    return "\r\n".join(_fold(line) for line in [*lines, "END:VCALENDAR"]) + "\r\n"
 
 
 def _escape(text: str) -> str:
@@ -105,7 +106,7 @@ def _floating(dt_str: str, tz_name: str | None) -> str | None:
         dt = dt.replace(tzinfo=UTC)
     try:
         return dt.astimezone(ZoneInfo(tz_name)).strftime("%Y%m%dT%H%M%S")
-    except (KeyError, ValueError, TypeError):
+    except (KeyError, OverflowError, ValueError, TypeError):
         # KeyError covers ZoneInfoNotFoundError for a zone this host lacks.
         return None
 
@@ -121,9 +122,12 @@ def _plus_minutes(stamp: str, minutes: int) -> str:
     fmt = "%Y%m%dT%H%M%SZ" if stamp.endswith("Z") else "%Y%m%dT%H%M%S"
     try:
         parsed = datetime.strptime(stamp, fmt)
-    except (ValueError, TypeError):
+    except (OverflowError, ValueError, TypeError):
         return stamp
-    return (parsed + timedelta(minutes=minutes)).strftime(fmt)
+    try:
+        return (parsed + timedelta(minutes=minutes)).strftime(fmt)
+    except OverflowError:
+        return stamp
 
 
 def _parse_day_content(raw: str) -> tuple[str, list[dict]]:
@@ -165,11 +169,9 @@ class IcalService:
         """Return (ics_content, filename)."""
         if not self._can_access(trip_id, user_id):
             raise TripError("Trip not found", 404)
-
         trip = self._repository.get_by_id(trip_id)
         if trip is None:
             raise TripError("Trip not found", 404)
-
         from ..car_rentals.repository import CarRentalRepository
         from ..day_notes.repository import DayNoteRepository
         from ..segments.repository import SegmentRepository
@@ -181,18 +183,22 @@ class IcalService:
         car_rentals = CarRentalRepository().list_for_trip(trip_id)
         day_notes = DayNoteRepository().list_for_trip(trip_id)
 
-        now_utc = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         trip_name = trip.name or "Trip"
         safe_name = "".join(c if c.isalnum() or c in "-_ " else "" for c in trip_name).strip()
+        content = self._render_static(
+            trip_id, trip_name, flights, segments, stays, car_rentals, day_notes
+        )
+        return content, f"{safe_name or trip_id}.ics"
 
-        lines = [
-            "BEGIN:VCALENDAR",
-            "VERSION:2.0",
-            "PRODID:-//Partiu//Trip Export//EN",
-            "CALSCALE:GREGORIAN",
-            "METHOD:PUBLISH",
-            f"X-WR-CALNAME:{_escape(trip_name)}",
-        ]
+    def render_calendar(self, conn, trips, name: str, event_filters) -> str:
+        """Render caller-authorized trip rows within the caller's read snapshot."""
+        return self._render_subscription(conn, trips, name, event_filters)
+
+    def _render_static(self, trip_id, name, flights, segments, stays, car_rentals, day_notes):
+        now_utc = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        trip_name = name or "Trip"
+
+        lines = _calendar_header(trip_name, subscription=False)
 
         def _timed(dt_str: str | None, tz_name: str | None) -> str:
             """DTSTART/DTEND value: local wall clock where the zone is known,
@@ -232,10 +238,7 @@ class IcalService:
                     .astimezone(UTC)
                     .replace(hour=23, minute=59, second=59, microsecond=0)
                 )
-                lines += [
-                    "BEGIN:VEVENT",
-                    f"UID:{trip_id}-span@partiu",
-                    f"DTSTAMP:{now_utc}",
+                lines += _event_header(f"{trip_id}-span", now_utc) + [
                     f"DTSTART:{span_start.strftime('%Y%m%dT%H%M%SZ')}",
                     f"DTEND:{span_end.strftime('%Y%m%dT%H%M%SZ')}",
                     f"SUMMARY:{_escape(trip_name)}",
@@ -269,10 +272,7 @@ class IcalService:
                 if value:
                     desc_parts.append(f"{label}: {value}")
 
-            lines += [
-                "BEGIN:VEVENT",
-                f"UID:{flight['id']}@partiu",
-                f"DTSTAMP:{now_utc}",
+            lines += _event_header(flight["id"], now_utc) + [
                 f"DTSTART:{dep_ical}",
                 f"DTEND:{arr_ical}",
                 f"SUMMARY:{_escape(f'{flight_number}: {dep_airport} → {arr_airport}')}",
@@ -294,11 +294,352 @@ class IcalService:
         lines += self._car_rental_events(car_rentals, now_utc, _timed)
         lines += self._day_note_events(trip_id, day_notes, now_utc)
 
-        lines.append("END:VCALENDAR")
+        return _serialize_calendar(lines)
 
-        content = "\r\n".join(_fold(line) for line in lines) + "\r\n"
-        filename = f"{safe_name or trip_id}.ics"
-        return content, filename
+    def _render_subscription(self, conn, trips, name, event_filters):
+        """Render only explicitly allowed fields from the caller's snapshot."""
+        from ..airports.timezone import get_timezone_for_coords, localize_naive_to_utc
+
+        lines = _calendar_header(name, subscription=True)
+        trips_by_id = {trip.id: trip for trip in trips}
+        ids = sorted(trips_by_id)
+        trips = [trips_by_id[trip_id] for trip_id in ids]
+
+        def stamp(value, *, metadata=False):
+            try:
+                dt = datetime.fromisoformat(value)
+                return (
+                    dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+                ).strftime("%Y%m%dT%H%M%SZ")
+            except (OverflowError, TypeError, ValueError):
+                return "19700101T000000Z" if metadata else None
+
+        def event(row, suffix, start, end, summary, location="", all_day=False, updated=None):
+            if not start or (all_day and (not end or end <= start)):
+                return
+            if end and not all_day and end <= start:
+                end = None
+            created = stamp(row["created_at"], metadata=True)
+            updated = updated or stamp(row["updated_at"] or row["created_at"], metadata=True)
+            lines.extend(
+                _event_header(f"{row['id']}{suffix}", updated)
+                + [
+                    f"CREATED:{created}",
+                    f"LAST-MODIFIED:{updated}",
+                    f"DTSTART{';VALUE=DATE' if all_day else ''}:{start}",
+                ]
+            )
+            if end:
+                lines.append(f"DTEND{';VALUE=DATE' if all_day else ''}:{end}")
+            lines.append(f"SUMMARY:{_escape(summary)}")
+            if location:
+                lines.append(f"LOCATION:{_escape(location)}")
+            if "status" in row.keys() and row["status"] in ("cancelled", "canceled"):
+                lines.append("STATUS:CANCELLED")
+            if all_day:
+                lines.append("TRANSP:TRANSPARENT")
+            lines.append("END:VEVENT")
+
+        def day(value, extra=0):
+            try:
+                return (date.fromisoformat(value) + timedelta(days=extra)).strftime("%Y%m%d")
+            except (OverflowError, TypeError, ValueError):
+                return None
+
+        fields = {
+            "flights": "id, trip_id, created_at, updated_at, status, departure_airport, arrival_airport, departure_datetime, arrival_datetime, departure_timezone, arrival_timezone, flight_number, airline_name",
+            "trip_segments": "id, trip_id, created_at, updated_at, type, operator, number, departure_place, arrival_place, departure_datetime, arrival_datetime, departure_timezone, arrival_timezone",
+            "trip_stays": "id, trip_id, created_at, updated_at, name, address, timezone, check_in_date, check_out_date, check_in_datetime, check_out_datetime",
+            "trip_plan_stops": "id, trip_id, created_at, updated_at, lat, lon, start_date, end_date",
+            "trip_car_rentals": "id, trip_id, created_at, updated_at, vendor, pickup_place, pickup_address, pickup_date, pickup_datetime, dropoff_place, dropoff_address, dropoff_date, dropoff_datetime",
+            "trip_plan_items": "id, trip_id, created_at, updated_at, status, date, time, title, place_name, lat, lon",
+        }
+
+        row_cache = {}
+
+        def rows(table):
+            if table in row_cache:
+                return row_cache[table]
+            result = []
+            for i in range(0, len(ids), 500):
+                batch = ids[i : i + 500]
+                placeholders = ",".join("?" for _ in batch)
+                result.extend(
+                    conn.execute(
+                        f"SELECT {fields[table]} FROM {table} WHERE trip_id IN ({placeholders}) ORDER BY trip_id, id",
+                        batch,
+                    ).fetchall()
+                )
+            row_cache[table] = result
+            return result
+
+        if "trip_overview" in event_filters:
+            dates = {
+                trip.id: [
+                    normalized
+                    for d in (trip.planned_start_date, trip.planned_end_date)
+                    if (normalized := day(d))
+                ]
+                for trip in trips
+            }
+            overview_modified = {
+                trip.id: stamp(trip.updated_at or trip.created_at, metadata=True) for trip in trips
+            }
+
+            def local_day(value, zone):
+                if not value:
+                    return None
+                local = _floating(value, zone)
+                if local:
+                    return f"{local[:4]}-{local[4:6]}-{local[6:8]}"
+                try:
+                    utc = stamp(value)
+                    return f"{utc[:4]}-{utc[4:6]}-{utc[6:8]}" if utc else None
+                except ValueError:
+                    return None
+
+            for table, pairs in (
+                (
+                    "flights",
+                    (
+                        ("departure_datetime", "departure_timezone"),
+                        ("arrival_datetime", "arrival_timezone"),
+                    ),
+                ),
+                (
+                    "trip_segments",
+                    (
+                        ("departure_datetime", "departure_timezone"),
+                        ("arrival_datetime", "arrival_timezone"),
+                    ),
+                ),
+                ("trip_stays", (("check_in_date", None), ("check_out_date", None))),
+                ("trip_car_rentals", (("pickup_date", None), ("dropoff_date", None))),
+            ):
+                for row in rows(table):
+                    if table == "flights" and row["status"] in ("cancelled", "canceled"):
+                        continue
+                    for field, zone in pairs:
+                        value = local_day(row[field], row[zone]) if zone else row[field]
+                        if normalized := day(value):
+                            dates[row["trip_id"]].append(normalized)
+            for row in rows("trip_plan_items"):
+                if row["status"] in ("booked", "done"):
+                    if normalized := day(row["date"]):
+                        dates[row["trip_id"]].append(normalized)
+                        changed = stamp(row["updated_at"] or row["created_at"], metadata=True)
+                        overview_modified[row["trip_id"]] = max(
+                            overview_modified[row["trip_id"]], changed
+                        )
+            for trip in trips:
+                span = dates[trip.id]
+                if span:
+                    event(
+                        {
+                            "id": trip.id,
+                            "created_at": trip.created_at,
+                            "updated_at": overview_modified[trip.id],
+                        },
+                        "-span",
+                        day(min(span)),
+                        day(max(span), 1),
+                        trip.name or "Trip",
+                        all_day=True,
+                    )
+
+        if "flights" in event_filters:
+            for r in rows("flights"):
+                route = f"{r['departure_airport']} → {r['arrival_airport']}"
+                event(
+                    r,
+                    "",
+                    stamp(r["departure_datetime"]),
+                    stamp(r["arrival_datetime"]),
+                    f"{r['airline_name'] or ''} {r['flight_number']}: {route}".strip(),
+                    route,
+                )
+        if "segments" in event_filters:
+            for r in rows("trip_segments"):
+                route = f"{r['departure_place']} → {r['arrival_place']}"
+                event(
+                    r,
+                    "",
+                    stamp(r["departure_datetime"]),
+                    stamp(r["arrival_datetime"]),
+                    f"{' '.join(p for p in (r['operator'], r['number']) if p) or r['type']}: {route}",
+                    route,
+                )
+
+        @cache
+        def valid_zone(value):
+            if not value:
+                return None
+            try:
+                ZoneInfo(value)
+            except (KeyError, TypeError, ValueError):
+                return None
+            return value
+
+        @cache
+        def coords_zone(lat, lon):
+            if lat is None or lon is None:
+                return None
+            try:
+                latitude, longitude = float(lat), float(lon)
+            except (TypeError, ValueError):
+                return None
+            if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+                return None
+            return valid_zone(get_timezone_for_coords(latitude, longitude))
+
+        @cache
+        def zone_evidence():
+            evidence_by_trip = {}
+            for stop in rows("trip_plan_stops"):
+                start, end = day(stop["start_date"]), day(stop["end_date"])
+                zone = coords_zone(stop["lat"], stop["lon"])
+                if start and end and zone:
+                    evidence_by_trip.setdefault(stop["trip_id"], []).append(
+                        (start, end, zone, stop)
+                    )
+            for stay in rows("trip_stays"):
+                start, end = day(stay["check_in_date"]), day(stay["check_out_date"])
+                zone = valid_zone(stay["timezone"])
+                if start and end and zone:
+                    evidence_by_trip.setdefault(stay["trip_id"], []).append(
+                        (start, end, zone, stay)
+                    )
+            return evidence_by_trip
+
+        def item_zone(item, item_day):
+            evidence = [
+                (zone, row)
+                for start, end, zone, row in zone_evidence().get(item["trip_id"], ())
+                if start <= item_day <= end
+            ]
+            zones = {zone for zone, _ in evidence}
+            # A travel day can match locations on both sides of a timezone boundary.
+            # Without one unambiguous zone, keep the item's wall time floating.
+            zone = next(iter(zones)) if len(zones) == 1 else None
+            trip = trips_by_id.get(item["trip_id"])
+            changed = [stamp(item["updated_at"] or item["created_at"], metadata=True)]
+            changed.extend(
+                stamp(row["updated_at"] or row["created_at"], metadata=True)
+                for _, row in evidence
+            )
+            if trip:
+                changed.append(stamp(trip.updated_at or trip.created_at, metadata=True))
+            return zone, max(changed)
+
+        if "stays" in event_filters:
+            for r in rows("trip_stays"):
+                where = r["address"] or r["name"]
+                for suffix, field, date_field, title in (
+                    ("-checkin", "check_in_datetime", "check_in_date", "Check in"),
+                    ("-checkout", "check_out_datetime", "check_out_date", "Check out"),
+                ):
+                    if r[field] and (at := stamp(r[field])):
+                        event(r, suffix, at, _plus_minutes(at, 30), f"{title}: {r['name']}", where)
+                    elif at_day := day(r[date_field]):
+                        event(
+                            r,
+                            suffix,
+                            at_day,
+                            day(r[date_field], 1),
+                            f"{title}: {r['name']}",
+                            where,
+                            True,
+                        )
+        if "stay_banners" in event_filters:
+            for r in rows("trip_stays"):
+                where = r["address"] or r["name"]
+                event(
+                    r,
+                    "",
+                    day(r["check_in_date"]),
+                    day(r["check_out_date"], 1),
+                    r["name"],
+                    where,
+                    True,
+                )
+        if "car_rentals" in event_filters:
+            for r in rows("trip_car_rentals"):
+                start, end = day(r["pickup_date"]), day(r["dropoff_date"])
+                if start and end and end > start:
+                    event(
+                        r,
+                        "",
+                        start,
+                        day(r["dropoff_date"], 1),
+                        r["vendor"],
+                        r["pickup_place"],
+                        True,
+                    )
+                for suffix, field, place, title in (
+                    ("-pickup", "pickup_datetime", "pickup_place", "Pick up car"),
+                    ("-dropoff", "dropoff_datetime", "dropoff_place", "Return car"),
+                ):
+                    if r[field] and (at := stamp(r[field])):
+                        event(
+                            r,
+                            suffix,
+                            at,
+                            _plus_minutes(at, 30),
+                            f"{title}: {r['vendor']}",
+                            r[place.replace("_place", "_address")] or r[place],
+                        )
+        plan_filters = set(event_filters).intersection(
+            {"plan_items", "booked_items", "completed_items"}
+        )
+        if plan_filters:
+            for r in rows("trip_plan_items"):
+                selected = (
+                    ("plan_items" in plan_filters and r["status"] in ("booked", "done"))
+                    or ("booked_items" in plan_filters and r["status"] == "booked")
+                    or ("completed_items" in plan_filters and r["status"] == "done")
+                )
+                if not selected or not r["date"]:
+                    continue
+                if r["time"]:
+                    value = f"{r['date']}T{r['time']}"
+                    try:
+                        wall_time = datetime.fromisoformat(value)
+                    except (OverflowError, ValueError):
+                        continue
+                    item_day = day(r["date"])
+                    own_zone = coords_zone(r["lat"], r["lon"])
+                    if own_zone:
+                        tz, updated = own_zone, None
+                    else:
+                        tz, updated = item_zone(r, item_day)
+                    try:
+                        at = (
+                            stamp(localize_naive_to_utc(wall_time, tz).isoformat())
+                            if tz or wall_time.tzinfo is not None
+                            else wall_time.strftime("%Y%m%dT%H%M%S")
+                        )
+                    except (OverflowError, ValueError):
+                        continue
+                    event(
+                        r,
+                        "",
+                        at,
+                        None,
+                        r["title"],
+                        r["place_name"] or "",
+                        updated=updated,
+                    )
+                else:
+                    event(
+                        r,
+                        "",
+                        day(r["date"]),
+                        day(r["date"], 1),
+                        r["title"],
+                        r["place_name"] or "",
+                        True,
+                    )
+        return _serialize_calendar(lines)
 
     @staticmethod
     def _segment_events(segments, now_utc: str, timed) -> list[str]:
@@ -317,10 +658,7 @@ class IcalService:
                 if value:
                     desc_parts.append(f"{field_label}: {value}")
 
-            lines += [
-                "BEGIN:VEVENT",
-                f"UID:{s.id}@partiu",
-                f"DTSTAMP:{now_utc}",
+            lines += _event_header(s.id, now_utc) + [
                 f"DTSTART:{timed(s.departure_datetime, s.departure.timezone)}",
                 f"DTEND:{timed(s.arrival_datetime, s.arrival.timezone)}",
                 f"SUMMARY:{_escape(f'{label}: {route}')}",
@@ -383,10 +721,7 @@ class IcalService:
             except (ValueError, TypeError):
                 continue
 
-            block = [
-                "BEGIN:VEVENT",
-                f"UID:{stay.id}@partiu",
-                f"DTSTAMP:{now_utc}",
+            block = _event_header(stay.id, now_utc) + [
                 f"DTSTART;VALUE=DATE:{check_in_day.strftime('%Y%m%d')}",
                 f"DTEND;VALUE=DATE:{(check_out_day + timedelta(days=1)).strftime('%Y%m%d')}",
                 f"SUMMARY:{_escape(stay.place.name)}",
@@ -402,10 +737,7 @@ class IcalService:
 
             if stay.check_out_datetime:
                 check_out_at = timed(stay.check_out_datetime, stay.place.timezone)
-                lines += [
-                    "BEGIN:VEVENT",
-                    f"UID:{stay.id}-checkout@partiu",
-                    f"DTSTAMP:{now_utc}",
+                lines += _event_header(f"{stay.id}-checkout", now_utc) + [
                     f"DTSTART:{check_out_at}",
                     f"DTEND:{_plus_minutes(check_out_at, 30)}",
                     f"SUMMARY:{_escape(f'Check out: {stay.place.name}')}",
@@ -473,10 +805,7 @@ class IcalService:
                 continue
 
             if dropoff_day > pickup_day:
-                block = [
-                    "BEGIN:VEVENT",
-                    f"UID:{rental.id}@partiu",
-                    f"DTSTAMP:{now_utc}",
+                block = _event_header(rental.id, now_utc) + [
                     f"DTSTART;VALUE=DATE:{pickup_day.strftime('%Y%m%d')}",
                     # DTEND is exclusive on an all-day event, so the day the car
                     # is handed back needs the extra day to be inside the block.
@@ -509,10 +838,7 @@ class IcalService:
                 if not when:
                     continue
                 at = timed(when, tz_name)
-                lines += [
-                    "BEGIN:VEVENT",
-                    f"UID:{rental.id}-{suffix}@partiu",
-                    f"DTSTAMP:{now_utc}",
+                lines += _event_header(f"{rental.id}-{suffix}", now_utc) + [
                     f"DTSTART:{at}",
                     f"DTEND:{_plus_minutes(at, 30)}",
                     f"SUMMARY:{_escape(summary)}",
@@ -569,10 +895,7 @@ class IcalService:
                     if isinstance(item, dict) and str(item.get("text", "")).strip()
                 )
 
-            lines += [
-                "BEGIN:VEVENT",
-                f"UID:{trip_id}-day-{row.date}@partiu",
-                f"DTSTAMP:{now_utc}",
+            lines += _event_header(f"{trip_id}-day-{row.date}", now_utc) + [
                 f"DTSTART;VALUE=DATE:{day.strftime('%Y%m%d')}",
                 f"DTEND;VALUE=DATE:{(day + timedelta(days=1)).strftime('%Y%m%d')}",
                 f"SUMMARY:{_escape(headline)}",

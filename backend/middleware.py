@@ -55,14 +55,33 @@ class FirstRunMiddleware(BaseHTTPMiddleware):
                 if not has_any_users():
                     from fastapi.responses import JSONResponse
 
+                    sensitive = request.url.path.startswith(
+                        ("/api/calendar-subscriptions", "/api/calendar-feeds/")
+                    )
+                    headers = {"Cache-Control": "no-store"} if sensitive else None
+                    if request.url.path.startswith("/api/calendar-feeds/"):
+                        headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
                     return JSONResponse(
-                        {"detail": "Setup required", "setup_required": True}, status_code=503
+                        {"detail": "Setup required", "setup_required": True},
+                        status_code=503,
+                        headers=headers,
                     )
 
         response = await call_next(request)
 
         # Add security headers to every response
         for header, value in _SECURITY_HEADERS.items():
-            response.headers[header] = value
+            if header == "Referrer-Policy" and request.url.path.startswith("/api/calendar-feeds/"):
+                response.headers[header] = "no-referrer"
+            else:
+                response.headers[header] = value
+
+        if request.url.path == "/api/calendar-subscriptions" or request.url.path.startswith(
+            "/api/calendar-subscriptions/"
+        ):
+            response.headers["Cache-Control"] = "no-store"
+
+        if request.url.path.startswith("/api/calendar-feeds/") and response.status_code >= 400:
+            response.headers["Cache-Control"] = "no-store"
 
         return response

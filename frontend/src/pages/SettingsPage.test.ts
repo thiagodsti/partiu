@@ -38,6 +38,8 @@ const {
 }));
 
 vi.mock('../api/client', () => ({
+  calendarSubscriptionsApi: { list: vi.fn().mockResolvedValue([]) },
+  tripsApi: { list: vi.fn().mockResolvedValue({ trips: [] }) },
   suggestionsApi: {
     status: vi.fn().mockResolvedValue({ available: false, use_history: false, daily_limit: 40, used_today: 0 }),
     setUseHistory: vi.fn().mockResolvedValue({ use_history: false }),

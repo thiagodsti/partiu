@@ -54,6 +54,7 @@ Want to try it before self-hosting? A public demo is available at:
 - A map of every trip: flights as great-circle arcs, ground legs as dashed lines
 - A day-by-day planner on the trip page, notes per flight and per day, a packing list, documents (PDFs and images) and boarding passes
 - Export any trip to your calendar (.ics), in the local time of each place
+- Subscribe to a live calendar feed for selected trips, planner activities and stay dates ([setup guide](docs/calendar-subscriptions.md))
 - Deleted trips and flights go to a trash in Settings and can be restored
 
 ### Trip planner
